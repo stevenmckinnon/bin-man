@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
   # tests, the universal release build, inside-out signing (ad hoc), the DMG, a Sparkle signature
   # with a throwaway key, the appcast entry, changelog and cask. Keeps scripts/release.sh from rotting.
   release-check:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

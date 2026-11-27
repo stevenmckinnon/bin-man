@@ -52,11 +52,16 @@ struct CrabView: View {
 
     private func paint(_ surface: PixelSurface, _ size: CGSize, t: Double, frozen: Bool, mood: CrabMood? = nil) {
         // Props reach 4 cells above the grid and a cell either side.
-        let (padX, padTop) = roomForProps ? (1, 4) : (0, 0)
+        // Everything typed as Double up front: older Swift compilers find the mixed
+        // CGFloat/Double arithmetic here ambiguous.
+        let padX: Int = roomForProps ? 1 : 0
+        let padTop: Int = roomForProps ? 4 : 0
         let cols = Double(PixelCrab.cols + padX * 2), rows = Double(PixelCrab.rows + padTop)
-        let cell = min(size.width / cols, size.height / rows)
-        let origin = CGPoint(x: (size.width - cell * cols) / 2 + Double(padX) * cell,
-                             y: (size.height - cell * rows) / 2 + Double(padTop) * cell)
+        let width = Double(size.width), height = Double(size.height)
+        let cell: Double = min(width / cols, height / rows)
+        let originX: Double = (width - cell * cols) / 2 + Double(padX) * cell
+        let originY: Double = (height - cell * rows) / 2 + Double(padTop) * cell
+        let origin = CGPoint(x: originX, y: originY)
         PixelCrab(t: t, mood: mood ?? self.mood, frozen: frozen).draw(on: surface, cell: cell, origin: origin)
     }
 }
