@@ -1,0 +1,101 @@
+/* Head office. Wide: the whole window filling the stage at a 16px gutter, the chat pane on the right as the app
+   has it, its thread pinned above the composer. Compact: the window's corner at 16px, off the right edge, and the
+   pane in front of it as a card on the window's own left edge. */
+
+.bm-office .bmo-win { position: absolute; left: 16px; top: 16px; width: 1040px; height: 648px; }
+.bm-office .ss-stage[data-layout="compact"] .bmo-win { left: 16px; top: 16px; width: 760px; height: 330px; }
+.bm-office .bmo-split { display: flex; height: 100%; }
+.bm-office .bmo-main { width: 580px; flex: none; display: flex; flex-direction: column; }
+.bm-office .ss-stage[data-layout="compact"] .bmo-main { width: 760px; }
+.bm-office .bmo-strip { height: 168px; flex: none; overflow: hidden; }
+.bm-office .ss-stage[data-layout="compact"] .bmo-strip { width: 342px; }
+
+/* The list beside the chat is context: bars at the list's own pitch */
+.bm-office .bmo-filler { flex: 1; padding: 0 12px; background: repeating-linear-gradient(to bottom, transparent 0 44px, #292929 44px 88px) 12px 64px / calc(100% - 24px) 100% no-repeat; }
+.bm-office .bmo-filler__head { display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); margin: 0 -12px; padding: 0 20px; background: var(--ss-surface); }
+.bm-office .bmo-filler__bin { font-size: 21px; font-weight: 700; color: #ececec; }
+.bm-office .bmo-filler__size { margin-left: auto; }
+.bm-office .bmo-filler__row { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 8px; }
+
+/* The pane: ChatTheme's ground, gutter (16), turn gap and type (13 prose, 12 secondary, 11 meta) */
+.bm-office .bmo-pane { position: relative; width: 460px; min-width: 0; flex: none; display: flex; flex-direction: column; background: #1e1e20; border-left: 1px solid #343436; }
+.bm-office .bmo-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 14px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); flex: none; }
+.bm-office .bmo-head__crab { width: 31px; height: 24px; flex: none; }
+.bm-office .bmo-head__who { display: grid; gap: 1px; font-size: 13px; font-weight: 600; }
+.bm-office .bmo-head__who span + span { font-size: 11.5px; font-weight: 400; color: var(--ss-text); }
+.bm-office .bmo-head__tools { display: flex; gap: 2px; margin-left: auto; color: #a1a1a6; }
+.bm-office .bmo-icon { display: grid; place-items: center; width: 24px; height: 22px; border-radius: 4px; }
+.bm-office .bmo-icon[data-hover] { background: rgba(255, 255, 255, 0.07); color: #ececec; }
+
+.bm-office .bmo-thread { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 16px 16px; background: #1e1e20; overflow: hidden; }
+.bm-office .bmo-sheet .bmo-thread { mask-image: linear-gradient(to bottom, transparent, #000 28px); }
+/* The history sits at the top under the header while it fits; once it doesn't, the newest stays above the
+   composer and the oldest goes up under the fade. The empty state stands at the foot of the pane, as the app
+   shows it, by filling the pane's height: closing, it carries the question up to the top. */
+.bm-office .bmo-flow { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 16px; }
+.bm-office .bmo-empty { min-height: 470px; align-content: end; }
+.bm-office .bmo-sheet .bmo-empty { min-height: 228px; }
+.bm-office .bmo-flow > .ss-collapse { will-change: transform; }
+/* Every row of the thread is held to the pane's width, so a long line truncates rather than widening it */
+.bm-office .bmo-thread .ss-collapse { grid-template-columns: minmax(0, 1fr); }
+.bm-office .bmo-act__text { overflow: hidden; text-overflow: ellipsis; }
+
+.bm-office .bmo-empty { display: grid; justify-items: start; gap: 6px; padding: 0 0 4px; }
+.bm-office .bmo-empty__crab { width: 52px; height: 40px; margin-bottom: 8px; }
+.bm-office .bmo-empty__title { font-size: 15px; font-weight: 700; }
+.bm-office .bmo-empty__text { font-size: 12px; line-height: 1.45; color: var(--ss-text); max-width: 34ch; }
+.bm-office .bmo-chips { display: grid; justify-items: start; gap: 8px; margin-top: 14px; }
+.bm-office .bmo-chip { padding: 6px 12px; border-radius: 999px; font-size: 12px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); transition: background-color 0.15s ease; }
+.bm-office .bmo-chip[data-hover] { background: rgba(255, 255, 255, 0.07); }
+.bm-office .bmo-chip[data-pressed] { background: rgba(255, 255, 255, 0.12); }
+
+.bm-office .bmo-q { display: flex; justify-content: flex-end; padding-bottom: 22px; }
+.bm-office .bmo-q span { padding: 7px 12px; border-radius: 8px; background: rgba(255, 255, 255, 0.065); font-size: 13px; }
+
+.bm-office .bmo-turn { display: grid; gap: 8px; }
+.bm-office .bmo-who { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #d1d1d6; }
+.bm-office .bmo-who__crab { width: 21px; height: 16px; }
+.bm-office .bmo-act { display: flex; align-items: center; gap: 7px; height: 22px; font-size: 12px; color: #c7c7cc; white-space: nowrap; }
+.bm-office .bmo-act code { font: 11px var(--ss-mono); color: #c7c7cc; background: none; padding: 0; }
+.bm-office .bmo-activity > .ss-collapse .bmo-act { padding-left: 19px; }
+.bm-office .bmo-chev { flex: none; color: #77777c; transition: transform 0.25s ease; transform: rotate(90deg); }
+.bm-office .bmo-chev[data-open] { transform: rotate(90deg); }
+.bm-office .bmo-chev:not([data-open]) { transform: none; }
+.bm-office .bmo-mark { width: 14px; flex: none; color: #8e8e93; }
+.bm-office .bmo-tick { color: var(--ss-success); }
+.bm-office .bmo-tick--quiet { color: #8e8e93; }
+.bm-office .bmo-answer { display: block; padding-top: 2px; font-size: 13px; line-height: 1.5; color: #ececec; }
+
+/* The proposal card: ChatTheme's surface, a hairline, the 10pt radius; rows as ProposalCard.swift lays them out */
+.bm-office .bmo-card { margin-top: 4px; border-radius: 10px; background: #2a2a2d; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); overflow: hidden; }
+.bm-office .bmo-card__top { padding: 12px 12px 8px; }
+.bm-office .bmo-card__title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+.bm-office .bmo-card .ss-badge { --ss-success-soft: rgba(49, 209, 88, 0.14); --ss-success-text: #4cd964; font-size: 11px; }
+.bm-office .bmo-card__summary { margin-top: 4px; font-size: 12px; line-height: 1.4; color: #c7c7cc; }
+.bm-office .bmo-items { padding: 0 4px 4px; }
+.bm-office .bmo-item { display: grid; grid-template-columns: 16px 15px minmax(0, 1fr) auto; column-gap: 8px; align-items: start; padding: 6px 8px; border-radius: 8px; }
+.bm-office .bmo-item .bm-check { margin-top: 1px; }
+.bm-office .bmo-folder { margin-top: 1px; color: #5aa9f6; fill: #5aa9f6; }
+.bm-office .bmo-item__main { display: grid; gap: 2px; min-width: 0; }
+.bm-office .bmo-item__line { display: flex; gap: 6px; align-items: baseline; min-width: 0; font-size: 12px; white-space: nowrap; }
+.bm-office .bmo-item__line b { font-weight: 600; }
+.bm-office .bmo-item__path { overflow: hidden; text-overflow: ellipsis; font: 11px var(--ss-mono); color: #77777c; }
+.bm-office .bmo-item__why { font-size: 11px; line-height: 1.35; color: var(--ss-text); }
+.bm-office .bmo-item__size { font-size: 12px; font-variant-numeric: tabular-nums; color: #d1d1d6; }
+.bm-office .bmo-card__foot { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.bm-office .bmo-total { flex: 1; font-size: 12px; font-variant-numeric: tabular-nums; color: #d1d1d6; white-space: nowrap; }
+.bm-office .bmo-notnow { font-size: 12px; color: var(--ss-text); }
+.bm-office .bmo-card__foot .bm-btn { height: 24px; font-size: 12px; }
+.bm-office .bmo-settled { display: flex; gap: 8px; padding: 10px 12px; }
+.bm-office .bmo-settled__mark { flex: none; margin-top: 1px; color: var(--ss-success); }
+.bm-office .bmo-settled__text { display: grid; gap: 2px; font-size: 12px; font-weight: 500; }
+.bm-office .bmo-settled__text > span:nth-child(2) { font-size: 11px; font-weight: 400; color: var(--ss-text); }
+.bm-office .bmo-settled__links { display: flex; gap: 14px; margin-top: 1px; font-size: 11px; font-weight: 500; color: #c7c7cc; }
+.bm-office .bmo-follow { padding-top: 10px; font-size: 13px; line-height: 1.5; color: #ececec; }
+
+/* Phone: the pane as a card in front of the window, on its left edge */
+.bm-office .bmo-sheet { position: absolute; left: 16px; top: 136px; width: 326px; bottom: 16px; border-radius: 12px; overflow: hidden; box-shadow: var(--ss-shadow-satellite); }
+.bm-office .bmo-sheet .bmo-pane { width: 100%; height: 100%; border-left: 0; }
+.bm-office .bmo-composer { flex: none; margin: 0 12px 12px; }
+.bm-office .bmo-composer .ss-field__box { height: 36px; border-radius: 10px; background: #2a2a2d; font-size: 13px; }
+.bm-office .bmo-send { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #3a3a3c; color: #8e8e93; }

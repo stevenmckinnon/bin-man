@@ -1,0 +1,139 @@
+// Small pieces of Bin Man's real UI, shared by the demos. Each one is drawn from the app's own views
+// (Sources/BinMan/ContentView.swift, KerbViews.swift, Chat/ProposalCard.swift) and tokens (Chat/ChatTheme.swift);
+// the look is binman.css. The street strip is the site's own port of the app's pixel art.
+
+import { useEffect, useMemo, useState } from "react";
+import { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight } from "lucide-react";
+import { clock } from "./kit/clock";
+import { streetRuns } from "../street/svg.js";
+import { StreetLayout } from "../street/scene.js";
+
+export const ICONS = { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight };
+
+/** macOS's checkbox: a small rounded square, blue with a white tick when on. */
+export function MacCheck({ on, ...rest }) {
+  return (
+    <span className="bm-check" data-on={on || undefined} {...rest}>
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        <path d="M2.6 6.3 5 8.6l4.4-5.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** The folder glyph the app's rows show (Finder's folder, tinted as the app draws it in dark mode). */
+export function FolderGlyph({ size = 18 }) {
+  return <Folder className="bm-folder" size={size} strokeWidth={1.5} aria-hidden="true" />;
+}
+
+/** A plain macOS push button, as the kerb bar and cards draw them. */
+export function MacButton({ children, icon: Glyph, primary, disabled, className = "", ...rest }) {
+  return (
+    <span className={`bm-btn ${className}`} data-primary={primary || undefined} data-disabled={disabled || undefined} data-cursor="pointer" {...rest}>
+      {Glyph && <Glyph size={14} strokeWidth={1.75} aria-hidden="true" />}
+      <span className="bm-btn__label">{children}</span>
+    </span>
+  );
+}
+
+/** The free-space gauge and title in the window's toolbar. */
+export function ToolbarLead({ free = "49.5 GB free", title = true }) {
+  return (
+    <span className="bm-lead">
+      <span className="bm-gauge"><span className="bm-gauge__fill" /></span>
+      <span className="bm-free">{free}</span>
+      {title && <span className="bm-title">Bin Man</span>}
+    </span>
+  );
+}
+
+export function ToolbarIcons() {
+  return (
+    <span className="bm-tools" aria-hidden="true">
+      <Search size={16} strokeWidth={1.5} />
+      <CircleCheck size={16} strokeWidth={1.5} />
+      <PanelRight size={16} strokeWidth={1.5} />
+    </span>
+  );
+}
+
+const SAFETY = ["safe", "safe", "safe", "safe", "review", "review", "review", "caution"];
+const LEVELS = [3, 2, 4, 3, 2, 3, 3, 2];
+// Dusk, the street the app's own screenshots show: the sky purple, the lamps on.
+export const HOUR = 19;
+// The street is pixel art: it moves in whole cells, a frame at a time, exactly as the app draws it, so it is
+// marked data-snap (an intended step) for the film's jump scan.
+// Lorry rounds run at the app's 30 frames a second; pixel art moves in whole cells, so more would be wasted.
+const FPS = 30;
+
+/**
+ * The street across the top of the window: the app's pixel art (the site's port of StreetView.swift), drawn as
+ * SVG so it stays crisp at any stage scale. `bags` are the bags at the selected bin's kerb; `lorryAt` is the clock
+ * time a collection started, and the lorry then drives its real round (LorryRoute: in, a stop at each bin with
+ * bags, out, always within 3.6 s).
+ */
+export function StreetStrip({ cols, rows, bins: count = 8, selected = 2, bags = 0, lorryAt = null, mood = "idle", hour = HOUR }) {
+  const [elapsed, setElapsed] = useState(null);
+
+  useEffect(() => {
+    if (lorryAt == null) { setElapsed(null); return; }
+    let id = 0, last = -1;
+    const frame = () => {
+      const e = Math.max(0, (clock.now() - lorryAt) / 1000);
+      const f = Math.floor(e * FPS);
+      if (f !== last) { last = f; setElapsed(f / FPS); }
+      if (e < 3.8) id = clock.raf(frame);
+    };
+    id = clock.raf(frame);
+    return () => clock.cancelRaf(id);
+  }, [lorryAt]);
+
+  const art = useMemo(() => {
+    const collecting = lorryAt != null;
+    const binList = Array.from({ length: count }, (_, i) => ({
+      safety: SAFETY[i] ?? "safe",
+      level: i === selected && collecting && elapsed != null && elapsed > 1 ? 1 : LEVELS[i] ?? 2,
+      open: i === selected,
+      selected: i === selected,
+      bags: i === selected && !collecting ? bags : 0,
+      bagsAwaitingLorry: i === selected && collecting ? Math.max(1, bags) : 0,
+      crabSide: i === selected ? 1 : 0,
+    }));
+    return streetRuns({
+      cols, rows, hour, t: collecting ? elapsed ?? 0 : 0.4, frozen: !collecting,
+      bins: binList,
+      crab: (l) => ({ x: crabLeft(l, selected, bags > 0 || collecting), mood, walking: false, side: 1 }),
+      lorryElapsed: collecting ? elapsed ?? 0 : null,
+    });
+  }, [cols, rows, count, selected, bags, lorryAt, elapsed, mood, hour]);
+
+  return (
+    <svg className="bm-street" data-snap="" viewBox={`0 0 ${art.width} ${art.height}`} preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+      {art.runs.map((r, i) => <path key={i} fill={r.fill} d={r.d} />)}
+    </svg>
+  );
+}
+
+// He stands on the bin's right, as the app puts him (StreetLayout.stand); a step further off it while bags are
+// out (`clear`), so his claws never hide them.
+const crabLeft = (l, i, clear) => l.stand(i).x + (clear ? 3 : 0);
+
+/** The middle of him, in strip cells, for hanging his speech bubble over his head. */
+export function crabCentre(cols, rows, count, selected, clear) {
+  const l = new StreetLayout(cols, rows, count);
+  return crabLeft(l, selected, clear) + l.crabCols / 2;
+}
+
+/** Bin labels under the street, as the app draws them: a short name and the size in monospaced digits. */
+export function BinLabels({ labels, selected }) {
+  return (
+    <div className="bm-labels">
+      {labels.map(([name, size], i) => (
+        <span key={name} className="bm-label" data-selected={i === selected || undefined} data-empty={size === "—" || undefined}>
+          <span className="bm-label__name">{name}</span>
+          <span className="bm-label__size">{size}</span>
+        </span>
+      ))}
+    </div>
+  );
+}

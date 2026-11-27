@@ -1,0 +1,26 @@
+// What the page needs to know about each demo before any of its code loads: the stage's two design sizes (so the
+// static poster reserves the exact box the live stage will fill), the poster files, and what it shows, for screen
+// readers. Used by the prerendered page (Home.jsx), the island loader (main.jsx) and scripts/posters.js.
+// Keep `wide`, `compact` and `below` in step with each demo's <Stage>.
+export const DEMO_META = {
+  collect: {
+    wide: [1072, 676], compact: [358, 372], below: 640,
+    label: "Animated demo of Bin Man's window. Three folders in the Xcode bin are ticked, and a bag appears on the kerb on the pixel street for each one while the total on the kerb rolls up to 7.91 GB. Collect now is pressed and confirmed, the lorry drives along the street and takes the bags, the folders leave the list, and the bar says 7.91 GB was hauled to the Trash. Then Put it back is pressed and the folders return.",
+    caption: "Tick what can go, collect it, and change your mind if you like: it all comes back from the Trash.",
+  },
+  office: {
+    wide: [1072, 680], compact: [358, 520], below: 640,
+    label: "Animated demo of the head office chat pane. Someone asks what's eating their disk. Bin Man shows three checks as he makes them, each with a tick, then answers, and a proposal card called Old project rubble opens with four build folders and their sizes. One is unticked, Put on the kerb is pressed, and the card settles to say three things are out on the kerb, 7.91 GB.",
+    caption: "Head office looks around, suggests a cleanup as a card, and you untick what you'd rather keep.",
+  },
+  binday: {
+    wide: [550, 364], compact: [358, 290], below: 520,
+    label: "Animated demo of bin day on a Mac desktop. The evening before, a notification from Bin Man arrives: Bin day tomorrow at 9:00, three things, 7.91 GB on the kerb, last call for anything else. Then Bin Man's menu bar glance opens, showing free space, what's on the kerb, the next bin day and a Collect now button.",
+    caption: "The evening before bin day he reminds you, and the menu bar always shows what's out.",
+  },
+  keep: {
+    wide: [560, 344], compact: [358, 316], below: 560,
+    label: "Animated close-up of Bin Man's Big files bin. Keep this is pressed on a file called Taxes 2019.zip; the row leaves, the rows below close up, and the bar at the bottom says Keeping Taxes 2019.zip, with Undo. Undo is pressed and the row comes back.",
+    caption: "Keep this, and he stops suggesting it. Undo is right there if you didn't mean it.",
+  },
+};

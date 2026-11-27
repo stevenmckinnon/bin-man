@@ -11,6 +11,8 @@ npx wrangler dev     # serves dist/ through the real Worker and asset rules (404
 npm run deploy       # build + wrangler deploy (the site, then the www redirect)
 npm run deploy:dry   # the same with --dry-run
 npm run icons        # redraws public/ icons and og.png from the pixel code (needs Google Chrome)
+npm run posters      # rephotographs the app demos' poster frames into public/demos/ (needs Google Chrome)
+npm run check        # after a build: every demo and its posters are in, and demo code stays out of the first load
 ```
 
 Add `?hour=21` to the address to see another time of day on the street.
@@ -19,6 +21,7 @@ Add `?hour=21` to the address to see another time of day on the street.
 
 - `src/street/` is the pixel art, ported from the app: `crab.js` (CrabView.swift), `scene.js` (StreetView.swift and LorryRoute.swift), `lines.js` (his lines, from Voice.swift), `demo.js` (the demo's rules), `svg.js` (still pictures as SVG, drawn at build time).
 - `src/pages/` are the three pages. `scripts/prerender.js` renders them to HTML after `vite build`, so the site reads without JavaScript. Only the islands in `src/islands/` (the street, the download buttons, the 404 crab) load React.
+- `src/demos/` are the animated demos of the app (tick and collect, head office, bin day, keep this), built with the Stageshow kit (`src/demos/kit/`, a copy, used as is) in the app's own look (`binman.css`, from the app's window and `ChatTheme.swift`). Each demo's folder has a `REHEARSAL.md`: what it was built from, what was filmed and what wasn't. The page is prerendered with each demo's poster frame (`public/demos/`, made by `npm run posters`; rerun it after changing a demo) in the exact box the live stage fills; `main.jsx` loads a demo's code (React kit, CSS and the few lucide-react icons it uses) only when it comes within 400px of the screen, and never with reduced motion. Each has a Pause button. `demo-lab.html` (development only, not built) shows one demo alone: `/demo-lab.html?demo=collect`, `&poster` for its still.
 - `src/content.js` holds the copy, `src/config.js` the addresses, `src/headers.js` the security headers (written to `dist/_headers`, added by `worker/index.js` to 404s, and sent by `vite preview`).
 - The version, size and release notes come from `appcast.xml` on GitHub: fetched at build time (falling back to a local `../appcast.xml`, then to none) and again in the browser after load, so a new release shows up without a redeploy. If neither works, the button still points at the latest release.
 

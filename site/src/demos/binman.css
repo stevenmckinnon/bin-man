@@ -1,0 +1,103 @@
+/* Bin Man's look, mapped onto the kit's tokens (references/looks.md). The values come from the app: its dark
+   window (sampled from docs/screenshots and build/ui-smoke), Chat/ChatTheme.swift (13 / 12 / 11 pt type, 4, 8
+   and 10 pt radii, the pane and surface greys), and macOS's own controls. Every stage of Bin Man uses it. */
+
+.bm .ss-stage {
+  --ss-canvas: #1e1e1e;
+  --ss-surface: #282828;
+  --ss-chrome: #282828;
+  --ss-raised: #2a2a2d;
+  --ss-well: transparent;
+  --ss-line: rgba(255, 255, 255, 0.1);
+  --ss-line-faint: rgba(255, 255, 255, 0.06);
+  --ss-text-strong: #ececec;
+  --ss-text: #a1a1a6;
+  --ss-text-faint: #77777c;
+  --ss-icon: #a1a1a6;
+  --ss-icon-faint: #5c5c61;
+  --ss-accent: #0a84ff;
+  --ss-accent-soft: rgba(10, 132, 255, 0.22);
+  --ss-success: #31d158;
+  --ss-warning: #ff9f0a;
+  --ss-ink-1: rgba(255, 255, 255, 0.045);
+  --ss-ink-2: rgba(255, 255, 255, 0.065);
+  --ss-ink-3: rgba(255, 255, 255, 0.09);
+  --ss-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --ss-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --ss-radius-sm: 4px;
+  --ss-radius-md: 8px;
+  --ss-radius-lg: 10px;
+  /* The page is the ground: no plate behind the window, on cream or on navy */
+  background: transparent;
+  overflow: hidden;
+  color: var(--ss-text-strong);
+  font-size: 13px;
+}
+
+/* The window: the app's toolbar is a unified one, lights then the free-space gauge and the name */
+.bm .ss-window { background: var(--ss-canvas); box-shadow: var(--ss-shadow-hero); }
+.bm .ss-window__bar { background: var(--ss-chrome); border-bottom: 1px solid rgba(0, 0, 0, 0.5); }
+.bm-lead { display: flex; align-items: center; gap: 8px; margin-left: 18px; min-width: 0; white-space: nowrap; }
+.bm-gauge { position: relative; width: 64px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; flex: none; }
+.bm-gauge__fill { position: absolute; inset: 0 auto 0 0; width: 88%; border-radius: inherit; background: #a8a8ad; }
+.bm-free { font-size: 12px; color: var(--ss-text); font-variant-numeric: tabular-nums; }
+.bm-title { margin-left: 4px; font-size: 13px; font-weight: 600; color: #8e8e93; }
+.bm-tools { display: flex; gap: 14px; margin-right: 1px; color: #8e8e93; }
+
+/* The street strip and the bin labels under it */
+.bm-street { display: block; width: 100%; height: 100%; }
+.bm-labels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; height: 44px; padding: 6px; background: #1e1e1e; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.bm-label { display: grid; justify-items: center; align-content: center; gap: 1px; border-radius: 5px; font: 600 11px/1.3 var(--ss-mono); color: #ececec; }
+.bm-label__size { font-weight: 400; color: #a1a1a6; }
+.bm-label[data-selected] { background: #1f3a62; }
+.bm-label[data-selected] .bm-label__size { color: #d6e4fa; }
+.bm-label[data-empty] .bm-label__name { color: #77777c; }
+
+/* macOS controls */
+.bm-check {
+  display: inline-grid; place-items: center; flex: none;
+  width: 16px; height: 16px; border-radius: 4px;
+  background: #4f4f4f; color: #4f4f4f;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.bm-check[data-on] { background: var(--ss-accent); color: #fff; }
+.bm-check svg { display: block; }
+.bm-folder { flex: none; color: #f98c34; fill: #f98c34; }
+
+.bm-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 26px; padding: 0 11px; border-radius: 6px;
+  background: #424242; color: #ececec;
+  font-size: 13px; font-weight: 500; white-space: nowrap;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 0.5px 1px rgba(0, 0, 0, 0.4);
+  transition: background-color 0.12s ease, color 0.2s ease, opacity 0.2s ease;
+}
+.bm-btn svg { flex: none; }
+.bm-btn[data-primary] { background: var(--ss-accent); color: #fff; }
+.bm-btn[data-hover] { background: #4c4c4c; }
+.bm-btn[data-primary][data-hover] { background: #2a91ff; }
+.bm-btn[data-pressed] { background: #575757; }
+.bm-btn[data-primary][data-pressed] { background: #0071e3; }
+.bm-btn[data-disabled] { color: #6e6e73; background: #353535; }
+
+/* His speech: the street's paper bubble, ink outline with nipped corners and a pixel tail */
+.bm-bubble {
+  position: absolute; z-index: 3;
+  padding: 7px 10px 8px;
+  background: #fff8e7; color: #24252b;
+  font: 500 12px/1.4 var(--ss-mono);
+  box-shadow: 0 -2px 0 0 #24252b, 0 2px 0 0 #24252b, -2px 0 0 0 #24252b, 2px 0 0 0 #24252b;
+  opacity: 0; transform: translateY(4px) scale(0.98); transform-origin: var(--tail, 24px) 100%;
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.25, 0.8, 0.25, 1);
+  will-change: transform;
+}
+.bm-bubble[data-show] { opacity: 1; transform: none; }
+.bm-bubble__line { display: block; white-space: nowrap; }
+.bm-bubble::before, .bm-bubble::after { content: ""; position: absolute; background: #fff8e7; }
+.bm-bubble::before { left: var(--tail, 24px); bottom: -6px; width: 10px; height: 6px; box-shadow: -2px 0 0 0 #24252b, 2px 0 0 0 #24252b; }
+.bm-bubble::after { left: calc(var(--tail, 24px) + 3px); bottom: -10px; width: 4px; height: 4px; box-shadow: -2px 0 0 0 #24252b, 2px 0 0 0 #24252b, 0 2px 0 0 #24252b, -2px 2px 0 0 #24252b, 2px 2px 0 0 #24252b; }
+/* Tail on the right, for a bubble that hangs leftwards from him near the window's right edge */
+.bm-bubble[data-tail="right"] { transform-origin: calc(100% - var(--tail, 24px)) 100%; }
+.bm-bubble[data-tail="right"]::before { left: auto; right: var(--tail, 24px); }
+.bm-bubble[data-tail="right"]::after { left: auto; right: calc(var(--tail, 24px) + 3px); }

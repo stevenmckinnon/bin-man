@@ -1,0 +1,62 @@
+/* Bin day: a corner of the Mac's own screen fills the stage (the desktop is the product's surface here, cut by
+   the stage on every side), the menu bar across the top, his banner and his glance where macOS puts them. */
+
+.bm-binday .bmd-screen { position: absolute; inset: 0; }
+.bm-binday .ss-stage {
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 85% 0%, #4a3a86 0%, transparent 60%),
+    radial-gradient(90% 80% at 0% 100%, #7a4a8c 0%, transparent 65%),
+    linear-gradient(165deg, #1d2552 0%, #2c2a68 50%, #4b3477 100%);
+}
+
+/* The menu bar: transparent over the wallpaper, as macOS 26 draws it; his crab is a template image, white */
+.bm-binday .bmd-menubar { position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 0 38px 0 10px; color: #fff; background: rgba(10, 12, 30, 0.18); }
+.bm-binday .bmd-item { display: grid; place-items: center; height: 22px; min-width: 26px; padding: 0 5px; border-radius: 6px; font-size: 13px; font-weight: 500; transition: background-color 0.15s ease; }
+.bm-binday .bmd-item[data-hover], .bm-binday .bmd-item[data-pressed] { background: rgba(255, 255, 255, 0.2); }
+.bm-binday .bmd-crab__art { width: 26px; height: 20px; filter: brightness(0) invert(1); }
+.bm-binday .bmd-clock { padding: 0 6px; }
+
+/* His notification, at macOS's size: 344 wide, 18pt corners, a dark translucent material */
+.bm-binday .bmd-note {
+  position: absolute; top: 44px; right: 44px; width: 344px;
+  display: flex; gap: 10px; align-items: center; padding: 12px 14px 12px 12px;
+  border-radius: 18px; background: #36363a;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 10px 30px rgba(0, 0, 0, 0.35);
+  transform: translateX(calc(100% + 24px)); opacity: 0;
+  transition: transform 0.45s cubic-bezier(0.4, 0, 1, 1), opacity 0.3s ease 0.1s;
+  will-change: transform;
+}
+.bm-binday .bmd-note[data-show] { transform: none; opacity: 1; transition: transform 0.6s cubic-bezier(0.2, 0.9, 0.25, 1), opacity 0.2s ease; }
+.bm-binday .bmd-note__icon { flex: none; border-radius: 9px; }
+.bm-binday .bmd-note__text { display: grid; gap: 2px; min-width: 0; }
+.bm-binday .bmd-note__head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.bm-binday .bmd-note__head span { font-size: 12px; color: #a1a1a6; }
+.bm-binday .bmd-note__body { font-size: 13px; line-height: 1.3; color: #e5e5ea; }
+
+/* The glance (MenuBarView): his line, four rows, three buttons, hung from the menu bar */
+.bm-binday .bmd-glance { top: 44px; right: 44px; width: 330px; padding: 16px; --ss-popover-bg: #2f2f33; --ss-popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 16px 40px rgba(0, 0, 0, 0.45); border-radius: 14px; }
+.bm-binday .bmd-glance__top { display: flex; gap: 12px; align-items: center; padding-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 13px; line-height: 1.35; }
+.bm-binday .bmd-glance__crab { width: 52px; height: 40px; flex: none; }
+.bm-binday .bmd-glance__rows { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 6px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 13px; white-space: nowrap; }
+.bm-binday .bmd-glance__rows span:nth-child(odd) { color: #a1a1a6; }
+.bm-binday .bmd-glance__rows span:nth-child(even) { font-variant-numeric: tabular-nums; }
+.bm-binday .bmd-glance__buttons { display: flex; gap: 8px; padding-top: 12px; }
+.bm-binday .bmd-glance__buttons .bm-btn { height: 24px; padding: 0 10px; }
+.bm-binday .bmd-open { margin-left: auto; }
+
+.bm-binday .ss-stage[data-layout="compact"] .bmd-note { width: 302px; right: 28px; padding: 10px 12px 10px 10px; }
+.bm-binday .ss-stage[data-layout="compact"] .bmd-glance { width: 302px; right: 28px; }
+
+/* His window on the desktop: inset by one gutter under the menu bar and from the left, off the right and bottom */
+.bm-binday .bmd-win { position: absolute; left: 44px; top: 44px; width: 700px; height: 460px; }
+.bm-binday .bmd-strip { height: 168px; }
+.bm-binday .ss-stage[data-layout="compact"] .bmd-menubar { padding-right: 10px; }
+/* A phone: the whole window, centred under the menu bar, the banner and glance over its top */
+.bm-binday .ss-stage[data-layout="compact"] .bmd-win { left: 28px; top: 28px; width: 302px; height: 234px; }
+.bm-binday .ss-stage[data-layout="compact"] .bmd-strip { height: 150px; }
+.bm-binday .ss-stage[data-layout="compact"] .bmd-note, .bm-binday .ss-stage[data-layout="compact"] .bmd-glance { top: 32px; }
+.bm-binday .bmd-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 20px; background: var(--ss-surface); }
+.bm-binday .bmd-head__bin { font-size: 21px; font-weight: 700; }
+.bm-binday .bmd-head__safety { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c7c7cc; }
+.bm-binday .bmd-head__safety i { width: 7px; height: 7px; border-radius: 50%; background: var(--ss-success); }

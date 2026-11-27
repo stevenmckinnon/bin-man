@@ -4,16 +4,31 @@ import { Header, Footer } from "../components/Chrome.jsx";
 import { Bin, Crab, StepScene } from "../components/Pixel.jsx";
 import StreetDemo from "../islands/StreetDemo.jsx";
 import DownloadCTA from "../islands/DownloadCTA.jsx";
+import { DEMO_META } from "../demos/meta.js";
 
-function Shot({ name, alt, width = 1600, height = 1009, single = false, className = "" }) {
+/**
+ * A Stageshow demo of the app, prerendered as its poster frame (two images: the wide design and the phone one,
+ * swapped by a container query) in the exact box the live stage will fill. main.jsx loads the demo itself only
+ * when it comes near the screen, and never for reduced motion; the poster is the whole story without it.
+ */
+function Demo({ name }) {
+  const m = DEMO_META[name];
+  const img = (layout, [w, h]) => (
+    <img className={`demo-poster demo-poster-${layout}`} src={`/demos/${name}-${layout}.webp`}
+      srcSet={`/demos/${name}-${layout}.webp 1x, /demos/${name}-${layout}@2x.webp 2x`}
+      width={w} height={h} alt="" loading="lazy" decoding="async" />
+  );
   return (
-    <figure className={`shot ${className}`}>
-      <div className="shot-frame">
-        <img src={`/screenshots/${name}.webp`}
-          srcSet={single ? undefined : `/screenshots/${name}-800.webp 800w, /screenshots/${name}.webp 1600w`}
-          sizes={single ? undefined : "(min-width: 1100px) 1070px, 100vw"} width={width} height={height} alt={alt}
-          loading="lazy" decoding="async" />
+    <figure className={`demo demo-${name}`} data-demo={name}>
+      <div className="demo-box" role="img" aria-label={m.label}>
+        {img("wide", m.wide)}
+        {img("compact", m.compact)}
+        <div className="demo-live" aria-hidden="true" />
       </div>
+      <figcaption className="demo-caption">
+        <span>{m.caption}</span>
+        <button type="button" className="btn btn-small btn-ghost demo-pause" aria-label="Pause the demo" hidden>Pause</button>
+      </figcaption>
     </figure>
   );
 }
@@ -48,10 +63,7 @@ export default function Home({ release }) {
                 </li>
               ))}
             </ol>
-            <div className="real-one">
-              <Shot name="main-dark" alt="Bin Man's window: the street of bins at night with the Xcode bin open, its contents listed below, and head office's proposal card in the chat on the right." />
-              <p className="caption">The real thing: the street, the Xcode bin open, and a suggestion from head office on the right.</p>
-            </div>
+            <div className="real-one"><Demo name="collect" /></div>
           </div>
         </section>
 
@@ -89,6 +101,7 @@ export default function Home({ release }) {
                 </li>
               ))}
             </ul>
+            <div className="safety-demo"><Demo name="keep" /></div>
           </div>
         </section>
 
@@ -100,7 +113,7 @@ export default function Home({ release }) {
               <p className="section-lede">Like the real thing: set it once and your Mac stays tidy without you having to remember.</p>
               <ul className="points">{BIN_DAY.points.map((p) => <li key={p}>{p}</li>)}</ul>
             </div>
-            <Shot name="collect" alt="The lorry driving along the street to collect the bags at the kerb, and a find from Downloads offered up." />
+            <Demo name="binday" />
           </div>
         </section>
 
@@ -115,8 +128,8 @@ export default function Home({ release }) {
             </div>
             <p className="section-lede">Head office is Claude. Ask "What's eating my disk?" and it looks around for things rule-based cleaners miss, like old project build folders and leftovers from apps you've deleted, then suggests a cleanup for you to approve.</p>
             <p className="note">{HEAD_OFFICE.needs}</p>
+            <div className="office-demo"><Demo name="office" /></div>
             <div className="office-grid">
-              <div className="office-lists">
               <div className="ledger">
                 <h3>What goes to head office</h3>
                 <p className="ledger-sub">Only while you're using the chat, through your own Claude Code sign-in:</p>
@@ -127,9 +140,6 @@ export default function Home({ release }) {
                 <ul>{HEAD_OFFICE.notSent.map((s) => <li key={s}>{s}</li>)}</ul>
               </div>
               <p className="office-can">{HEAD_OFFICE.can}</p>
-              </div>
-              <Shot name="chat-pane" single width={564} height={945} className="shot-chat"
-                alt="The chat pane: head office's findings in a table, then a proposal card called Old project rubble listing build folders with sizes and reasons, two paths turned down (SSH keys and a git history), and a Put on the kerb button." />
             </div>
           </div>
         </section>

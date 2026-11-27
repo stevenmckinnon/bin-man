@@ -4,6 +4,7 @@ import "./styles.css";
 import StreetDemo from "./islands/StreetDemo.jsx";
 import DownloadCTA from "./islands/DownloadCTA.jsx";
 import { refreshRelease } from "./release-store.js";
+import { DEMOS } from "./demos/registry.js";
 
 let release = null;
 try { release = JSON.parse(document.getElementById("release-data")?.textContent || "null"); } catch { /* none */ }
@@ -20,3 +21,20 @@ document.addEventListener("click", (e) => {
 });
 
 refreshRelease();
+
+// The app demos: prerendered as posters; each one's code (and the kit with it) loads only as it comes near the
+// screen, and not at all for reduced motion, where the poster is the demo.
+const demos = document.querySelectorAll("[data-demo]");
+if (demos.length && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      const figure = e.target;
+      Promise.all([import("./demos/mount.jsx"), DEMOS[figure.dataset.demo].load()])
+        .then(([{ mount }, { default: Demo }]) => mount(figure, Demo))
+        .catch(() => { /* the poster stays; it tells the same story */ });
+    }
+  }, { rootMargin: "400px 0px" });
+  demos.forEach((d) => io.observe(d));
+}
