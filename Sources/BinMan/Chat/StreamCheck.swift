@@ -96,7 +96,11 @@ enum StreamCheck {
         line("after jump: pinned \(scroller.isPinned), pill \(scroller.showsJump), final distance \(Int(finalDistance)) pt")
         let ok = textOK && worstWhilePinned <= 2 && !pillWhileFollowing && heldStill && pillShown && unpinnedGrowth
             && scroller.isPinned && !scroller.showsJump && finalDistance <= 2
-            && chat.textApplications < chat.deltasReceived / 3
+            // Coalescing: fewer screen updates than deltas, and never more than the 30-a-second cap
+            // (with a little slack). Measured against the clock, not as a fixed ratio, because a
+            // slow machine spreads the same deltas over more time and so over more batches.
+            && chat.textApplications < chat.deltasReceived
+            && Double(chat.textApplications) <= elapsed * 32
         line(ok ? "PASS" : "FAIL")
         return ok ? 0 : 1
     }
