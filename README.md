@@ -8,7 +8,7 @@ A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheeli
 
 Requires macOS 14 (Sonoma) or later, on Apple silicon or Intel.
 
-1. Download **[Bin-Man.dmg](https://github.com/stevenmckinnon/bin-man/releases/latest/download/Bin-Man.dmg)** (the latest release), or get it from the website: <!-- site-url -->.
+1. Download **[Bin-Man.dmg](https://github.com/stevenmckinnon/bin-man/releases/latest/download/Bin-Man.dmg)** (the latest release), or get it from the website: **[thebinman.app](https://thebinman.app)**.
 2. Open it and drag Bin Man onto Applications.
 3. Open Bin Man from Applications. The first time, he introduces himself and explains what macOS is about to ask.
 

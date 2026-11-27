@@ -1,6 +1,7 @@
 name: Deploy site to Cloudflare
 
-# Builds the site in site/ and deploys it as Workers static assets (site/wrangler.jsonc), like Dashbar's.
+# Builds the site in site/ and deploys it to https://thebinman.app as Workers static assets (site/wrangler.jsonc),
+# like Dashbar's, plus the www.thebinman.app redirect (site/www/wrangler.jsonc).
 # Move this file to .github/workflows/site.yml.
 # Secrets: CLOUDFLARE_API_TOKEN (an "Edit Cloudflare Workers" API token) and CLOUDFLARE_ACCOUNT_ID.
 # It also runs after a release changes appcast.xml, so the version baked into the page stays current
@@ -32,7 +33,7 @@ jobs:
         working-directory: site
       - run: npm run build
         working-directory: site
-      - run: npx wrangler deploy
+      - run: npx wrangler deploy && npx wrangler deploy -c www/wrangler.jsonc
         working-directory: site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

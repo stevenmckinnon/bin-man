@@ -1,10 +1,10 @@
-// The few facts the site is built around. To move to a real domain, change SITE_URL here (or set the
-// SITE_URL environment variable when building) and add the route in wrangler.jsonc. That's all.
+// The few facts the site is built around. SITE_URL is the site's one public address (set the SITE_URL
+// environment variable when building to try another); the domain itself is attached in wrangler.jsonc.
 
 const env = typeof process !== "undefined" && process.env ? process.env : {};
 
-/** Where the site lives, with a trailing slash. workers.dev until there's a domain. */
-export const SITE_URL = (env.SITE_URL || "https://bin-man.stevenmckinnon.workers.dev/").replace(/\/?$/, "/");
+/** Where the site lives, with a trailing slash. */
+export const SITE_URL = (env.SITE_URL || "https://thebinman.app/").replace(/\/?$/, "/");
 
 export const REPO = "https://github.com/stevenmckinnon/bin-man";
 export const RELEASES = `${REPO}/releases`;

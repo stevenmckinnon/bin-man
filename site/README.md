@@ -1,6 +1,6 @@
 # Bin Man's website
 
-Vite + React, deployed to Cloudflare Workers static assets with `wrangler`, the same way as Dashbar's site.
+[thebinman.app](https://thebinman.app). Vite + React, deployed to Cloudflare Workers static assets with `wrangler`, the same way as Dashbar's site.
 
 ```sh
 npm install
@@ -8,8 +8,8 @@ npm run dev          # http://localhost:5173 (the street works; pages are render
 npm run build        # dist/: static HTML for every page, then the islands hydrate
 npm run preview      # serves dist/ with the production security headers
 npx wrangler dev     # serves dist/ through the real Worker and asset rules (404s, _headers)
-npm run deploy       # build + wrangler deploy
-npm run deploy:dry   # build + wrangler deploy --dry-run
+npm run deploy       # build + wrangler deploy (the site, then the www redirect)
+npm run deploy:dry   # the same with --dry-run
 npm run icons        # redraws public/ icons and og.png from the pixel code (needs Google Chrome)
 ```
 
@@ -24,11 +24,16 @@ Add `?hour=21` to the address to see another time of day on the street.
 
 ## Deploying
 
-Once, on a Mac: `npx wrangler login`, then `npm run deploy`. Wrangler prints the address (`https://bin-man.<your-subdomain>.workers.dev`); if it isn't the one in `src/config.js` (`SITE_URL`), change it there and deploy again, so the canonical link, social card and sitemap are right.
+Once, on a Mac: `npx wrangler login`, then `npm run deploy`. It deploys two Workers on the Cloudflare account that holds the `thebinman.app` zone:
 
-From GitHub instead: move `deploy-workflow.yml.example` to `.github/workflows/site.yml` and add two repository secrets, `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`.
+- `bin-man` (`wrangler.jsonc`): the site, on `https://thebinman.app` as a Workers Custom Domain. Cloudflare makes the DNS record and the certificate itself; there is nothing to set up in the dashboard.
+- `bin-man-www` (`www/wrangler.jsonc`): `www.thebinman.app`, also a Custom Domain, which answers every request with a permanent (301) redirect to the same path on `https://thebinman.app`.
 
-A real domain later: in `wrangler.jsonc` set `"workers_dev": false` and uncomment `routes` with the domain (its DNS on Cloudflare); in `src/config.js` set `SITE_URL`.
+Cloudflare's default per-account worker address and preview URLs are switched off (`workers_dev` and `preview_urls` are `false`), so `https://thebinman.app/` is the site's only address. `.app` domains are HTTPS only in browsers (the whole TLD is on the HSTS preload list); for everything else, the zone's "Always Use HTTPS" setting (SSL/TLS → Edge Certificates) redirects `http://` to `https://`. The www Worker redirects either scheme itself.
+
+`SITE_URL` in `src/config.js` is that address. The canonical links, Open Graph and Twitter cards, the social image, `sitemap.xml`, `robots.txt`, the JSON-LD, the web manifest and the "Send this to your Mac" link are all built from it. If the domain ever changes, change it there and the `routes` in both `wrangler.jsonc` files (and the address in `www/index.js`).
+
+From GitHub instead: move `deploy-workflow.yml.example` to `.github/workflows/site.yml` and add two repository secrets, `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template, with the `thebinman.app` zone included so it can manage the custom domains) and `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Things the site says that depend on the app
 

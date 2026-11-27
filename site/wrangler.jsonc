@@ -1,19 +1,21 @@
-// Cloudflare deploy for the Bin Man site: the built site (dist/) as Workers static assets, like Dashbar's.
+// Cloudflare deploy for thebinman.app: the built site (dist/) as Workers static assets, like Dashbar's.
 // Every page and file is a static asset served without running the Worker. The Worker only runs for
 // addresses with no file (it serves the 404 page with the security headers), so traffic doesn't use
 // Worker requests. Deployed by `npm run deploy`, or by the GitHub workflow (deploy-workflow.yml.example).
 //
-// A real domain later, two changes:
-//   1. here: "workers_dev": false, and uncomment "routes" with the domain (its DNS must be on Cloudflare);
-//   2. src/config.js: SITE_URL (canonical address, social card, sitemap).
+// The domain is a Workers Custom Domain: Cloudflare creates the DNS record and the certificate for it, so
+// nothing is set up by hand in the dashboard (the thebinman.app zone must be on the same account).
+// www.thebinman.app is a second, tiny Worker (www/wrangler.jsonc) that redirects to the apex. The
+// default per-account worker address and preview URLs are off: thebinman.app is the only address.
+// If the address changes, change SITE_URL in src/config.js too (canonical link, social card, sitemap).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bin-man",
   "main": "worker/index.js",
   "compatibility_date": "2026-06-01",
-  "workers_dev": true,
+  "workers_dev": false,
   "preview_urls": false,
-  // "routes": [{ "pattern": "binman.example/*", "zone_name": "binman.example" }],
+  "routes": [{ "pattern": "thebinman.app", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

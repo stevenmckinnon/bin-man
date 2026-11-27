@@ -1,0 +1,13 @@
+// www.thebinman.app: a Worker with no files that sends every request to the same path on the apex,
+// https://thebinman.app, with a permanent redirect. It is separate from the site's Worker so the site's
+// pages stay plain static assets (a Worker in front of them would run on every request).
+// Deployed with the site by `npm run deploy` (`wrangler deploy -c www/wrangler.jsonc`).
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "bin-man-www",
+  "main": "index.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "www.thebinman.app", "custom_domain": true }]
+}
