@@ -1,0 +1,433 @@
+import BinManCore
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(BinManModel.self) private var model
+    @Environment(AppModel.self) private var app
+    @Environment(ChatStore.self) private var chat
+    @State private var confirmCollect = false
+    @State private var confirmEmptyTrash = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        @Bindable var chat = chat
+        ChatSplit(open: $chat.paneOpen) {
+            VStack(spacing: 0) {
+                StreetView()
+                    .overlay(alignment: .topTrailing) {
+                        if let award = model.newTrophy {
+                            TrophyToast(award: award)
+                                .padding(.top, 70)
+                                .padding(.trailing, 14)
+                                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        }
+                    }
+                    .overlay(alignment: findOnLeft ? .leading : .trailing) {
+                        // On the other side of the street from him, so you can see him holding it up.
+                        if let find = model.find, app.welcomeStep == nil {
+                            RummageCard(find: find)
+                                .padding(findOnLeft ? .leading : .trailing, 14)
+                                .padding(.top, 44)
+                                .transition(.move(edge: findOnLeft ? .leading : .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .overlay {
+                        if let step = app.welcomeStep {
+                            ZStack {
+                                Color.black.opacity(0.25)
+                                WelcomeView(step: step)
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.find)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.newTrophy)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.welcomeStep)
+                Divider()
+                DetailView(confirmEmptyTrash: $confirmEmptyTrash)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                KerbBar(confirm: $confirmCollect)
+            }
+        } side: {
+            ChatPanel()
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if let disk = model.disk {
+                    DiskGauge(disk: disk)
+                }
+            }
+            ToolbarItemGroup {
+                Button {
+                    Task { await model.scan() }
+                } label: {
+                    Label("Scan", systemImage: "magnifyingglass")
+                }
+                .disabled(model.isScanning || model.isBinning)
+                .help("Scan again (⌘R)")
+
+                Button {
+                    model.putOutEverythingSafe()
+                } label: {
+                    Label("Put out everything safe", systemImage: "checkmark.circle")
+                }
+                .disabled(model.results.isEmpty || model.isBinning)
+                .help("Put everything that's safe to bin on the kerb. Nothing moves until you collect.")
+
+                Button {
+                    chat.paneOpen.toggle()
+                } label: {
+                    Label(chat.paneOpen ? "Hide the Bin Man" : "Ask the Bin Man", systemImage: "sidebar.right")
+                }
+                .help(chat.paneOpen ? "Hide the chat (⌘/)" : "Ask the Bin Man (⌘/)")
+            }
+        }
+        .confirmationDialog(CollectConfirmation.title(model.kerb.kerb), isPresented: $confirmCollect) {
+            Button(CollectConfirmation.confirm) {
+                Task { await model.collect() }
+            }
+        } message: {
+            Text(CollectConfirmation.message)
+        }
+        .confirmationDialog(emptyTrashTitle, isPresented: $confirmEmptyTrash) {
+            Button("Empty Trash", role: .destructive) {
+                Task { await model.emptyTrash() }
+            }
+        } message: {
+            Text("These are deleted for good. They can't be put back.")
+        }
+        .environment(\.animationsPaused, !model.streetVisible)
+        .background(WindowReader { app.attachMainWindow($0) })
+        .background(ActionBridge())
+        .task {
+            await model.launch()
+        }
+        // "Collect now, then" from his replies: the same question as the button.
+        .onChange(of: model.collectRequested) {
+            if !model.kerb.kerb.isEmpty, !model.isBinning { confirmCollect = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.windowBecameActive() }
+        }
+    }
+
+    /// He works beside the selected bin; the find card goes on the far side.
+    private var findOnLeft: Bool {
+        guard let index = model.bins.firstIndex(where: { $0.id == model.selectedCategoryID }) else { return false }
+        return Double(index) >= Double(model.bins.count) / 2
+    }
+
+    private var emptyTrashTitle: String {
+        let trash = model.trashResult
+        let count = trash?.items.count ?? 0
+        return "Empty the Trash? \(count) item\(count == 1 ? "" : "s"), \((trash?.totalBytes ?? 0).bytesString)"
+    }
+}
+
+/// Free space, tucked into the toolbar.
+private struct DiskGauge: View {
+    let disk: DiskStats
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView(value: disk.usedFraction)
+                .tint(disk.usedFraction > 0.9 ? .red : disk.usedFraction > 0.75 ? .orange : .accentColor)
+                .frame(width: 90)
+            Text("\(disk.available.bytesString) free")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 6)
+        .help("\(disk.used.bytesString) used of \(disk.total.bytesString)")
+    }
+}
+
+private struct SafetyTag: View {
+    let safety: Safety
+
+    var color: Color {
+        switch safety {
+        case .safe: .green
+        case .review: .orange
+        case .caution: .red
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(safety.label)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Detail
+
+private struct DetailView: View {
+    /// Rows listed per bin or section, biggest first. A folder of 50,000 log files is not 50,000
+    /// decisions, and SwiftUI's list runs out of room long before that; "Put all out" still
+    /// covers everything.
+    static let rowLimit = 500
+
+    @Environment(BinManModel.self) private var model
+    @Binding var confirmEmptyTrash: Bool
+    // Chosen once, so the line doesn't change every time the view redraws.
+    @State private var pickLine = Voice.pickABinBody
+    @State private var emptyLine = Voice.nothingToBin
+
+    var body: some View {
+        if let result = model.selectedResult {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(result.category.name).font(.title2.weight(.semibold))
+                        SafetyTag(safety: result.category.safety)
+                        Spacer()
+                        Text(result.totalBytes.sizeLabel)
+                            .font(.title3.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(result.category.detail)
+                        .foregroundStyle(.secondary)
+                    Label {
+                        Text("“\(result.category.quip)”").italic()
+                    } icon: {
+                        CrabView(mood: .idle, still: true, roomForProps: false).frame(width: 24, height: 16)
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    HStack {
+                        if let only = result.category.sources.first, result.category.sources.count == 1 {
+                            Text(only.root.path(percentEncoded: false))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.open(only.root)
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        } else {
+                            Text("Looks in \(result.category.sources.map(\.name).joined(separator: ", "))")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help(result.category.sources.map { $0.root.path(percentEncoded: false) }.joined(separator: "\n"))
+                        }
+                        Spacer()
+                        if !result.items.isEmpty {
+                            if result.category.isTrash {
+                                // The skip is never put on the kerb: emptying it is its own, confirmed action.
+                                Button("Empty the Trash…", role: .destructive) {
+                                    confirmEmptyTrash = true
+                                }
+                                .controlSize(.small)
+                                .disabled(model.isBinning)
+                                .help("Delete everything listed here for good")
+                            } else {
+                                PutAllButton(items: result.items, category: result.category)
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+
+                Divider()
+
+                if result.items.isEmpty {
+                    // Centred in what's left of the column, below the header, at any width.
+                    ContentUnavailableView {
+                        Label("Nothing to bin", systemImage: "sparkles")
+                    } description: {
+                        Text(result.note ?? emptyLine)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("bin-empty-state")
+                } else {
+                    let sections = result.sections
+                    List {
+                        if sections.count > 1 {
+                            ForEach(sections) { section in
+                                Section {
+                                    ForEach(section.items.prefix(Self.rowLimit)) { item in
+                                        ItemRow(item: item, category: result.category)
+                                    }
+                                    MoreRow(items: section.items)
+                                } header: {
+                                    SourceHeader(section: section, category: result.category)
+                                }
+                            }
+                        } else {
+                            ForEach(result.items.prefix(Self.rowLimit)) { item in
+                                ItemRow(item: item, category: result.category)
+                            }
+                            MoreRow(items: result.items)
+                        }
+                    }
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                }
+                if !result.unreadableSourceIDs.isEmpty, !result.items.isEmpty {
+                    let names = result.unreadableSourceIDs.compactMap { result.category.source(id: $0)?.name }
+                    Label("Couldn't look in \(names.joined(separator: ", ")). Full Disk Access in System Settings lets me in.",
+                          systemImage: "lock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                }
+            }
+        } else if let id = model.selectedCategoryID, let bin = model.bins.first(where: { $0.id == id }),
+                  model.isScanning || model.scanningBins.contains(id) {
+            // Picked, but its first measuring isn't done yet.
+            ContentUnavailableView {
+                Label(bin.name, systemImage: "magnifyingglass")
+            } description: {
+                Text(Voice.measuringBin)
+            } actions: {
+                ProgressView().controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView(Voice.pickABinTitle, systemImage: "trash",
+                                   description: Text(pickLine))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The line under a capped list: how much more there is, all of it covered by "Put all out".
+private struct MoreRow: View {
+    let items: [ScanItem]
+
+    var body: some View {
+        if items.count > DetailView.rowLimit {
+            let rest = items.dropFirst(DetailView.rowLimit)
+            let bytes = rest.reduce(Int64(0)) { $0 + $1.bytes }
+            Text("And \(rest.count.formatted()) smaller things, \(bytes.bytesString) in all. Put all out takes them too.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+        }
+    }
+}
+
+/// "Put all out" / "Take all back in" for a bin or one of its sections.
+private struct PutAllButton: View {
+    @Environment(BinManModel.self) private var model
+    let items: [ScanItem]
+    let category: CleanupCategory
+
+    var body: some View {
+        let allOut = items.allSatisfy { model.kerb.isOut($0.url) }
+        Button(allOut ? "Take all back in" : "Put all out") {
+            model.setAll(!allOut, items: items, in: category)
+        }
+        .disabled(model.isBinning)
+        .help(allOut ? "Take these off the kerb" : "Put all of these on the kerb. Nothing moves until you collect.")
+    }
+}
+
+/// One source's heading in a bin that draws from several places.
+private struct SourceHeader: View {
+    let section: ScanResult.Section
+    let category: CleanupCategory
+
+    var body: some View {
+        HStack {
+            Text(section.source.name).fontWeight(.semibold)
+            Text(section.totalBytes.sizeLabel).monospacedDigit().foregroundStyle(.secondary)
+            Spacer()
+            Button("Show in Finder") { NSWorkspace.shared.open(section.source.root) }
+                .buttonStyle(.link)
+                .font(.caption)
+            if !category.isTrash {
+                PutAllButton(items: section.items, category: category)
+                    .buttonStyle(.link)
+                    .font(.caption)
+            }
+        }
+    }
+}
+
+private struct ItemRow: View {
+    @Environment(BinManModel.self) private var model
+    @Environment(ChatStore.self) private var chat
+    let item: ScanItem
+    let category: CleanupCategory
+    @State private var hovering = false
+
+    var body: some View {
+        let isOut = model.kerb.isOut(item.url)
+        HStack(spacing: 10) {
+            if !category.isTrash {
+                Toggle(isOn: Binding(get: { isOut }, set: { _ in model.toggle(item, in: category) })) { EmptyView() }
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .disabled(model.isBinning)
+                    .accessibilityLabel(isOut ? "On the kerb: \(item.name)" : "Put \(item.name) on the kerb")
+                    .accessibilityValue(item.bytes.sizeLabel)
+                    // What the hover button and the context menu offer, for VoiceOver too.
+                    .accessibilityAction(named: "Keep this, stop suggesting it") { model.keep(item) }
+                    .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            }
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                .resizable()
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+                if let modified = item.modified {
+                    Text("Modified \(modified, format: .relative(presentation: .named))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if !category.isTrash {
+                Button {
+                    model.keep(item)
+                } label: {
+                    Label("Keep this", systemImage: "hand.raised")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .opacity(hovering ? 1 : 0)
+                .allowsHitTesting(hovering)
+                .accessibilityHidden(!hovering)
+                .help("Keep this and stop suggesting it")
+            }
+            Text(item.bytes.sizeLabel)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { if !category.isTrash, !model.isBinning { model.toggle(item, in: category) } }
+        .contextMenu {
+            if !category.isTrash {
+                Button(isOut ? "Take back in off the kerb" : "Put on the kerb") {
+                    model.toggle(item, in: category)
+                }
+                .disabled(model.isBinning)
+                Button("Keep this, stop suggesting it") {
+                    model.keep(item)
+                }
+                Divider()
+            }
+            if chat.isAvailable {
+                Button("Ask the Bin Man about this") {
+                    chat.askAbout(item, in: category)
+                }
+                .disabled(chat.isRunning)
+            }
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+            }
+        }
+    }
+}

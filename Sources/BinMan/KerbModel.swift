@@ -1,0 +1,217 @@
+import BinManCore
+import Foundation
+import Observation
+import os
+
+/// The kerb, the keep list and the haul history, for the app. Thin: the rules live in BinManCore
+/// (`KerbStore`, `KeepList`, `HaulHistory`, `Lorry`, `PutBack`); this keeps them on the main actor,
+/// saves after every change, and does the disk work off it.
+@MainActor
+@Observable
+final class KerbModel {
+    private(set) var kerb: KerbStore
+    private(set) var keepStore: KeepListStore
+    private(set) var history: HaulHistory
+    /// Hauls that still have something in the Trash to put back. Refreshed on demand (window focus,
+    /// opening the history), because the Trash can be emptied behind our back.
+    private(set) var restorable: Set<UUID> = []
+    private(set) var isCollecting = false
+    private(set) var isPuttingBack = false
+    /// The last thing kept, for a one-step undo.
+    private(set) var lastKept: KeepList.Entry?
+
+    /// Every bin a kerb item can belong to (the whole catalog and the dropped-on-me bin).
+    var bins: [CleanupCategory]
+    private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "kerb")
+
+    /// `directory` nil keeps everything in memory (renders, previews).
+    init(directory: URL? = SupportFiles.defaultDirectory, bins: [CleanupCategory] = CleanupCategory.kerbBins(home: AppPaths.home),
+         defaults: UserDefaults = AppPaths.defaults) {
+        self.bins = bins
+        kerb = KerbStore(directory: directory)
+        keepStore = KeepListStore(directory: directory)
+        history = HaulHistory(directory: directory)
+        if directory != nil { importLegacyTally(from: defaults) }
+    }
+
+    var keep: KeepList { keepStore.list }
+    var policy: PathPolicy { PathPolicy(keep: keep) }
+    var latestHaul: Haul? { history.latest }
+    var canPutBackLatest: Bool { latestHaul.map { restorable.contains($0.id) } ?? false }
+
+    // MARK: The kerb
+
+    func isOut(_ url: URL) -> Bool { kerb.contains(url) }
+
+    /// Puts items out. Returns how many went out and the first refusal, if any.
+    @discardableResult
+    func putOut(_ items: [ScanItem], in bin: CleanupCategory) -> (added: Int, refusal: String?) {
+        guard !isCollecting else { return (0, nil) }
+        let policy = policy
+        var added = 0
+        var refusal: String?
+        for item in items {
+            switch kerb.add(item, bin: bin, policy: policy) {
+            case .added: added += 1
+            case .alreadyOut: break
+            case .refused(let why): refusal = refusal ?? why
+            }
+        }
+        if added > 0 { save() }
+        return (added, refusal)
+    }
+
+    /// Something dragged onto Bin Man, or ticked on a proposal. `KerbStore.drop` picks its bin and does the checks.
+    func drop(_ url: URL, bytes: Int64, origin: KerbItem.Origin = .dropped) -> KerbAddOutcome {
+        guard !isCollecting else { return .refused("The lorry's already loading.") }
+        let outcome = kerb.drop(url, bytes: bytes, bins: bins, policy: policy, origin: origin).outcome
+        if outcome.added { save() }
+        return outcome
+    }
+
+    func takeIn(_ paths: [String]) {
+        guard !isCollecting, !paths.isEmpty else { return }
+        kerb.remove(paths: paths)
+        save()
+    }
+
+    func clear() {
+        guard !isCollecting else { return }
+        kerb.clear()
+        save()
+    }
+
+    /// Takes off anything gone, kept or no longer allowed.
+    @discardableResult
+    func validate() -> [KerbDrop] {
+        guard !isCollecting else { return [] }
+        let drops = kerb.validate(bins: bins, policy: policy)
+        if !drops.isEmpty {
+            log.info("Validation took \(drops.count) items off the kerb")
+            save()
+        }
+        return drops
+    }
+
+    // MARK: Collection
+
+    /// Takes everything on the kerb to the Trash. `trasher` is injectable so nothing in a test or
+    /// render ever goes near the real Trash.
+    func collect(trigger: Haul.Trigger, trasher: any Trasher = SystemTrasher()) async -> Lorry.Summary? {
+        guard !isCollecting else { return nil }
+        let dropped = validate()
+        guard !kerb.isEmpty else { return Lorry.Summary(trip: .init(haul: nil, collected: [], failed: []), dropped: dropped) }
+        isCollecting = true
+        defer { isCollecting = false }
+        let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher), bins: bins)
+        let items = kerb.items
+        let trip = await Task.detached(priority: .userInitiated) { lorry.run(items, trigger: trigger) }.value
+        Lorry.apply(trip, kerb: &kerb, history: &history)
+        if let haul = trip.haul { restorable.insert(haul.id) }
+        save([.kerb, .history])
+        return Lorry.Summary(trip: trip, dropped: dropped)
+    }
+
+    /// Notes something for the trophy shelf (the skip emptied, a find dealt with).
+    func note(_ event: HaulEvent) {
+        history.note(event)
+        save(.history)
+    }
+
+    // MARK: Put back
+
+    func putBack(_ haulID: UUID) async -> [PutBack.Report] {
+        guard !isPuttingBack, let haul = history.haul(id: haulID) else { return [] }
+        isPuttingBack = true
+        defer { isPuttingBack = false }
+        let putBack = PutBack()
+        let reports = await Task.detached(priority: .userInitiated) { putBack.run(haul) }.value
+        PutBack.apply(reports, haulID: haulID, history: &history)
+        save(.history)
+        await refreshRestorable()
+        return reports
+    }
+
+    func refreshRestorable() async {
+        let hauls = history.hauls
+        let putBack = PutBack()
+        restorable = await Task.detached(priority: .utility) {
+            Set(hauls.filter { putBack.canPutBack($0) }.map(\.id))
+        }.value
+    }
+
+    // MARK: Keep list
+
+    /// Adds to the keep list and takes it (and anything inside it) off the kerb.
+    @discardableResult
+    func keep(_ url: URL) -> KeepList.Entry? {
+        guard let entry = keepStore.list.add(url) else { return nil }
+        lastKept = entry
+        if !isCollecting {
+            kerb.remove(paths: kerb.items.filter { keep.entry(coveringResolved: KeepList.normalize($0.url)) != nil }.map(\.path))
+        }
+        save([.kerb, .keep])
+        return entry
+    }
+
+    /// Takes the last keep back off the list. Returns the entry that was removed.
+    @discardableResult
+    func undoKeep() -> KeepList.Entry? {
+        guard let entry = lastKept else { return nil }
+        lastKept = nil
+        removeKeep(path: entry.path)
+        return entry
+    }
+
+    func forgetUndo() { lastKept = nil }
+
+    /// For the keep-list editor in Settings.
+    func removeKeep(path: String) {
+        guard keepStore.list.remove(path: path) else { return }
+        save(.keep)
+    }
+
+    // MARK: Rendering
+
+    /// Fills an in-memory model with sample contents for `--render-kerb`. Never saved.
+    func loadSample(kerb sample: KerbStore, hauls: [Haul], restorable ids: Set<UUID>, events: [HaulEvent] = []) {
+        kerb = sample
+        hauls.forEach { history.record($0) }
+        events.forEach { history.note($0) }
+        restorable = ids
+    }
+
+    // MARK: Saving
+
+    private struct Files: OptionSet {
+        let rawValue: Int
+        static let kerb = Files(rawValue: 1)
+        static let keep = Files(rawValue: 2)
+        static let history = Files(rawValue: 4)
+    }
+
+    private func save(_ files: Files = .kerb) {
+        do {
+            if files.contains(.kerb) { try kerb.save() }
+            if files.contains(.keep) { try keepStore.save() }
+            if files.contains(.history) { try history.save() }
+        } catch {
+            log.error("Couldn't save: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    /// Older versions kept a lifetime tally in UserDefaults. Fold it in once, then forget it.
+    private func importLegacyTally(from defaults: UserDefaults) {
+        let bytes = Int64(defaults.integer(forKey: "lifetimeBinned"))
+        let rounds = defaults.integer(forKey: "rounds")
+        guard history.importLegacy(bytes: bytes, rounds: rounds) else { return }
+        do {
+            try history.save()
+            defaults.removeObject(forKey: "lifetimeBinned")
+            defaults.removeObject(forKey: "rounds")
+            if bytes > 0 { log.info("Imported legacy tally: \(bytes) bytes in \(rounds) rounds") }
+        } catch {
+            log.error("Couldn't save history after importing the old tally: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+}

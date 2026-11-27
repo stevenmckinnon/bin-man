@@ -1,0 +1,56 @@
+import BinManCore
+import Foundation
+
+/// The real entry point. Command-line modes are dealt with here, before SwiftUI or AppKit is
+/// touched: `BinMan --mcp` is started by the Claude CLI as head office's tool server, and must
+/// never bring up a Dock icon, a window or a menu bar item, nor print anything but protocol to stdout.
+@main
+enum Launcher {
+    static func main() {
+        let args = CommandLine.arguments
+        // First of all, before any store can open a file: `--data-dir` (and `--home`) point every
+        // record and preference at a throwaway folder. See `AppPaths`.
+        do {
+            try AppPaths.applyCommandLine(args)
+        } catch {
+            FileHandle.standardError.write(Data("BinMan: \(error)\n".utf8))
+            exit(64)
+        }
+        if args.contains("--mcp") {
+            MCPServer(tools: MCPTools(environment: .live())).serveStandardIO()
+            exit(0)
+        }
+        // `BinMan --chat-probe "prompt" ["follow-up" …]`: a developer check of the whole head-office
+        // loop without a screen. Prints every event of each turn; `--cancel-after SECONDS` stops the
+        // last turn part-way.
+        if let i = args.firstIndex(of: "--chat-probe") {
+            exit(ChatProbe.run(arguments: Array(args[(i + 1)...])))
+        }
+        // `--ui-smoke DIR` drives the real app from inside and must never see the real records.
+        if let i = args.firstIndex(of: "--ui-smoke") {
+            guard i + 1 < args.count else {
+                FileHandle.standardError.write(Data("BinMan: --ui-smoke needs an output folder\n".utf8))
+                exit(64)
+            }
+            guard AppPaths.isIsolated else {
+                FileHandle.standardError.write(Data("BinMan: --ui-smoke needs --data-dir and --home (use scripts/ui-smoke.sh)\n".utf8))
+                exit(64)
+            }
+        }
+        migrateOldBundleDefaults()
+        BinManApp.main()
+    }
+
+    /// The bundle id used to be `local.binman.app`. The first launch under the new id carries the
+    /// old settings across, so nobody who ran an early build loses their bin day or meets the
+    /// welcome twice. The old file is left where it is.
+    private static func migrateOldBundleDefaults() {
+        let oldID = "local.binman.app"
+        guard !AppPaths.isIsolated,
+              let currentID = Bundle.main.bundleIdentifier, currentID != oldID,
+              (UserDefaults.standard.persistentDomain(forName: currentID) ?? [:]).isEmpty,
+              let old = UserDefaults.standard.persistentDomain(forName: oldID), !old.isEmpty
+        else { return }
+        UserDefaults.standard.setPersistentDomain(old, forName: currentID)
+    }
+}

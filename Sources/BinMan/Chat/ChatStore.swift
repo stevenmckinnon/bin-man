@@ -1,0 +1,596 @@
+import AppKit
+import BinManCore
+import Foundation
+import Observation
+import os
+
+/// The conversation with head office, ready for the chat UI to render as it is.
+///
+/// Owns one head-office transport (a `ClaudeSession`, or a scripted fake for development). A
+/// transcript is a list of messages; the Bin Man's messages are made of ordered blocks (text, tool
+/// activity, proposal cards, errors) that grow while a turn streams. Views read `messages` and call
+/// the methods; they never talk to the session.
+///
+/// Each message is its own observable object, so while a turn streams only that message's view
+/// updates: `messages` itself changes only when a message is added or removed. Streamed text is
+/// gathered and applied about 30 times a second (`DeltaCoalescer`), however fast it arrives.
+@MainActor
+@Observable
+final class ChatStore {
+    // MARK: Transcript model
+
+    @MainActor
+    @Observable
+    final class Message: Identifiable {
+        enum Role: Equatable { case user, binMan }
+        let id = UUID()
+        let role: Role
+        var blocks: [Block]
+        let date: Date
+        /// True while this message is still arriving.
+        var isStreaming = false
+        /// When the answer finished, for "took 12s".
+        var finishedAt: Date?
+        /// What the turn cost, when it finished cleanly.
+        var usage: ChatUsage?
+
+        init(role: Role, blocks: [Block], date: Date = Date(), isStreaming: Bool = false) {
+            self.role = role
+            self.blocks = blocks
+            self.date = date
+            self.isStreaming = isStreaming
+        }
+
+        /// Everything said in text, for copy and accessibility.
+        var plainText: String {
+            blocks.compactMap { if case .text(let t) = $0 { t.text } else { nil } }.joined(separator: "\n\n")
+        }
+
+        var hasError: Bool { blocks.contains { if case .error = $0 { true } else { false } } }
+        var duration: TimeInterval? { finishedAt.map { $0.timeIntervalSince(date) } }
+    }
+
+    enum Block: Identifiable, Equatable {
+        case text(TextBlock)
+        case tool(ToolBlock)
+        case proposal(ProposalBlock)
+        case error(ErrorBlock)
+
+        var id: String {
+            switch self {
+            case .text(let b): b.id.uuidString
+            case .tool(let b): b.id
+            case .proposal(let b): "proposal-" + b.id
+            case .error(let b): b.id.uuidString
+            }
+        }
+    }
+
+    struct TextBlock: Equatable {
+        var id = UUID()
+        /// Markdown, possibly half-finished while streaming.
+        var text: String
+    }
+
+    struct ToolBlock: Equatable {
+        enum State: Equatable { case running, done, failed }
+        /// The CLI's tool-use id.
+        let id: String
+        /// Bare tool name (`list_folder`).
+        let name: String
+        let input: JSONValue
+        var state: State
+        /// One line in his voice: "Having a look in ~/Downloads…" while running, then the tool's own
+        /// "Had a look in ~/Downloads · 42 items".
+        var summary: String
+        /// For the expanded row: the call as made.
+        var detail: String
+        /// What the tool returned, for the tidy key/value view (and "Show raw").
+        var result: JSONValue?
+    }
+
+    struct ProposalBlock: Equatable {
+        enum Status: Equatable {
+            case proposed
+            /// Put out; `added` of them went onto the kerb (the rest were already out or refused).
+            case onTheKerb(added: Int)
+            case dismissed
+        }
+
+        /// Same as the tool-use id it came from.
+        var id: String { proposal.id }
+        let proposal: Proposal
+        /// Paths of accepted items the user has ticked. All accepted items start ticked.
+        var ticked: Set<String>
+        var status: Status = .proposed
+        /// Per item, after "Put on the kerb" or "Keep": why it didn't go out, or that it's kept.
+        var notes: [String: String] = [:]
+        /// Items the user chose to keep from this card.
+        var kept: Set<String> = []
+        /// What actually went onto the kerb from this card, for "Take them back in".
+        var wentOut: [String] = []
+        var wentOutBytes: Int64 = 0
+
+        var tickedBytes: Int64 {
+            proposal.accepted.filter { ticked.contains($0.path) }.reduce(0) { $0 + ($1.bytes ?? 0) }
+        }
+        var tickedCount: Int { proposal.accepted.filter { ticked.contains($0.path) }.count }
+    }
+
+    struct ErrorBlock: Equatable {
+        var id = UUID()
+        let failure: ChatFailure
+        /// In his voice, for the row.
+        let friendly: String
+        /// The real reason, for "details".
+        let raw: String
+        var isCancellation: Bool { failure == .cancelled }
+    }
+
+    // MARK: State
+
+    private(set) var messages: [Message] = []
+    /// A turn is streaming. The crab is `.thinking` on the street meanwhile.
+    private(set) var isRunning = false
+    /// Whether a `claude` command was found (checked at launch, on every send and on "Check again").
+    private(set) var isAvailable: Bool
+    /// The last finished turn's usage, for a quiet footer or a debug line.
+    private(set) var lastUsage: ChatUsage?
+    /// The chat pane is showing. Remembered between launches.
+    var paneOpen: Bool {
+        didSet { if persist, paneOpen != oldValue { AppPaths.defaults.set(paneOpen, forKey: Self.paneKey) } }
+    }
+    /// Bumped when something outside the pane starts a question ("Ask the Bin Man about this"), so
+    /// the transcript scrolls to it and the composer takes focus.
+    private(set) var revealCount = 0
+
+    /// Developer counter: how many times streamed text was applied to the transcript.
+    @ObservationIgnored private(set) var textApplications = 0
+    @ObservationIgnored private(set) var deltasReceived = 0
+
+    @ObservationIgnored private let transport: HeadOfficeTransport?
+    @ObservationIgnored private let model: BinManModel
+    @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let persist: Bool
+    @ObservationIgnored private var runTask: Task<Void, Never>?
+    /// What the last user message was, for `retry`.
+    @ObservationIgnored private var lastPrompt: (text: String, display: String)?
+    @ObservationIgnored private var coalescer = DeltaCoalescer()
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "chat")
+
+    static let paneKey = "chat.paneOpen"
+
+    /// `live: false` is for renders and the probe's in-memory model: nothing is remembered.
+    /// `transport` replaces head office (the scripted fake); by default it's the real CLI.
+    init(model: BinManModel, settings: AppSettings, live: Bool = true, transport: HeadOfficeTransport? = nil) {
+        self.model = model
+        self.settings = settings
+        persist = live && transport == nil
+        paneOpen = (live ? AppPaths.defaults.object(forKey: Self.paneKey) as? Bool : nil) ?? true
+        if let transport {
+            self.transport = transport
+            isAvailable = true
+        } else {
+            isAvailable = live && ClaudeCLI.locate() != nil
+            self.transport = live ? HeadOfficeLauncher.mcpExecutable().map { HeadOfficeTransport.live(mcpCommand: $0) } : nil
+        }
+    }
+
+    // MARK: Talking
+
+    /// Sends a message. `display` is what the transcript shows when it differs from what's sent
+    /// (a canned question with the details spelled out for Claude).
+    func send(_ text: String, display: String? = nil) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isRunning else { return }
+        let shown = display ?? trimmed
+        lastPrompt = (trimmed, shown)
+        messages.append(Message(role: .user, blocks: [.text(TextBlock(text: shown))]))
+        run(trimmed)
+    }
+
+    /// The last thing the user said, for Up-arrow in an empty composer.
+    var lastUserText: String? {
+        messages.last(where: { $0.role == .user })?.plainText
+    }
+
+    /// Stops the turn that's running. What arrived so far stays; an error row says it was stopped.
+    func stop() {
+        transport?.cancel()
+    }
+
+    /// Asks the last question again. A failed, stopped or untouched answer to it is replaced; one
+    /// whose proposal was acted on stays, and the new answer follows it.
+    func retry() {
+        guard !isRunning, let last = lastPrompt else { return }
+        if let message = messages.last, message.role == .binMan {
+            let actedOn = message.blocks.contains {
+                if case .proposal(let p) = $0 { p.status != .proposed } else { false }
+            }
+            if !actedOn { messages.removeLast() }
+        }
+        run(last.text)
+    }
+
+    /// A proposal card is waiting for an answer (the street holds its replies meanwhile).
+    var hasOpenProposal: Bool {
+        paneOpen && messages.contains { m in m.blocks.contains { if case .proposal(let p) = $0 { p.status == .proposed } else { false } } }
+    }
+
+    /// Whether `retry` has something to ask again.
+    var canRetry: Bool { !isRunning && lastPrompt != nil && isAvailable }
+
+    /// A fresh conversation: transcript cleared, head office forgets.
+    func newChat() {
+        transport?.reset()
+        runTask?.cancel()
+        flushTask?.cancel()
+        flushTask = nil
+        coalescer = DeltaCoalescer()
+        messages = []
+        lastPrompt = nil
+        lastUsage = nil
+        if isRunning { endRun() }
+        checkAvailability()
+    }
+
+    /// "Check again" on the not-set-up panel, and before every run.
+    func checkAvailability() {
+        guard persist else { return }
+        isAvailable = ClaudeCLI.locate() != nil
+    }
+
+    /// For app quit: nothing of ours outlives the app.
+    func shutdown() {
+        transport?.shutdown()
+    }
+
+    /// "Ask the Bin Man about this" on a file row: opens the pane and asks.
+    func askAbout(_ item: ScanItem, in category: CleanupCategory) {
+        let age = item.modified.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: .now) } ?? "unknown"
+        let path = (item.url.path as NSString).abbreviatingWithTildeInPath
+        reveal()
+        send("What is this, and is it safe to bin? \(path) (\(item.bytes.bytesString), last modified \(age), found in my \"\(category.name)\" bin). Have a look if you need to.",
+             display: "What's \(item.name)? Can I bin it?")
+    }
+
+    /// "Review my scan".
+    func reviewScan() {
+        reveal()
+        send(ChatSuggestions.reviewPrompt, display: "Can you look over the scan and tell me what's safe to bin?")
+    }
+
+    func ask(_ suggestion: ChatSuggestion) {
+        send(suggestion.prompt, display: suggestion.title)
+    }
+
+    /// Opens the pane and asks the transcript to scroll to the newest message.
+    func reveal() {
+        paneOpen = true
+        revealCount += 1
+    }
+
+    /// Questions for an empty conversation, from the last scan.
+    var suggestions: [ChatSuggestion] {
+        ChatSuggestions.make(bins: model.results.map { .init(id: $0.category.id, name: $0.category.name, bytes: $0.totalBytes) })
+    }
+
+    /// The whole conversation as plain text, for "Copy conversation".
+    var transcriptText: String {
+        messages.map { m in
+            let who = m.role == .user ? "You" : "Bin Man"
+            var parts: [String] = []
+            for block in m.blocks {
+                switch block {
+                case .text(let t): parts.append(t.text)
+                case .tool(let t): parts.append("· " + t.summary)
+                case .proposal(let p):
+                    let items = p.proposal.accepted.map { "  - \(($0.path as NSString).abbreviatingWithTildeInPath) (\($0.bytes?.bytesString ?? "?")): \($0.reason)" }
+                    parts.append("[Proposal] \(p.proposal.title): \(p.proposal.summary)\n" + items.joined(separator: "\n"))
+                case .error(let e): parts.append("(\(e.friendly))")
+                }
+            }
+            return "\(who):\n" + parts.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    var headOfficeModel: HeadOfficeModel {
+        get { settings.chat.model }
+        set { settings.chat.model = newValue }
+    }
+
+    // MARK: Proposals
+
+    func toggle(_ item: Proposal.Item, in proposalID: String) {
+        updateProposal(proposalID) { block in
+            guard block.status == .proposed, item.isAccepted, !block.kept.contains(item.path) else { return }
+            if block.ticked.contains(item.path) { block.ticked.remove(item.path) } else { block.ticked.insert(item.path) }
+        }
+    }
+
+    /// "Not now": the card folds away, and can be brought back.
+    func dismiss(_ proposalID: String) {
+        updateProposal(proposalID) { if $0.status == .proposed { $0.status = .dismissed } }
+    }
+
+    func restore(_ proposalID: String) {
+        updateProposal(proposalID) { if $0.status == .dismissed { $0.status = .proposed } }
+    }
+
+    /// Puts the ticked items on the kerb, filed like dropped items (the most specific bin that
+    /// looks there, else "Dropped on Bin Man"), with this proposal as their origin. Every item is
+    /// checked again by `KerbStore` (policy, keep list, Trash). Uses the sizes the tool measured.
+    func putOnKerb(_ proposalID: String, ticked: Set<String>? = nil) {
+        guard let block = proposalBlock(proposalID), block.status == .proposed else { return }
+        let chosen = ticked ?? block.ticked
+        var added: [String] = [], addedBytes: Int64 = 0
+        var notes = block.notes
+        for item in block.proposal.accepted where chosen.contains(item.path) && !block.kept.contains(item.path) {
+            // Sizes come from the tool; one it ran out of time on counts as 0 rather than block the UI measuring.
+            let outcome = model.kerb.drop(item.url, bytes: item.bytes ?? 0,
+                                          origin: .proposal(title: block.proposal.title))
+            switch outcome {
+            case .added:
+                added.append(item.path); addedBytes += item.bytes ?? 0
+                notes[item.path] = nil
+            case .alreadyOut: notes[item.path] = "Already on the kerb."
+            case .refused(let why): notes[item.path] = why
+            }
+        }
+        updateProposal(proposalID) {
+            $0.status = .onTheKerb(added: added.count)
+            $0.notes = notes
+            $0.wentOut = added
+            $0.wentOutBytes = addedBytes
+        }
+        model.touch()
+        model.speech = Voice.proposalOnKerb(count: added.count, bytes: addedBytes)
+    }
+
+    /// "Take them back in": what this card put out comes off the kerb, and the card is live again.
+    func takeBackIn(_ proposalID: String) {
+        guard let block = proposalBlock(proposalID), case .onTheKerb = block.status else { return }
+        model.kerb.takeIn(block.wentOut)
+        updateProposal(proposalID) {
+            $0.status = .proposed
+            $0.ticked = Set($0.wentOut)
+            $0.wentOut = []
+            $0.wentOutBytes = 0
+        }
+        model.touch()
+        model.speech = Voice.takenBackIn
+    }
+
+    /// "Keep this, stop suggesting it" on a proposal row: onto the keep list, off the card.
+    func keep(_ item: Proposal.Item, in proposalID: String) {
+        model.keep(url: item.url)
+        updateProposal(proposalID) {
+            $0.kept.insert(item.path)
+            $0.ticked.remove(item.path)
+            $0.notes[item.path] = "Kept. Bin Man won't suggest it again."
+        }
+    }
+
+    /// "Review" on a settled card: the kerb review in the bottom bar.
+    func reviewKerb() {
+        model.route = .kerb
+    }
+
+    private func proposalBlock(_ id: String) -> ProposalBlock? {
+        for message in messages.reversed() {
+            for block in message.blocks { if case .proposal(let p) = block, p.id == id { return p } }
+        }
+        return nil
+    }
+
+    private func updateProposal(_ id: String, _ change: (inout ProposalBlock) -> Void) {
+        for message in messages.reversed() {
+            for b in message.blocks.indices {
+                guard case .proposal(var p) = message.blocks[b], p.id == id else { continue }
+                change(&p)
+                message.blocks[b] = .proposal(p)
+                return
+            }
+        }
+    }
+
+    // MARK: Running a turn
+
+    private func run(_ text: String) {
+        guard let transport else {
+            appendFailure(.notInstalled)
+            return
+        }
+        checkAvailability()
+        transport.setModel(settings.chat.model.cliAlias)
+        // The first message of a conversation carries the lie of the land.
+        let prompt = transport.isContinuing() ? text : briefing() + text
+        let message = Message(role: .binMan, blocks: [], isStreaming: true)
+        messages.append(message)
+        isRunning = true
+        coalescer = DeltaCoalescer()
+        model.touch()
+        model.isThinking = true
+        model.worried = false
+        model.speech = Voice.thinking
+
+        let stream = transport.send(prompt)
+        runTask = Task { [weak self] in
+            var failure: ChatFailure?
+            do {
+                for try await event in stream {
+                    self?.apply(event, to: message)
+                }
+            } catch {
+                failure = error as? ChatFailure ?? .cliError(error.localizedDescription)
+            }
+            self?.finish(message, failure: failure)
+        }
+    }
+
+    private func briefing() -> String {
+        HeadOffice.briefing(disk: model.disk, results: model.results, kerb: model.kerb.kerb,
+                            binDay: settings.nextCollectionWords().map { words in
+                                words + (settings.binDay.collectAutomatically ? " (collects automatically)" : " (asks first)")
+                            },
+                            keepCount: model.kerb.keep.entries.count)
+    }
+
+    private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    private func apply(_ event: ChatEvent, to message: Message) {
+        if case .textDelta(let delta) = event {
+            deltasReceived += 1
+            if let text = coalescer.add(delta, now: Self.now()) {
+                appendText(text, to: message)
+            } else {
+                scheduleFlush(message)
+            }
+            return
+        }
+        // Anything else lands after the text before it.
+        flushText(message)
+        switch event {
+        case .started, .textDelta:
+            break
+        case .toolStarted(let id, let name, let input):
+            message.blocks.append(.tool(ToolBlock(id: id, name: name, input: input, state: .running,
+                                                  summary: Voice.toolRunning(name, input: input),
+                                                  detail: Self.describeCall(name, input))))
+        case .toolFinished(let id, let summary, let isError, let result):
+            for b in message.blocks.indices {
+                guard case .tool(var tool) = message.blocks[b], tool.id == id else { continue }
+                tool.state = isError ? .failed : .done
+                tool.summary = summary
+                tool.result = result
+                message.blocks[b] = .tool(tool)
+            }
+        case .proposal(let proposal):
+            let out = model.kerb.kerb
+            let ticked = Set(proposal.accepted.map(\.path).filter { !out.contains(path: $0) })
+            var block = ProposalBlock(proposal: proposal, ticked: ticked)
+            for item in proposal.accepted where out.contains(path: item.path) { block.notes[item.path] = "Already on the kerb." }
+            message.blocks.append(.proposal(block))
+            model.proposalArrived(count: proposal.accepted.count)
+        case .finished(let usage):
+            lastUsage = usage
+            message.usage = usage
+            log.info("Turn finished: \(usage.turns) turns, \(usage.outputTokens) tokens out, $\(usage.costUSD, format: .fixed(precision: 4))")
+        }
+    }
+
+    private func appendText(_ text: String, to message: Message) {
+        textApplications += 1
+        if case .text(var block) = message.blocks.last {
+            block.text += text
+            message.blocks[message.blocks.count - 1] = .text(block)
+        } else {
+            message.blocks.append(.text(TextBlock(text: text)))
+        }
+    }
+
+    private func scheduleFlush(_ message: Message) {
+        guard flushTask == nil, let due = coalescer.due() else { return }
+        let wait = max(0, due - Self.now())
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.flushTask = nil
+            self.flushText(message)
+        }
+    }
+
+    private func flushText(_ message: Message) {
+        flushTask?.cancel()
+        flushTask = nil
+        if let text = coalescer.take(now: Self.now()) { appendText(text, to: message) }
+    }
+
+    private func finish(_ message: Message, failure: ChatFailure?) {
+        flushText(message)
+        message.isStreaming = false
+        message.finishedAt = Date()
+        for b in message.blocks.indices {
+            guard case .tool(var tool) = message.blocks[b], tool.state == .running else { continue }
+            tool.state = .failed
+            tool.summary = failure == .cancelled ? "Stopped" : "Didn't finish"
+            message.blocks[b] = .tool(tool)
+        }
+        if let failure {
+            message.blocks.append(.error(ErrorBlock(failure: failure, friendly: Voice.headOfficeFailure(failure),
+                                                    raw: failure.detail)))
+        }
+        endRun()
+        if let failure, failure != .cancelled {
+            model.speech = Voice.noSignal
+            model.worried = true
+            log.error("Head office failed: \(failure.detail, privacy: .private)")
+        } else if failure == nil {
+            // A clipboard still up from a proposal says more than "head office has spoken".
+            if model.acting != .clipboard { model.speech = Voice.answered }
+            model.sounds.play(.radio)
+        }
+        model.touch()
+        announce(failure == nil ? "Bin Man answered." : failure == .cancelled ? "Stopped." : "Bin Man couldn't reach head office.")
+    }
+
+    private func endRun() {
+        isRunning = false
+        model.isThinking = false
+        runTask = nil
+    }
+
+    private func appendFailure(_ failure: ChatFailure) {
+        let message = Message(role: .binMan, blocks: [.error(ErrorBlock(failure: failure, friendly: Voice.headOfficeFailure(failure),
+                                                                      raw: failure.detail))])
+        message.finishedAt = message.date
+        messages.append(message)
+    }
+
+    /// VoiceOver hears when an answer lands, wherever focus is.
+    private func announce(_ text: String) {
+        guard persist || transport != nil, let window = NSApp?.mainWindow else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// `list_folder(path: "~/Downloads", limit: 40)`
+    static func describeCall(_ name: String, _ input: JSONValue) -> String {
+        let args = (input.object ?? [:]).sorted { $0.key < $1.key }.map { key, value in
+            let shown = value.compactString
+            return "\(key): \(shown.count > 200 ? String(shown.prefix(200)) + "…" : shown)"
+        }
+        return "\(name)(\(args.joined(separator: ", ")))"
+    }
+
+    // MARK: Samples
+
+    /// Renders and the fake stream: a ready-made transcript, nothing sent anywhere.
+    func loadSample(_ messages: [Message], running: Bool = false, available: Bool = true) {
+        self.messages = messages
+        isRunning = running
+        isAvailable = available
+        if let last = messages.last(where: { $0.role == .user }) { lastPrompt = (last.plainText, last.plainText) }
+    }
+}
+
+/// Where a turn's events come from: the real CLI, or a scripted fake.
+struct HeadOfficeTransport {
+    var isContinuing: () -> Bool
+    var send: (String) -> AsyncThrowingStream<ChatEvent, Error>
+    var cancel: () -> Void
+    var reset: () -> Void
+    var setModel: (String?) -> Void
+    var shutdown: () -> Void
+
+    static func live(mcpCommand: String) -> HeadOfficeTransport {
+        // An isolated (`--data-dir`) app hands its folders on, so head office's tools read the
+        // test records, never the real ones.
+        let session = ClaudeSession(configuration: .init(mcpCommand: mcpCommand, mcpArguments: ["--mcp"] + AppPaths.childArguments))
+        return HeadOfficeTransport(isContinuing: { session.isContinuing }, send: { session.send($0) },
+                                   cancel: { session.cancel() }, reset: { session.reset() },
+                                   setModel: { session.configuration.model = $0 },
+                                   shutdown: { session.cancelAndWait(timeout: 2) })
+    }
+}

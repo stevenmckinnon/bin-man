@@ -1,0 +1,22 @@
+# Build output
+.build/
+build/
+*.app
+*.dmg
+*.dSYM/
+.swiftpm/
+xcuserdata/
+DerivedData/
+
+# Never commit signing material (the Sparkle private key lives in the Keychain; see scripts/release.sh)
+*.p12
+*.pem
+*.key
+*.cer
+*.provisionprofile
+
+# macOS
+.DS_Store
+
+# Tooling
+node_modules/

@@ -1,0 +1,40 @@
+name: Deploy site to Cloudflare
+
+# Builds the site in site/ and deploys it as Workers static assets (site/wrangler.jsonc), like Dashbar's.
+# Move this file to .github/workflows/site.yml.
+# Secrets: CLOUDFLARE_API_TOKEN (an "Edit Cloudflare Workers" API token) and CLOUDFLARE_ACCOUNT_ID.
+# It also runs after a release changes appcast.xml, so the version baked into the page stays current
+# (the page fetches the feed live as well, so this is belt and braces).
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "appcast.xml", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+        working-directory: site
+      - run: npm run build
+        working-directory: site
+      - run: npx wrangler deploy
+        working-directory: site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"

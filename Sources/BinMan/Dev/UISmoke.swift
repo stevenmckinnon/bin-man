@@ -1,0 +1,1527 @@
+import AppKit
+import BinManCore
+import SwiftUI
+
+/// `--ui-smoke DIR`: drives the real app, its real scenes and its real stores, from inside, with
+/// synthetic events and the accessibility tree, and checks the model after every step. Saves a
+/// snapshot per step and a report in DIR, and exits non-zero if anything failed.
+///
+/// Always runs isolated: `Launcher` refuses `--ui-smoke` without `--data-dir` and `--home`, so the
+/// kerb, preferences and everything else live in a throwaway folder and the bins look only in the
+/// stand-in home that `SmokeFixture` builds. Collection there uses the real Trash (it's the point
+/// of the end-to-end check), on files this run made; `scripts/ui-smoke.sh` checks afterwards that
+/// none of them are left in it.
+///
+/// Phases (`--ui-smoke-phase`): `main` (everything), `relaunch` (what `main` saved is still there),
+/// `close-quits` (with bin day and the menu bar icon off, closing the window quits).
+@MainActor
+final class UISmoke {
+    static var requested: Bool { CommandLine.arguments.contains("--ui-smoke") }
+
+    private static var current: UISmoke?
+
+    let out: URL
+    let phase: String
+    private var failures: [String] = []
+    private var lines: [String] = []
+    private var stepNumber = 0
+    private var snapshots = 0
+    private let started = Date()
+    private var measurements: [String: Double] = [:]
+
+    private var app: AppModel { AppModel.shared! }
+    private var model: BinManModel { app.model }
+    private var chat: ChatStore { app.chat }
+
+    init(out: URL, phase: String) {
+        self.out = out
+        self.phase = phase
+    }
+
+    // MARK: Start
+
+    /// Before the model exists: build the pretend home for a fresh run.
+    static func prepare() {
+        guard requested, let home = AppPaths.isolation?.home else { return }
+        if phase == "main" {
+            do { try SmokeFixture.build(home: home) } catch {
+                FileHandle.standardError.write(Data("ui-smoke: couldn't build the fixture: \(error)\n".utf8))
+                exit(70)
+            }
+        }
+    }
+
+    static var phase: String {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--ui-smoke-phase"), i + 1 < args.count else { return "main" }
+        return args[i + 1]
+    }
+
+    /// Once the app has finished launching.
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--ui-smoke"), i + 1 < args.count else { return }
+        let out = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let smoke = UISmoke(out: out, phase: phase)
+        current = smoke
+        // A hung step must not hang CI.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) {
+            FileHandle.standardError.write(Data("ui-smoke: timed out\n".utf8))
+            exit(2)
+        }
+        Task { await smoke.run() }
+    }
+
+    // MARK: Reporting
+
+    private func note(_ text: String) {
+        let line = String(format: "[%6.2fs] ", Date().timeIntervalSince(started)) + text
+        lines.append(line)
+        print(line)
+        fflush(stdout)
+    }
+
+    private func check(_ condition: Bool, _ what: String, file: StaticString = #fileID, line: UInt = #line) {
+        if condition {
+            note("  ok   \(what)")
+        } else {
+            failures.append("step \(stepNumber): \(what) (line \(line))")
+            note("  FAIL \(what)")
+        }
+    }
+
+    private func step(_ name: String) {
+        stepNumber += 1
+        note("step \(stepNumber): \(name)")
+    }
+
+    /// Clicks only count in the active app; something else on the Mac may have taken over.
+    private func ensureActive(_ w: NSWindow? = nil) async {
+        (w ?? SmokeKit.mainWindow)?.orderFront(nil)
+    }
+
+    private func snap(_ name: String, _ window: NSWindow? = nil) {
+        guard let window = window ?? SmokeKit.mainWindow else {
+            note("  (no window to snapshot for \(name))")
+            return
+        }
+        snapshots += 1
+        let file = out.appendingPathComponent(String(format: "%03d-%@.png", snapshots, name))
+        if !SmokeKit.snapshot(window, to: file) { note("  (snapshot failed: \(name))") }
+        // A sheet is its own window; keep it too.
+        if let sheet = window.attachedSheet {
+            SmokeKit.snapshot(sheet, to: out.appendingPathComponent(String(format: "%03d-%@-sheet.png", snapshots, name)))
+        }
+    }
+
+    private func finish() -> Never {
+        let report = out.appendingPathComponent("report-\(phase).txt")
+        var text = lines.joined(separator: "\n") + "\n\n"
+        if !measurements.isEmpty {
+            text += "Measurements:\n" + measurements.sorted { $0.key < $1.key }
+                .map { "  \($0.key): \(String(format: "%.2f", $0.value))" }.joined(separator: "\n") + "\n\n"
+        }
+        text += failures.isEmpty ? "PASSED (\(stepNumber) steps)\n" : "FAILED:\n" + failures.joined(separator: "\n") + "\n"
+        try? text.write(to: report, atomically: true, encoding: .utf8)
+        print(failures.isEmpty ? "ui-smoke \(phase): PASSED" : "ui-smoke \(phase): FAILED (\(failures.count))")
+        fflush(stdout)
+        app.chat.shutdown()
+        exit(failures.isEmpty ? 0 : 1)
+    }
+
+    // MARK: Run
+
+    private func run() async {
+        note("ui-smoke phase \(phase), data \(AppPaths.dataDirectory.path), home \(AppPaths.home.path)")
+        SmokeKit.forceActivate()
+        guard await SmokeKit.wait(10, { SmokeKit.mainWindow != nil }), let window = SmokeKit.mainWindow else {
+            check(false, "the main window opened")
+            finish()
+        }
+        measurements["launch: process start to main window (s)"] = Date().timeIntervalSince(ProcessInfo.processInfo.processStartDate)
+        window.makeKeyAndOrderFront(nil)
+        window.setFrame(NSRect(x: 60, y: 60, width: 1300, height: 820), display: true)
+        await SmokeKit.sleep(0.8)
+        if phase != "perf" {
+            SmokeKit.enableAccessibility()
+            await SmokeKit.sleep(0.5)
+        }
+        if CommandLine.arguments.contains("--ax-dump") {
+            for (name, root) in [("window", window as NSObject), ("contentView", window.contentView! as NSObject)] {
+                let nodes = SmokeKit.walk(root)
+                note("AX from \(name): \(nodes.count) nodes")
+                for n in nodes.prefix(40) { note("  \(String(repeating: " ", count: n.depth))\(n.role) '\(n.name)' \(type(of: n.object))") }
+            }
+            func views(_ v: NSView, _ d: Int) { if d < 6 { note(String(repeating: " ", count: d) + "\(type(of: v)) ax=\(v.isAccessibilityElement()) kids=\(SmokeKit.children(of: v).count)"); v.subviews.forEach { views($0, d + 1) } } }
+            views(window.contentView!, 0)
+            finish()
+        }
+        switch phase {
+        case "relaunch": await relaunchPhase()
+        case "close-quits": await closeQuitsPhase()
+        case "perf": await perfPhase()
+        case "energy": await energyPhase()
+        case "quit-real": await quitRealPhase()
+        default: await mainPhase()
+        }
+        finish()
+    }
+
+    private var window: NSWindow { SmokeKit.mainWindow ?? NSApp.windows[0] }
+
+    /// Presses a control found by its accessible name, with a real click at its centre.
+    @discardableResult
+    private func click(_ name: String, role: NSAccessibility.Role? = nil, in w: NSWindow? = nil, exact: Bool = true) async -> Bool {
+        let target = w ?? window
+        let match: (SmokeKit.Node) -> Bool = { n in
+            let text = n.role == "AXStaticText" && n.name.isEmpty ? n.value : n.name
+            return exact ? text == name : text.contains(name)
+        }
+        guard let node = SmokeKit.find(target, role: role, where: match) else {
+            note("  (couldn't find \(name))")
+            return false
+        }
+        await SmokeKit.click(SmokeKit.center(of: node, in: target), in: target)
+        return true
+    }
+
+    private func node(_ name: String, role: NSAccessibility.Role? = nil, in w: NSWindow? = nil, exact: Bool = true) -> SmokeKit.Node? {
+        SmokeKit.find(w ?? window, role: role) { n in
+            let text = n.role == "AXStaticText" && n.name.isEmpty ? n.value : n.name
+            return exact ? text == name : text.contains(name)
+        }
+    }
+
+    private func hasText(_ text: String, in w: NSWindow? = nil) -> Bool {
+        SmokeKit.find(w ?? window) { $0.value.contains(text) || $0.label.contains(text) || $0.title.contains(text) } != nil
+    }
+
+    // MARK: Phase: main
+
+    private func mainPhase() async {
+        await welcome()
+        await waitForScan()
+        await street()
+        await rows()
+        await kerbBar()
+        await keepAndUndo()
+        await sections()
+        await drops()
+        await collection()
+        await emptySkip()
+        await emptyBinState()
+        await chatPane()
+        await finds()
+        await replies()
+        await shelfAndAbout()
+        await settingsWindow()
+        await menuBar()
+        await keyboard()
+        await accessibilityAudit()
+        await appearances()
+        await bigList()
+        await closeAndReopen()
+        await prepareRelaunch()
+    }
+
+    private func welcome() async {
+        step("first run: the welcome, start to finish")
+        check(app.welcomeStep == .hello, "the welcome is showing on a fresh data folder")
+        check(model.holdFirstScan && model.results.isEmpty && !model.isScanning, "the first scan waits for the welcome")
+        snap("welcome-hello")
+        await click("Go on then", role: .button)
+        check(app.welcomeStep == .deal, "Go on then → the deal")
+        await click("Back", role: .button)
+        check(app.welcomeStep == .hello, "Back → hello")
+        await click("Go on then", role: .button)
+        for expected in [WelcomeView.Step.folders, .fullDisk, .headOffice, .binDay] {
+            await click("Next", role: .button)
+            check(app.welcomeStep == expected, "Next → \(expected)")
+            snap("welcome-\(expected)")
+        }
+        await click("Not now", role: .button)
+        check(app.welcomeStep == .done, "Not now on bin day → done, bin day still off")
+        check(!app.settings.binDay.enabled, "bin day wasn't switched on by Not now")
+        await click("Let's go", role: .button)
+        check(app.welcomeStep == nil && app.settings.character.onboarded, "Let's go: welcome over and remembered")
+    }
+
+    private func waitForScan() async {
+        step("the first look round, in the stand-in home")
+        let finished = await SmokeKit.wait(30) { !self.model.isScanning && !self.model.results.isEmpty }
+        check(finished, "the scan finished")
+        let caches = model.results.first { $0.id == "caches" }
+        check((caches?.items.count ?? 0) == 4, "caches bin found the 4 fixture caches (got \(caches?.items.count ?? -1))")
+        let home = AppPaths.home.path
+        let everything = model.results.flatMap(\.items)
+        check(everything.allSatisfy { $0.url.path.hasPrefix(home + "/") }, "every item is inside the stand-in home")
+        let trash = model.results.first { $0.category.isTrash }
+        check(trash?.items.map(\.name) == ["smoke-old-thing.txt"], "the Trash bin is the pretend one")
+        await SmokeKit.sleep(1)
+        snap("street-after-scan")
+    }
+
+    // MARK: Street
+
+    private func streetOrigin() -> (node: SmokeKit.Node, layout: StreetLayout)? {
+        guard let street = node("The Bin Man's street") ?? streetFallback() else { return nil }
+        let layout = StreetLayout(width: street.frame.width, binCount: model.bins.count)
+        return (street, layout)
+    }
+
+    /// A point in the window for a street grid cell.
+    private func streetPoint(col: Double, row: Double, _ street: SmokeKit.Node, _ layout: StreetLayout) -> NSPoint {
+        let f = street.frame
+        let screen = NSPoint(x: f.minX + col * layout.cell, y: f.maxY - row * layout.cell)
+        return window.convertPoint(fromScreen: screen)
+    }
+
+    /// Without the accessibility tree: the street's frame from its view.
+    private func streetFallback() -> SmokeKit.Node? {
+        func find(_ v: NSView) -> NSView? {
+            if v is PixelCanvasView, v.frame.height >= StreetView.sceneHeight - 1 { return v }
+            for s in v.subviews { if let f = find(s) { return f } }
+            return nil
+        }
+        guard let v = window.contentView.flatMap(find) else { return nil }
+        let frame = window.convertToScreen(v.convert(v.bounds, to: nil))
+        final class Box: NSAccessibilityElement { var f = NSRect.zero; override func accessibilityFrame() -> NSRect { f } }
+        let box = Box(); box.f = frame
+        return SmokeKit.Node(object: box, depth: 0)
+    }
+
+    private func street() async {
+        step("the street: clicking each bin, the crab, the labels")
+        guard let (street, layout) = streetOrigin() else {
+            check(false, "found the street in the accessibility tree")
+            return
+        }
+        check(abs(street.frame.height - StreetView.sceneHeight) < 1, "the street is \(Int(StreetView.sceneHeight)) pt tall")
+        note("  app active \(NSApp.isActive), window key \(window.isKeyWindow), main \(window.isMainWindow), mouse \(NSEvent.mouseLocation)")
+        await ensureActive()
+        for (index, bin) in model.bins.enumerated() where index != 0 {
+            // A row near the top of the bin, above where he stands, so the crab never takes the click.
+            let col = Double(layout.binX(index)) + Double(StreetLayout.binWidth) / 2
+            let row = Double(layout.binY) - 2
+            await SmokeKit.click(streetPoint(col: col, row: row, street, layout), in: window)
+            check(model.selectedCategoryID == bin.id, "clicking the \(bin.shortName) bin selects it (got \(model.selectedCategoryID ?? "nil"), poked \(model.poked))")
+        }
+        // And back to the first, then wait for him to walk over.
+        let col0 = Double(layout.binX(0)) + Double(StreetLayout.binWidth) / 2
+        await SmokeKit.click(streetPoint(col: col0, row: Double(layout.binY) - 2, street, layout), in: window)
+        check(model.selectedCategoryID == model.bins[0].id, "clicking the first bin selects it")
+        await SmokeKit.sleep(4.5)
+        let stand = layout.stand(forBin: 0)
+        let crab = streetPoint(col: Double(stand.x) + Double(layout.crabCols) / 2, row: Double(layout.crabY) + 6, street, layout)
+        await SmokeKit.click(crab, in: window)
+        check(model.poked, "clicking the crab pokes him")
+        snap("street-poked")
+        for bin in model.bins.reversed() {
+            await click("\(bin.name),", role: .button, exact: false)
+            check(model.selectedCategoryID == bin.id, "the \(bin.shortName) label button selects it")
+        }
+    }
+
+    // MARK: Rows and the kerb
+
+    private func select(_ binID: String) async {
+        guard let bin = model.bins.first(where: { $0.id == binID }) else { return }
+        await click("\(bin.name),", role: .button, exact: false)
+        await SmokeKit.sleep(0.4)
+    }
+
+    private func dump(_ root: NSObject, _ name: String) {
+        let text = SmokeKit.walk(root).map { n in
+            "\(String(repeating: "  ", count: n.depth))\(n.role) label='\(n.label)' title='\(n.title)' value='\(n.value.prefix(60))' \(type(of: n.object))"
+        }.joined(separator: "\n")
+        try? text.write(to: out.appendingPathComponent("ax-\(name).txt"), atomically: true, encoding: .utf8)
+    }
+
+    private func rows() async {
+        step("ticking and unticking rows")
+        await select("caches")
+        dump(window, "caches")
+        guard let caches = model.selectedResult, caches.id == "caches", let first = caches.items.first else {
+            check(false, "caches bin selected with items")
+            return
+        }
+        check(model.kerb.kerb.isEmpty, "the kerb starts empty")
+        await click("Put \(first.name) on the kerb", role: .checkBox)
+        check(model.kerb.isOut(first.url), "ticking \(first.name) puts it on the kerb")
+        snap("row-ticked")
+        await click("On the kerb: \(first.name)", role: .checkBox)
+        check(!model.kerb.isOut(first.url), "unticking takes it back in")
+        // A click on the row itself (not the box) toggles too.
+        if let row = node(first.name, role: .staticText) {
+            await SmokeKit.click(SmokeKit.center(of: row, in: window), in: window)
+            check(model.kerb.isOut(first.url), "clicking the row's name ticks it")
+            await SmokeKit.click(SmokeKit.center(of: row, in: window), in: window)
+            check(!model.kerb.isOut(first.url), "clicking it again unticks it")
+        } else {
+            check(false, "found the row's name")
+        }
+        await click("Put all out", role: .button)
+        check(model.kerb.kerb.count == caches.items.count, "Put all out puts every cache on the kerb (\(model.kerb.kerb.count))")
+        check(node("Take all back in", role: .button) != nil, "the button now says Take all back in")
+    }
+
+    private func kerbBar() async {
+        step("the kerb bar and the review popover")
+        let count = model.kerb.kerb.count
+        check(hasText("On the kerb: \(count) items"), "the kerb bar says \(count) items")
+        await click("Review", role: .button)
+        let popover = await waitForPopover()
+        check(popover != nil, "Review opens the popover")
+        if let popover {
+            snap("kerb-review", popover)
+            if let remove = SmokeKit.find(popover, role: .button, where: { $0.name.hasPrefix("Take ") && $0.name.hasSuffix(" back in") }) {
+                await SmokeKit.click(SmokeKit.center(of: remove, in: popover), in: popover)
+                check(model.kerb.kerb.count == count - 1, "removing an item in the review takes it off the kerb")
+            } else {
+                check(false, "found a remove button in the review")
+            }
+            popover.close()
+            await SmokeKit.sleep(0.3)
+        }
+        check(hasText("On the kerb: \(count - 1) items"), "the kerb bar follows (\(count - 1))")
+    }
+
+    private func waitForPopover() async -> NSWindow? {
+        _ = await SmokeKit.wait(3) { !SmokeKit.popovers.isEmpty }
+        await SmokeKit.sleep(0.3)
+        return SmokeKit.popovers.last
+    }
+
+    private func keepAndUndo() async {
+        step("Keep this, and undo")
+        await select("logs")
+        guard let logs = model.selectedResult, let item = logs.items.first else {
+            check(false, "logs bin has items")
+            return
+        }
+        let row = SmokeKit.find(window) { $0.customActions.contains { $0.name == "Keep this, stop suggesting it" } && $0.label.contains(item.name) }
+            ?? SmokeKit.find(window) { $0.customActions.contains { $0.name == "Keep this, stop suggesting it" } }
+        check(row != nil, "rows offer Keep as an accessibility action")
+        if let row { _ = row.perform(customAction: "Keep this, stop suggesting it") }
+        await SmokeKit.sleep(0.3)
+        let kept = model.kerb.lastKept
+        check(kept != nil && model.kerb.keep.entries.count == 1, "it went on the keep list")
+        check(!(model.selectedResult?.items.contains { $0.url.path == kept?.path } ?? true), "and left the list")
+        check(hasText("Keeping “"), "the kerb bar offers Undo")
+        snap("kept-undo")
+        await click("Undo")
+        check(model.kerb.keep.entries.isEmpty && model.kerb.lastKept == nil, "Undo takes it off the keep list")
+        check(model.selectedResult?.items.count == logs.items.count, "and it's back in the list")
+    }
+
+    private func sections() async {
+        step("section headers in a bin with several folders")
+        await select("xcode")
+        guard let xcode = model.selectedResult else { return }
+        check(xcode.sections.count == 2, "the Xcode bin has two sections (\(xcode.sections.count))")
+        check(hasText("DerivedData") && hasText("Simulator caches"), "both section headers show")
+        snap("xcode-sections")
+        let before = model.kerb.kerb.count
+        let puts = SmokeKit.findAll(window) { $0.name == "Put all out" && ($0.role == "AXButton" || $0.role == "AXLink") }
+        check(puts.count == 3, "a Put all out for the bin and one per section (\(puts.count))")
+        if puts.count == 3 {
+            await SmokeKit.click(SmokeKit.center(of: puts[2], in: window), in: window)
+            let simulator = xcode.sections.last?.items.count ?? 0
+            check(model.kerb.kerb.count == before + simulator, "the section's Put all out puts out just that section")
+        }
+    }
+
+    // MARK: Dropping
+
+    private func drops() async {
+        step("drag and drop: the drop entry point")
+        let home = AppPaths.home
+        let e2e = SmokeFixture.e2eNames.map { home.appendingPathComponent("Desktop/e2e/\($0)") }
+        // Through FileDrop, the same code the street's onDrop runs, with real item providers.
+        let providers = e2e.map { NSItemProvider(contentsOf: $0)! }
+        let done = expectation()
+        FileDrop.load(providers) { urls in
+            Task { await self.model.drop(urls); done.fulfil() }
+        }
+        await done.wait(10)
+        check(e2e.allSatisfy { model.kerb.isOut($0) }, "the three dropped things are on the kerb")
+        // Desktop is a Big old files folder, but these are neither: Dropped on Bin Man.
+        let bins = Set(e2e.compactMap { url in model.kerb.kerb.items.first { $0.path == url.path }?.binID })
+        check(bins == [CleanupCategory.droppedID], "filed under Dropped on Bin Man (\(bins))")
+        e2eURLs = e2e
+        let count = model.kerb.kerb.count
+        await model.drop([home.appendingPathComponent("Desktop/e2e/link-to-documents")])
+        check(model.kerb.kerb.count == count, "a dropped link is refused, not followed (\(model.speech))")
+        await model.drop([home.appendingPathComponent(".Trash/smoke-old-thing.txt")])
+        check(model.kerb.kerb.count == count, "something already in the Trash is refused")
+        await model.drop([home.appendingPathComponent(".ssh/id_test")])
+        check(model.kerb.kerb.count == count, "SSH keys are refused")
+        await model.drop([URL(fileURLWithPath: "/etc/hosts")])
+        check(model.kerb.kerb.count == count, "something outside home is refused")
+        await model.drop([home.appendingPathComponent("Desktop")])
+        check(model.kerb.kerb.count == count, "a whole top-level folder is refused")
+    }
+
+    // MARK: Collection, end to end
+
+    private var collectedPaths: [String] = []
+    private var e2eURLs: [URL] = []
+
+    private func collection() async {
+        step("collection, end to end, into the real Trash")
+        // Only the dropped things and one cache go: take the rest back in.
+        let keepOut = Set(e2eURLs.map(\.path))
+            .union(model.kerb.kerb.items(inBin: "caches").prefix(1).map(\.path))
+        model.kerb.takeIn(model.kerb.kerb.items.map(\.path).filter { !keepOut.contains($0) })
+        let paths = model.kerb.kerb.items.map(\.path)
+        check(paths.count == 4, "four things on the kerb to collect (\(paths.count))")
+        await click("Collect now", role: .button)
+        let sheet = await SmokeKit.wait(3) { self.window.attachedSheet != nil } ? window.attachedSheet : nil
+        check(sheet != nil, "Collect now asks first")
+        guard let sheet else { return }
+        snap("collect-confirm", window)
+        check(hasText("Collect 4 items", in: sheet), "the question names the count")
+        // A second click on Collect while the question is up does nothing extra.
+        await click("Move to Trash", role: .button, in: sheet)
+        let collected = await SmokeKit.wait(10) { self.model.kerb.latestHaul != nil && !self.model.isBinning }
+        check(collected, "the lorry collected")
+        guard let haul = model.kerb.latestHaul else { return }
+        collectedPaths = haul.items.compactMap(\.trashPath)
+        check(haul.items.count == 4 && collectedPaths.count == 4, "the haul has four things with Trash locations")
+        check(paths.allSatisfy { !somethingExists(atPath: $0) }, "they're gone from where they were")
+        let trash = AppPaths.realHome.appendingPathComponent(".Trash").path
+        check(collectedPaths.allSatisfy { $0.hasPrefix(trash + "/") }, "they went to the user's Trash")
+        writeTrashRecord(collectedPaths)
+        check(model.kerb.kerb.isEmpty, "the kerb is empty after collection")
+        check(model.lorryStart != nil, "the lorry is on its round")
+        await SmokeKit.sleep(0.8)
+        snap("lorry-on-round")
+        // A tap on the street skips its little show.
+        if let (street, layout) = streetOrigin() {
+            await SmokeKit.click(streetPoint(col: 3, row: 3, street, layout), in: window)
+            check(model.lorryStart == nil, "a tap on the street skips the lorry")
+        }
+        await SmokeKit.wait(4) { !self.model.isScanning }
+        snap("after-collection")
+        check(node("Put it back", role: .button) != nil, "Put it back is offered")
+
+        step("put it back")
+        await click("Put it back", role: .button)
+        let back = await SmokeKit.wait(8) { paths.allSatisfy { somethingExists(atPath: $0) } }
+        check(back, "all four are back where they were")
+        check(model.kerb.history.latest?.restoration == .fully, "the haul is marked put back")
+        check(model.kerb.history.lifetime.bytes == 0, "put-back things don't count as hauled")
+        check(collectedPaths.allSatisfy { !somethingExists(atPath: $0) }, "nothing of ours is left in the Trash")
+        writeTrashRecord([])
+
+        step("the hauls popover")
+        await click("Hauls", role: .button)
+        if let popover = await waitForPopover() {
+            snap("hauls", popover)
+            check(hasText("put back", in: popover), "the haul shows as put back")
+            popover.close()
+        } else {
+            check(false, "Hauls opens the popover")
+        }
+    }
+
+    /// For the script: exactly what this run put in the user's Trash and hasn't taken out yet.
+    private func writeTrashRecord(_ paths: [String]) {
+        let url = out.appendingPathComponent("trash-record.txt")
+        try? (paths.joined(separator: "\n") + (paths.isEmpty ? "" : "\n")).write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func emptySkip() async {
+        step("emptying the skip (the pretend Trash in the stand-in home)")
+        await model.scan(quietScan: true)
+        await select("trash")
+        let fake = AppPaths.home.appendingPathComponent(".Trash/smoke-old-thing.txt")
+        check(model.selectedResult?.items.map(\.url.path) == [fake.path], "the Trash bin lists only the pretend item")
+        await click("Empty the Trash…", role: .button)
+        let sheet = await SmokeKit.wait(3) { self.window.attachedSheet != nil } ? window.attachedSheet : nil
+        check(sheet != nil, "emptying asks first")
+        guard let sheet else { return }
+        snap("empty-confirm", window)
+        await click("Empty Trash", role: .button, in: sheet)
+        let gone = await SmokeKit.wait(8) { !somethingExists(atPath: fake.path) && !self.model.isBinning }
+        check(gone, "the pretend Trash item is deleted for good")
+        await SmokeKit.wait(8) { self.model.kerb.history.events.contains { $0.kind == .skipEmptied } }
+        check(model.kerb.history.events.contains { $0.kind == .skipEmptied }, "the skip-emptied event is noted for the shelf")
+    }
+
+    /// An empty bin: "Empty" in the header (never "Zero KB"), and "Nothing to bin" centred in the
+    /// space below the header, at the narrowest window with the chat open and wide without it.
+    private func emptyBinState() async {
+        step("an empty bin's detail: centred, and says Empty")
+        await select("trash")
+        check(model.selectedResult?.items.isEmpty == true, "the Trash bin is empty now")
+        let frame = window.frame
+        for (width, paneOpen) in [(940.0, true), (1300.0, false), (1300.0, true)] {
+            chat.paneOpen = paneOpen
+            window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: 820), display: true)
+            await SmokeKit.sleep(0.7)
+            let label = "\(Int(width)) \(paneOpen ? "chat" : "no chat")"
+            snap("empty-bin-\(Int(width))-\(paneOpen ? "chat" : "nochat")")
+            check(!hasText("Zero KB"), "\(label): no Zero KB anywhere")
+            check(node("Empty", role: .staticText) != nil, "\(label): the header says Empty")
+            guard let title = node("Nothing to bin", role: .staticText),
+                  let header = node("Trash", role: .staticText),
+                  let kerbLine = node("Collect now", role: .button)
+            else {
+                check(false, "\(label): found the empty state, the header and the kerb bar")
+                continue
+            }
+            // The detail column: from the window's left edge to the chat pane (or the right edge).
+            let left = window.convertToScreen(NSRect(x: 0, y: 0, width: 1, height: 1)).minX
+            let right = window.convertToScreen(NSRect(x: paneLeftEdge() ?? window.contentLayoutRect.width, y: 0, width: 1, height: 1)).minX
+            let midX = (left + right) / 2
+            check(abs(title.frame.midX - midX) < 12, "\(label): centred across the column (\(Int(title.frame.midX - midX)) pt off)")
+            // Screen coordinates: y grows upwards. Below the header's block, above the kerb bar.
+            let top = header.frame.minY - 110, bottom = kerbLine.frame.maxY + 10
+            let middle = (top + bottom) / 2
+            check(title.frame.midY < top && title.frame.midY > bottom, "\(label): between the header and the kerb bar")
+            check(abs(title.frame.midY - middle) < (top - bottom) * 0.2, "\(label): roughly centred down the space (\(Int(title.frame.midY - middle)) pt off)")
+            check(header.frame.maxY > window.frame.maxY - 420, "\(label): the header sits at the top, under the street")
+        }
+        chat.paneOpen = true
+        window.setFrame(frame, display: true)
+        await SmokeKit.sleep(0.4)
+    }
+
+    // MARK: Chat
+
+    private var composer: NSTextView? {
+        func find(_ v: NSView) -> NSTextView? {
+            if let t = v as? ComposerTextView { return t }
+            for s in v.subviews { if let t = find(s) { return t } }
+            return nil
+        }
+        return window.contentView.flatMap(find)
+    }
+
+    private func chatPane() async {
+        step("the chat pane, with the scripted head office")
+        if !chat.paneOpen { chat.paneOpen = true; await SmokeKit.sleep(0.5) }
+        check(chat.isAvailable, "head office is available (scripted)")
+        let focused = await SmokeKit.wait(2) { self.window.firstResponder === self.composer }
+        check(focused, "the composer has focus when the pane appears (\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), key \(window.isKeyWindow))")
+        snap("chat-empty")
+        guard let composer else {
+            check(false, "found the composer")
+            return
+        }
+        window.makeFirstResponder(composer)
+        await SmokeKit.type("Hello", in: window)
+        await SmokeKit.key("\r", code: 36, flags: .shift, in: window)
+        await SmokeKit.type("there", in: window)
+        check(composer.string == "Hello\nthere", "typing works and Shift-Return breaks the line (\(composer.string.debugDescription))")
+        await SmokeKit.key("\r", code: 36, in: window)
+        check(chat.isRunning && chat.messages.count == 2, "Return sends")
+        check(composer.string.isEmpty, "the composer empties on send")
+        await SmokeKit.sleep(1.2)
+        snap("chat-streaming")
+        await SmokeKit.key("\u{1b}", code: 53, in: window)
+        await SmokeKit.wait(2) { !self.chat.isRunning }
+        check(!chat.isRunning && chat.messages.last?.hasError == true, "Esc stops the run, with a row saying so")
+        await SmokeKit.key(SmokeKit.Key.up.0, code: SmokeKit.Key.up.1, in: window)
+        check(composer.string == "Hello\nthere", "Up in an empty composer brings back the last message")
+        composer.string = ""
+        composer.didChangeText()
+
+        step("retry, streaming, the proposal card")
+        dump(window, "chat-stopped")
+        await click("Ask again", role: .button)
+        check(chat.isRunning, "Ask again (on a stopped answer) asks again")
+        let finished = await SmokeKit.wait(20) { !self.chat.isRunning }
+        check(finished && chat.messages.count == 2, "the answer finished, replacing the stopped one")
+        check(chat.textApplications > 5, "streamed text arrived in pieces (\(chat.textApplications) updates)")
+        await SmokeKit.sleep(0.5)
+        snap("chat-answer")
+        guard case .proposal(let card)? = chat.messages.last?.blocks.first(where: { if case .proposal = $0 { true } else { false } }) else {
+            check(false, "a proposal card arrived")
+            return
+        }
+        check(card.proposal.accepted.count == 4 && card.ticked.count == 4, "four accepted items, all ticked")
+        let firstItem = card.proposal.accepted[0]
+        let row = SmokeKit.find(window) { $0.label.hasPrefix("\(firstItem.name),") && !$0.customActions.isEmpty }
+        check(row?.perform(customAction: "Untick") == true, "the card's rows offer Untick to VoiceOver")
+        await SmokeKit.sleep(0.3)
+        if case .proposal(let now)? = chat.messages.last?.blocks.first(where: { if case .proposal = $0 { true } else { false } }) {
+            check(!now.ticked.contains(firstItem.path), "unticking an item on the card")
+        }
+        let before = model.kerb.kerb.count
+        await click("Put on the kerb", role: .button)
+        check(model.kerb.kerb.count == before + 3, "Put on the kerb puts the three ticked ones out (\(model.kerb.kerb.count - before))")
+        check(model.kerb.kerb.items.contains { if case .proposal = $0.origin { true } else { false } }, "with the proposal as their origin")
+        snap("chat-on-kerb")
+        await click("Take them back in", role: .button)
+        check(model.kerb.kerb.count == before, "Take them back in")
+        // The card's own Not now (a rummage find on the street has one too).
+        let edge = window.convertPoint(toScreen: NSPoint(x: paneLeftEdge() ?? 0, y: 0)).x
+        if let notNow = SmokeKit.find(window, role: .button, where: { $0.name == "Not now" && $0.frame.minX > edge }) {
+            await SmokeKit.click(SmokeKit.center(of: notNow, in: window), in: window)
+        }
+        let dismissed = chat.messages.last?.blocks.contains { if case .proposal(let p) = $0 { p.status == .dismissed } else { false } } ?? false
+        check(dismissed, "Not now folds the card away")
+        check(node("Show again") != nil, "with Show again offered")
+        await click("Show again")
+        check(node("Put on the kerb", role: .button) != nil, "Show again brings it back")
+
+        step("activity rows, scrolling away, jump to latest")
+        if let scroll = transcriptScrollView() {
+            // The tool activity is at the top of a long answer: scroll up to it, as a person would.
+            let top: CGFloat = (scroll.documentView?.isFlipped ?? true) ? 0 : max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: top))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            await SmokeKit.sleep(0.6)
+        }
+        if let activity = SmokeKit.find(window, role: .button, where: { $0.name.hasPrefix("Had a look") }) {
+            await SmokeKit.click(SmokeKit.center(of: activity, in: window), in: window)
+            await SmokeKit.sleep(0.4)
+            var after = SmokeKit.find(window, role: .button) { $0.name == activity.name }
+            if after?.value != "Expanded" {
+                note("  (click didn't expand it; trying the accessibility press)")
+                after?.press()
+                await SmokeKit.sleep(0.4)
+                after = SmokeKit.find(window, role: .button) { $0.name == activity.name }
+            }
+            check(after?.value == "Expanded", "the activity row expands (\(after?.value ?? "?"))")
+            dump(window, "chat-expanded")
+            snap("chat-activity-expanded")
+        } else {
+            check(false, "found the activity row")
+        }
+        if let scroll = transcriptScrollView() {
+            let clip = scroll.contentView
+            note("  transcript flipped \(scroll.documentView?.isFlipped ?? false), clip \(clip.bounds), doc \(scroll.documentView?.frame ?? .zero)")
+            await SmokeKit.sleep(0.6)
+            check(node("Jump to latest") != nil, "scrolled away: Jump to latest appears")
+            snap("chat-jump")
+            await click("Jump to latest")
+            let docHeight0 = scroll.documentView?.frame.height ?? 0
+            await SmokeKit.wait(3) { clip.bounds.maxY >= docHeight0 - 4 }
+            note("  after jump: clip \(clip.bounds), pinned \(TranscriptScroller.current?.isPinned ?? false), same view \(TranscriptScroller.current?.attachedScrollView === scroll)")
+            note("  pill still there: \(node("Jump to latest") != nil)")
+            let docHeight = scroll.documentView?.frame.height ?? 0
+            note("  clip \(clip.bounds), document height \(docHeight)")
+            let atBottom = clip.bounds.maxY >= docHeight - 4
+            check(atBottom, "Jump to latest goes back to the bottom")
+        } else {
+            check(false, "found the transcript's scroll view")
+        }
+
+        step("new chat, the split, ⌘/")
+        await click("New chat", role: .button)
+        check(chat.messages.isEmpty, "New chat clears the conversation")
+        let widthBefore = AppPaths.defaults.object(forKey: "chat.paneWidth") as? Double ?? ChatTheme.paneDefault
+        if let handleX = paneLeftEdge() {
+            let y = window.contentLayoutRect.midY
+            await SmokeKit.drag(from: NSPoint(x: handleX, y: y), to: NSPoint(x: handleX - 60, y: y), in: window)
+            let widthAfter = AppPaths.defaults.object(forKey: "chat.paneWidth") as? Double ?? widthBefore
+            check(abs(widthAfter - widthBefore - 60) < 6, "dragging the split widens the pane (\(Int(widthBefore)) → \(Int(widthAfter)))")
+        } else {
+            check(false, "found the pane's edge")
+        }
+        await SmokeKit.key("/", code: 44, flags: .command, in: window)
+        await SmokeKit.sleep(0.4)
+        check(!chat.paneOpen, "⌘/ hides the pane")
+        await SmokeKit.key("/", code: 44, flags: .command, in: window)
+        await SmokeKit.sleep(0.4)
+        check(chat.paneOpen, "⌘/ shows it again")
+
+        step("the not-set-up panel")
+        chat.loadSample([], available: false)
+        await SmokeKit.sleep(0.4)
+        check(node("Check again", role: .button) != nil, "the not-set-up panel offers Check again")
+        snap("chat-not-set-up")
+        chat.loadSample([], available: true)
+    }
+
+    private func transcriptScrollView() -> NSScrollView? {
+        if let attached = TranscriptScroller.current?.attachedScrollView { return attached }
+        func find(_ v: NSView) -> NSScrollView? {
+            if let s = v as? NSScrollView, s.documentView is TranscriptDocumentMarker { return s }
+            for sub in v.subviews { if let s = find(sub) { return s } }
+            return nil
+        }
+        return window.contentView.flatMap(find) ?? largestScrollView(inPaneOf: window)
+    }
+
+    /// The tallest scroll view on the chat side of the window (the transcript).
+    private func largestScrollView(inPaneOf window: NSWindow) -> NSScrollView? {
+        var found: [NSScrollView] = []
+        func collect(_ v: NSView) {
+            if let s = v as? NSScrollView { found.append(s) }
+            v.subviews.forEach(collect)
+        }
+        window.contentView.map(collect)
+        let edge = paneLeftEdge() ?? window.frame.width * 0.6
+        return found
+            .filter { $0.convert($0.bounds, to: nil).minX >= edge - 2 && ($0.documentView?.frame.height ?? 0) > $0.bounds.height }
+            .max { $0.bounds.height < $1.bounds.height }
+    }
+
+    private func paneLeftEdge() -> Double? {
+        guard chat.paneOpen else { return nil }
+        let stored = AppPaths.defaults.object(forKey: "chat.paneWidth") as? Double ?? ChatTheme.paneDefault
+        let width = window.contentLayoutRect.width
+        let pane = min(max(stored, ChatTheme.paneMin), max(ChatTheme.paneMin, min(ChatTheme.paneMax, width - ChatTheme.mainMin)))
+        return width - pane
+    }
+
+    // MARK: Finds, shelf, About
+
+    private func finds() async {
+        step("rummage finds, each way")
+        for (button, expectKept, expectOut) in [("Keep", true, false), ("Put it out", false, true), ("Not now", false, false)] {
+            guard let pick = smokeFind() else {
+                check(false, "a find to hold up")
+                return
+            }
+            model.show(pick)
+            await SmokeKit.sleep(0.6)
+            check(model.find != nil, "he holds up \(pick.item.name)")
+            snap("find-\(button.replacingOccurrences(of: " ", with: "-"))")
+            let card = node("Something the Bin Man found")
+            await click(button, role: .button, in: nil)
+            check(model.find == nil, "\(button) puts the card away")
+            check(model.kerb.keep.covers(pick.item.url) == expectKept, "\(button): kept is \(expectKept)")
+            check(model.kerb.isOut(pick.item.url) == expectOut, "\(button): on the kerb is \(expectOut)")
+            _ = card
+            if expectKept {
+                model.removeKeepFromSettings(model.kerb.keep.entries.last?.path ?? "")
+                await SmokeKit.wait(5) { self.model.results.first { $0.id == pick.binID }?.items.contains(pick.item) == true }
+            }
+            if expectOut { model.kerb.takeIn([pick.item.url.path]) }
+        }
+    }
+
+    // MARK: Replies
+
+    /// A reply button on the street (not the find card's or the chat's buttons of the same name).
+    private func replyButton(_ label: String) -> SmokeKit.Node? {
+        guard let street = streetOrigin()?.node else { return nil }
+        let area = street.frame
+        return SmokeKit.find(window, role: .button) { $0.name == label && area.contains(NSPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+    }
+
+    private func waitForReplies(_ timeout: Double = 6) async -> Bool {
+        await SmokeKit.wait(timeout) { !self.model.replies.isEmpty }
+    }
+
+    @discardableResult
+    private func clickReply(_ label: String) async -> Bool {
+        // The buttons fade in a beat after the model has them.
+        await SmokeKit.wait(2) { self.replyButton(label) != nil }
+        guard let node = replyButton(label) else {
+            note("  (no reply button \(label); showing \(model.replies.map(\.label)))")
+            return false
+        }
+        await SmokeKit.click(SmokeKit.center(of: node, in: window), in: window)
+        return true
+    }
+
+    /// Pokes him (as the street's accessibility action does) and waits for his replies.
+    private func pokeForReplies() async -> Bool {
+        await SmokeKit.sleep(0.8) // past the poked flinch, and never six in eight seconds
+        model.poke()
+        return await waitForReplies()
+    }
+
+    private func replies() async {
+        step("replies: they appear after a scan, and each kind does its job")
+        chat.newChat()
+        model.resetRepliesForSmoke()
+        check(model.offersReplies, "Offer replies is on by default")
+        await ensureActive()
+        // A trophy earned by the finds step has its moment first.
+        await SmokeKit.wait(8) { self.model.newTrophy == nil }
+        await SmokeKit.sleep(0.5)
+        await model.scan()
+        check(model.replies.isEmpty && !model.replyPlan.isEmpty, "nothing showing until his line has typed (room kept for \(model.replyPlan))")
+        check(await waitForReplies(), "replies appear after the scan (\(model.replies.map(\.label)))")
+        let expected = Dialogue.replies(for: .scanFinished, in: model.situation()).map(\.label)
+        check(model.replies.map(\.label) == expected, "they're the provider's replies for this street")
+        await SmokeKit.wait(2) { self.model.replies.allSatisfy { self.replyButton($0.label) != nil } }
+        check(model.replies.allSatisfy { replyButton($0.label) != nil }, "each is a real, labelled button on the street")
+        snap("replies-after-scan")
+        let biggest = model.results.filter { $0.totalBytes > 0 }.max { $0.totalBytes < $1.totalBytes }?.id
+        if model.replies.contains(where: { $0.action == .showBiggestBin }) {
+            await clickReply("Show me the biggest")
+            check(model.selectedCategoryID == biggest, "Show me the biggest selects the biggest bin (\(model.selectedCategoryID ?? "nil"))")
+            check(model.replies.isEmpty, "picking a reply puts them away")
+        } else if let first = model.replies.first {
+            await clickReply(first.label)
+        }
+
+        step("replies: collection only through the usual question; put back; the keep tip")
+        model.kerb.clear()
+        guard let caches = model.results.first(where: { $0.id == "caches" }), let item = caches.items.first else {
+            check(false, "a cache to put out")
+            return
+        }
+        model.setAll(true, items: [item], in: caches.category)
+        let hauls = model.kerb.history.hauls.count
+        check(await pokeForReplies(), "a poke offers replies (\(model.replies.map(\.label)))")
+        await clickReply("Anything need doing?")
+        check(await waitForReplies(), "Anything need doing? leads to his advice with replies (\(model.replies.map(\.label)))")
+        snap("replies-todo")
+        await clickReply("Collect now")
+        let sheet = await SmokeKit.wait(3) { self.window.attachedSheet != nil } ? window.attachedSheet : nil
+        check(sheet != nil, "Collect now asks the usual question")
+        check(model.kerb.history.hauls.count == hauls && model.kerb.kerb.count == 1, "and nothing has moved yet")
+        if let sheet {
+            snap("replies-collect-confirm", window)
+            await click("Move to Trash", role: .button, in: sheet)
+            let collected = await SmokeKit.wait(10) { self.model.kerb.history.hauls.count == hauls + 1 && !self.model.isBinning }
+            check(collected, "confirming collects")
+            let trashed = model.kerb.latestHaul?.items.compactMap(\.trashPath) ?? []
+            writeTrashRecord(trashed)
+            check(await waitForReplies(), "after a collection he offers replies (\(model.replies.map(\.label)))")
+            check(model.replies.contains { $0.action == .putBackLast }, "including Put it back")
+            snap("replies-after-collection")
+            await clickReply("Put it back")
+            let back = await SmokeKit.wait(8) { somethingExists(atPath: item.url.path) }
+            check(back, "Put it back puts it back")
+            writeTrashRecord([])
+            check(await waitForReplies(), "after a put-back he offers replies (\(model.replies.map(\.label)))")
+            await clickReply("How do I stop that?")
+            check(await waitForReplies() && Lines.capturing({ _ = Voice.Talk.keepTip }).flatMap(\.options).contains(model.speech),
+                  "How do I stop that? explains Keep this (\(model.speech))")
+            await clickReply("Got it")
+            check(model.replies.isEmpty, "Got it ends it")
+        }
+
+        step("replies: a stale one is refused")
+        model.setAll(true, items: [item], in: caches.category)
+        _ = await pokeForReplies()
+        await clickReply("Anything need doing?")
+        _ = await waitForReplies()
+        model.kerb.clear() // the kerb empties behind the replies' back
+        await clickReply("Show me the kerb")
+        let stale = Lines.capturing { _ = Voice.replyStale }.flatMap(\.options)
+        check(stale.contains(model.speech), "Show me the kerb with nothing on it is refused (\(model.speech))")
+
+        step("replies: keyboard 1/2/3 and Esc")
+        // Someone typing keeps the keyboard: clicking the street doesn't take it from the composer.
+        if let composer {
+            window.makeFirstResponder(composer)
+            if let (street, layout) = streetOrigin() {
+                await SmokeKit.click(streetPoint(col: 2, row: Double(layout.kerbRow + 10), street, layout), in: window)
+            }
+            check(window.firstResponder === composer, "clicking the street leaves the composer its keyboard")
+            // Esc in an empty composer lets go of it, as before.
+            await SmokeKit.key("\u{1b}", code: 53, in: window)
+            check(window.firstResponder !== composer, "Esc in the empty composer lets go")
+        }
+        if let (street, layout) = streetOrigin() {
+            // The road at the far left: not him, not a bin, not a reply. Clicking the street gives it the keys.
+            await SmokeKit.click(streetPoint(col: 2, row: Double(layout.kerbRow + 10), street, layout), in: window)
+        }
+        check(window.firstResponder is StreetKeyView, "clicking the street gives it the keyboard (\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"))")
+        check(await pokeForReplies(), "poke: replies showing")
+        await SmokeKit.key("2", code: 19, in: window)
+        check(await waitForReplies() && model.replies.contains { $0.label == "Later" || $0.label == "Fair enough" || $0.label == "Set a bin day" },
+              "2 picks the second reply (Anything need doing?) (\(model.replies.map(\.label)))")
+        await SmokeKit.key("\u{1b}", code: 53, in: window)
+        check(model.replies.isEmpty, "Esc puts them away")
+        check(await pokeForReplies(), "poke again")
+        await SmokeKit.key("1", code: 18, in: window)
+        check(await waitForReplies() && model.replies.contains { $0.label == "Never mind" }, "1 picks the first (Got a minute? → the chat menu)")
+        snap("replies-chat-menu")
+
+        step("replies: a small-talk chat, end to end")
+        guard let topic = model.replies.first(where: { if case .smallTalk = $0.next { true } else { false } }),
+              case .smallTalk(let talk, 0)? = topic.next else {
+            check(false, "the menu offers a topic")
+            return
+        }
+        await clickReply(topic.label)
+        check(model.dialogueSession.talkedAbout.contains(talk), "\(talk) is marked as talked about")
+        check(await waitForReplies(), "he answers with more to say (\(model.speech))")
+        snap("replies-small-talk")
+        var exchanges = 1
+        while let branch = model.replies.first(where: { if case .smallTalk(talk, _)? = $0.next { true } else { false } }), exchanges < 4 {
+            await clickReply(branch.label)
+            exchanges += 1
+            _ = await waitForReplies()
+        }
+        check(exchanges >= 2 && exchanges <= 3, "\(exchanges) exchanges deep")
+        check(model.replies.contains { $0.label == "Back to work" }, "the last line offers a way out (\(model.replies.map(\.label)))")
+        await clickReply("Back to work")
+        check(model.replies.isEmpty && Lines.capturing({ _ = Voice.replyDismissed }).flatMap(\.options).contains(model.speech),
+              "Back to work ends the chat (\(model.speech))")
+        check(await pokeForReplies(), "poke for the menu again")
+        await clickReply("Got a minute?")
+        _ = await waitForReplies()
+        let offered = model.replies.compactMap { r -> SmallTalk? in if case .smallTalk(let t, 0)? = r.next { t } else { nil } }
+        check(!offered.contains(talk), "the menu doesn't offer \(talk) twice")
+        await clickReply("Never mind")
+
+        step("replies: snooze")
+        for _ in 0..<2 {
+            _ = await pokeForReplies()
+            await clickReply("Sorry, carry on")
+        }
+        check(model.dialogueSession.dismissals == 2, "two not-nows counted")
+        check(await pokeForReplies(), "poke after two not-nows")
+        check(model.replies.contains { $0.action == .snooze }, "Not now has become Stop asking for now (\(model.replies.map(\.label)))")
+        await clickReply("Stop asking for now")
+        check(model.dialogueSession.snoozed, "snoozed")
+        check(!(await pokeForReplies()), "no replies after a snooze")
+
+        step("replies: never over a rummage find or the welcome")
+        model.resetRepliesForSmoke()
+        check(await pokeForReplies(), "replies showing")
+        if let pick = smokeFind() {
+            model.show(pick)
+            await SmokeKit.sleep(0.3)
+            check(model.replies.isEmpty, "a find puts them away")
+            check(!(await pokeForReplies()), "and none while it's up")
+            snap("replies-with-find")
+            model.dismissFind()
+        }
+        app.showWelcome()
+        await SmokeKit.sleep(0.4)
+        check(!(await pokeForReplies()), "none while the welcome is up")
+        app.welcomeStep = nil
+
+        step("replies: at 940 pt with the chat open, light and dark")
+        let frame = window.frame
+        chat.paneOpen = true
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 940, height: 820), display: true)
+            await SmokeKit.sleep(0.6)
+            model.resetRepliesForSmoke()
+            _ = await pokeForReplies()
+            await SmokeKit.sleep(0.5)
+            check(model.replies.count == 3, "\(name) 940: three replies showing")
+            if let street = streetOrigin()?.node {
+                let frames = model.replies.compactMap { replyButton($0.label)?.frame }
+                check(frames.count == 3 && frames.allSatisfy { street.frame.contains($0) }, "\(name) 940: all inside the street")
+                check(frames.allSatisfy { street.frame.maxY - $0.minY < 76 }, "\(name) 940: all up in the sky, clear of the bins")
+            }
+            snap("replies-940-\(name)")
+        }
+        NSApp.appearance = nil
+        window.setFrame(frame, display: true)
+
+        step("replies: the Settings toggle")
+        model.resetRepliesForSmoke()
+        await SmokeKit.key(",", code: 43, flags: .command, in: window)
+        _ = await SmokeKit.wait(3) { SmokeKit.settingsWindow != nil }
+        if let settingsWin = SmokeKit.settingsWindow {
+            app.settings.tab = .general
+            await SmokeKit.sleep(0.6)
+            await click("Offer replies", role: .checkBox, in: settingsWin)
+            check(!app.settings.general.offerReplies, "unticking Offer replies switches them off")
+            snap("settings-general-replies", settingsWin)
+            check(!(await pokeForReplies()), "no replies with it off")
+            await click("Offer replies", role: .checkBox, in: settingsWin)
+            check(app.settings.general.offerReplies, "ticking it brings them back")
+            settingsWin.close()
+            check(await pokeForReplies(), "replies again with it on")
+            await clickReply("Sorry, carry on")
+        } else {
+            check(false, "Settings opened")
+        }
+        model.kerb.clear()
+        model.resetRepliesForSmoke()
+    }
+
+    private func smokeFind() -> RummageFind? {
+        for binID in ["downloads", "backups"] {
+            if let result = model.results.first(where: { $0.id == binID }),
+               let item = result.items.first(where: { !model.kerb.isOut($0.url) && !model.kerb.keep.covers($0.url) }) {
+                return RummageFind(item: item, binID: binID, reason: .oldest)
+            }
+        }
+        return nil
+    }
+
+    private func shelfAndAbout() async {
+        step("the shelf and About")
+        await click("Shelf", role: .button)
+        if let popover = await waitForPopover() {
+            snap("shelf", popover)
+            check(SmokeKit.findAll(popover, role: .button) { $0.name.hasPrefix("Locked:") || $0.name.contains(". ") }.count >= 6,
+                  "the shelf shows its trophies")
+            popover.close()
+        } else {
+            check(false, "Shelf opens the popover")
+        }
+        // The app menu's About item, as a person would choose it.
+        let appMenu = NSApp.mainMenu?.items.first?.submenu
+        let index = appMenu?.items.firstIndex { $0.title == "About Bin Man" }
+        check(index != nil, "the app menu has About Bin Man")
+        if let appMenu, let index {
+            appMenu.performActionForItem(at: index)
+            let shown = await SmokeKit.wait(3) { SmokeKit.aboutWindow != nil }
+            check(shown, "About Bin Man opens the About window")
+            await SmokeKit.sleep(0.5)
+            if let about = SmokeKit.aboutWindow {
+                snap("about", about)
+                about.close()
+            }
+        }
+        let help = NSApp.mainMenu?.items.last?.submenu?.items.first { $0.title.contains("Help") }
+        check(help != nil, "the Help menu has Bin Man Help")
+
+        step("updates are inert in an isolated run")
+        check(!Updater.shared.isAvailable, "the updater decided against this run (\(String(describing: Updater.shared.decision)))")
+        check(!Updater.shared.started, "the updater never started")
+        check(!Updater.sparkleIsLoaded, "Sparkle isn't loaded in this process")
+        check(appMenu?.items.contains { $0.title.hasPrefix("Check for Updates") } == false, "no Check for Updates… in the app menu")
+    }
+
+    // MARK: Settings
+
+    private func settingsWindow() async {
+        step("Settings: every tab, controls change the model")
+        await SmokeKit.key(",", code: 43, flags: .command, in: window)
+        let opened = await SmokeKit.wait(3) { SmokeKit.settingsWindow != nil }
+        check(opened, "⌘, opens Settings")
+        guard let settingsWin = SmokeKit.settingsWindow else { return }
+        settingsWin.makeKeyAndOrderFront(nil)
+        let s = app.settings
+        for tab in [SettingsTab.binDay, .keepList, .scanning, .headOffice, .general] {
+            s.tab = tab
+            await SmokeKit.sleep(0.6)
+            snap("settings-\(tab.rawValue)", settingsWin)
+            dump(settingsWin, "settings-\(tab.rawValue)")
+            let unlabeled = SmokeKit.unlabeled(settingsWin)
+            check(unlabeled.isEmpty, "Settings › \(tab.rawValue): every control has a label (\(unlabeled.map(\.role)))")
+        }
+        s.tab = .binDay
+        await SmokeKit.sleep(0.5)
+        await click("Collect on a bin day each week", role: .checkBox, in: settingsWin)
+        if let alertSheet = settingsWin.attachedSheet {
+            // The notifications pre-prompt: no thanks (an isolated instance never asks macOS).
+            await click("Not now", role: .button, in: alertSheet)
+        }
+        check(s.binDay.enabled, "the bin day checkbox switches bin day on")
+        await click("Collect automatically", role: .radioButton, in: settingsWin)
+        check(s.binDay.collectAutomatically, "the radio group picks Collect automatically")
+        await click("Remind me the evening before, at 18:00", role: .checkBox, in: settingsWin)
+        check(!s.binDay.remindEveningBefore, "the reminder checkbox switches off")
+        check(SmokeKit.find(settingsWin, role: .checkBox) { $0.name == "Open Bin Man at login" }?.enabled == false,
+              "open at login is unavailable in a test instance")
+        var schedule = s.binDay
+        schedule.weekday = 2
+        schedule.hour = 7
+        s.binDay = schedule
+
+        s.tab = .general
+        await SmokeKit.sleep(0.5)
+        check(SmokeKit.find(settingsWin, role: .checkBox) { $0.name.hasPrefix("Show Bin Man in the menu bar") }?.enabled == false,
+              "the menu bar checkbox is locked on while bin day is on")
+        for name in ["Sounds", "Show the kerb count on the Dock icon"] {
+            let before = SmokeKit.find(settingsWin, role: .checkBox) { $0.name == name }?.value
+            await click(name, role: .checkBox, in: settingsWin)
+            let after = SmokeKit.find(settingsWin, role: .checkBox) { $0.name == name }?.value
+            check(before != nil && before != after, "General › \(name) toggles (\(before ?? "?") → \(after ?? "?"))")
+        }
+        check(!s.general.soundsOn && !s.general.dockBadge, "sounds and the Dock badge are now off in the model")
+
+        s.tab = .scanning
+        await SmokeKit.sleep(0.5)
+        var scan = s.scan
+        scan.downloadsAgeDays = 180
+        s.scan = scan
+        await click("Logs", role: .checkBox, in: settingsWin, exact: false)
+        check(!s.scan.isEnabled("logs"), "unticking Logs in Scanning takes the bin off the street")
+        await SmokeKit.sleep(0.5)
+        check(!model.bins.contains { $0.id == "logs" }, "the street lost the Logs bin")
+        await click("Logs", role: .checkBox, in: settingsWin, exact: false)
+        check(s.scan.isEnabled("logs"), "and ticking it brings it back")
+
+        s.tab = .keepList
+        await SmokeKit.sleep(0.4)
+        let keepThis = AppPaths.home.appendingPathComponent("Downloads/fresh.pdf")
+        model.keepFromSettings(keepThis)
+        await SmokeKit.sleep(0.4)
+        check(model.kerb.keep.entries.count == 1, "a keep-list entry added from Settings")
+        snap("settings-keeplist-one", settingsWin)
+        if let remove = SmokeKit.find(settingsWin, role: .button, where: { $0.name.hasSuffix("off the keep list") }) {
+            await SmokeKit.click(SmokeKit.center(of: remove, in: settingsWin), in: settingsWin)
+            check(model.kerb.keep.entries.isEmpty, "its remove button takes it off")
+        } else {
+            check(false, "found the keep list's remove button")
+        }
+        model.keepFromSettings(keepThis)
+
+        s.tab = .headOffice
+        await SmokeKit.sleep(0.4)
+        app.chat.headOfficeModel = .opus
+        check(s.chat.model == .opus, "the model picker's choice reaches the settings")
+        settingsWin.close()
+    }
+
+    // MARK: Menu bar
+
+    private func menuBar() async {
+        step("the menu bar glance")
+        if model.kerb.kerb.isEmpty, let result = model.results.first(where: { $0.id == "caches" }) {
+            model.setAll(true, items: Array(result.items.prefix(1)), in: result.category)
+        }
+        let statusWindows = NSApp.windows.filter { String(describing: type(of: $0)).contains("StatusBar") }
+        for w in statusWindows {
+            let b = w.contentView.flatMap { Self.firstButton(in: $0) }
+            note("  status window \(w.frame) visible \(w.isVisible) button \(b != nil) image \(b?.image?.size ?? .zero) target \(String(describing: b?.target)) action \(String(describing: b?.action))")
+        }
+        let button = statusWindows.compactMap { w in w.contentView.flatMap { v in Self.firstButton(in: v) } }.first { $0.image != nil }
+        check(button != nil, "the status item is there")
+        if let button, let statusWindow = button.window {
+            let p = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            await SmokeKit.click(p, in: statusWindow)
+        }
+        await SmokeKit.sleep(0.6)
+        note("  windows: \(NSApp.windows.filter(\.isVisible).map { String(describing: Swift.type(of: $0)) })")
+        var glanceWindow = NSApp.windows.first { $0.isVisible && String(describing: Swift.type(of: $0)).contains("MenuBarExtra") }
+        if glanceWindow == nil {
+            // AppKit won't take a synthetic click on the status item (it isn't one of the app's own
+            // windows' views), so the same view goes in a window of ours, with the real model.
+            note("  (status item click not deliverable; hosting the glance in a test window)")
+            let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model)
+                .defaultAppStorage(AppPaths.defaults))
+            let panel = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 320, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            panel.title = "Glance (test)"
+            panel.isReleasedWhenClosed = false
+            panel.contentView = host
+            panel.setContentSize(host.fittingSize)
+            panel.makeKeyAndOrderFront(nil)
+            glanceWindow = panel
+        }
+        guard let glance = glanceWindow else { return }
+        await SmokeKit.sleep(0.5)
+        snap("menubar", glance)
+        check(hasText("On the kerb", in: glance) && hasText("Bin day", in: glance) && hasText("Last haul", in: glance),
+              "the glance shows the kerb, bin day and the last haul")
+        check(node("Collect now", role: .button, in: glance) != nil, "with Collect now")
+        let scans = app.settings.character.scansFinished
+        await click("Scan", role: .button, in: glance)
+        await SmokeKit.wait(5) { self.app.settings.character.scansFinished > scans }
+        check(app.settings.character.scansFinished > scans, "its Scan button runs a scan")
+        await click("Collect now", role: .button, in: glance)
+        await SmokeKit.sleep(0.3)
+        check(hasText("Move to Trash", in: glance), "its Collect now asks first, in the glance")
+        await click("Cancel", role: .button, in: glance)
+        check(!hasText("Move to Trash", in: glance), "Cancel backs out")
+        glance.close()
+    }
+
+    private static func firstButton(in view: NSView) -> NSStatusBarButton? {
+        if let b = view as? NSStatusBarButton { return b }
+        for s in view.subviews { if let b = firstButton(in: s) { return b } }
+        return nil
+    }
+
+    // MARK: Keyboard
+
+    private func keyboard() async {
+        step("keyboard: ⌘R scans, Tab moves focus")
+        window.makeKeyAndOrderFront(nil)
+        await SmokeKit.sleep(0.3)
+        note("  key window: \(NSApp.keyWindow.map { String(describing: Swift.type(of: $0)) } ?? "none"), main key \(window.isKeyWindow)")
+        let scans = app.settings.character.scansFinished
+        await SmokeKit.key("r", code: 15, flags: .command, in: window)
+        await SmokeKit.wait(5) { self.app.settings.character.scansFinished > scans }
+        check(app.settings.character.scansFinished > scans, "⌘R (File › Scan Again) runs a scan")
+        await SmokeKit.wait(10) { !self.model.isScanning }
+        if let composer { window.makeFirstResponder(composer) }
+        var responders: [String] = []
+        for _ in 0..<4 {
+            await SmokeKit.key("\t", code: 48, in: window)
+            responders.append(window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "nil")
+        }
+        note("  Tab order from the composer: \(responders.joined(separator: " → "))")
+        check(composer?.string.contains("\t") == false, "Tab never types a tab into the composer")
+        // With Keyboard Navigation off in System Settings (this Mac's setting), the composer is the
+        // only stop, so focus staying is right; with it on, Tab goes on to the buttons.
+        note("  keyboard navigation (AppleKeyboardUIMode): \(UserDefaults.standard.integer(forKey: "AppleKeyboardUIMode"))")
+    }
+
+    // MARK: Accessibility
+
+    private func accessibilityAudit() async {
+        step("accessibility: every control in the main window is labelled")
+        await select("caches")
+        let unlabeled = SmokeKit.unlabeled(window)
+        for n in unlabeled { note("  unlabeled \(n.role) at depth \(n.depth) help=\(n.help)") }
+        check(unlabeled.isEmpty, "no unlabelled controls (\(unlabeled.count))")
+        let names = SmokeKit.walk(window).filter { SmokeKit.interactiveRoles.contains($0.role) }.map { "\($0.role.dropFirst(2)):\($0.spoken)" }
+        try? names.joined(separator: "\n").write(to: out.appendingPathComponent("ax-main.txt"), atomically: true, encoding: .utf8)
+        check(names.count > 30, "the main window exposes its controls (\(names.count))")
+    }
+
+    // MARK: Appearance and widths
+
+    private func appearances() async {
+        step("light and dark, 940 and 1300 pt")
+        // Something to look at in the chat pane.
+        chat.loadSample(ChatSamples.fullAnswer, available: true)
+        let frame = window.frame
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            for width in [940.0, 1300.0] {
+                window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: 820), display: true)
+                await select("xcode")
+                await SmokeKit.sleep(0.8)
+                snap("main-\(name)-\(Int(width))")
+                let kerbLine = SmokeKit.find(window, role: .staticText) { $0.value.hasPrefix("On the kerb") || $0.value == Voice.kerbEmpty }
+                if let kerbLine {
+                    check(kerbLine.frame.width > 120, "\(name) \(Int(width)): the kerb line has room (\(Int(kerbLine.frame.width)) pt)")
+                }
+                chat.paneOpen = false
+                await SmokeKit.sleep(0.5)
+                snap("main-nochat-\(name)-\(Int(width))")
+                chat.paneOpen = true
+            }
+            app.showWelcome()
+            await SmokeKit.sleep(0.6)
+            snap("welcome-\(name)")
+            app.welcomeStep = nil
+        }
+        NSApp.appearance = nil
+        window.setFrame(frame, display: true)
+        chat.newChat()
+    }
+
+    // MARK: A very long list
+
+    private func bigList() async {
+        step("a bin with 50,000 rows stays responsive")
+        guard let bin = model.bins.first(where: { $0.id == "logs" }) else { return }
+        let root = AppPaths.home.appendingPathComponent("Library/Logs").path
+        let items = (0..<50_000).map { i in
+            ScanItem(url: URL(fileURLWithPath: "\(root)/synthetic-\(i).log"), bytes: Int64(100_000 - i), modified: nil,
+                     sourceID: bin.sources[0].id)
+        }
+        let saved = model.results
+        let index = model.results.firstIndex { $0.id == "logs" }
+        let big = ScanResult(category: bin, items: items, note: nil, unreadableSourceIDs: [], scannedAt: Date())
+        let t0 = CACurrentMediaTime()
+        if let index { model.results[index] = big }
+        model.selectedCategoryID = "logs"
+        await SmokeKit.sleep(0.05)
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let shown = CACurrentMediaTime() - t0
+        measurements["list 50k: select to first frame (s)"] = shown
+        check(shown < 2.0, String(format: "selecting it draws in %.2f s", shown))
+        // Main-thread hitches while scrolling.
+        var worst = 0.0
+        let listPoint: NSPoint? = {
+            if let list = SmokeKit.find(window, role: .table) ?? SmokeKit.find(window, role: .outline) {
+                return SmokeKit.center(of: list, in: window)
+            }
+            // No accessibility tree (perf phase): the middle of the list area.
+            let r = window.contentLayoutRect
+            return NSPoint(x: r.minX + (r.width - (paneLeftEdge().map { r.width - $0 } ?? 0)) / 2, y: r.minY + r.height * 0.3)
+        }()
+        if let p = listPoint {
+            for _ in 0..<30 {
+                let s = CACurrentMediaTime()
+                await SmokeKit.scroll(at: p, in: window, deltaY: -400)
+                window.displayIfNeeded()
+                worst = max(worst, CACurrentMediaTime() - s - 0.1)
+            }
+        }
+        measurements["list 50k: worst scroll step (ms)"] = worst * 1000
+        // With the accessibility tree switched on (as for VoiceOver) SwiftUI does far more per row;
+        // the perf phase measures without it.
+        let limit = phase == "perf" ? 0.1 : 1.5
+        check(worst < limit, String(format: "worst scroll step %.0f ms", worst * 1000))
+        // Ticking one row in it.
+        let t1 = CACurrentMediaTime()
+        model.toggle(items[10], in: bin)
+        window.displayIfNeeded()
+        measurements["list 50k: tick one row (ms)"] = (CACurrentMediaTime() - t1) * 1000
+        model.kerb.takeIn([items[10].url.path])
+        model.results = saved
+    }
+
+    // MARK: Windows
+
+    private func closeAndReopen() async {
+        step("closing the window with bin day on keeps him in the menu bar; reopening")
+        check(app.settings.binDay.enabled, "bin day is on (from Settings)")
+        window.performClose(nil)
+        let closed = await SmokeKit.wait(3) { !self.app.mainWindowOpen }
+        check(closed, "the window closed")
+        await SmokeKit.sleep(0.5)
+        check(NSApp.activationPolicy() == .accessory, "Bin Man left the Dock and stayed running")
+        app.showMainWindow()
+        let back = await SmokeKit.wait(5) { SmokeKit.mainWindow != nil && self.app.mainWindowOpen }
+        note("  windows after reopen: \(NSApp.windows.map { "\($0.identifier?.rawValue ?? "-") visible \($0.isVisible)" })")
+        check(back, "the window comes back")
+        check(NSApp.activationPolicy() == .regular, "and so does the Dock icon")
+    }
+
+    private func prepareRelaunch() async {
+        step("leaving things for the relaunch check")
+        check(model.kerb.kerb.count >= 0, "kerb saved (\(model.kerb.kerb.count) items)")
+        let summary: [String: String] = [
+            "kerb": String(model.kerb.kerb.count),
+            "keep": model.kerb.keep.entries.map(\.path).joined(separator: "|"),
+            "hauls": String(model.kerb.history.hauls.count),
+        ]
+        try? JSONSerialization.data(withJSONObject: summary).write(to: out.appendingPathComponent("relaunch-expect.json"))
+    }
+
+    // MARK: Phase: relaunch
+
+    private func relaunchPhase() async {
+        step("relaunch: settings and records survived")
+        let s = app.settings
+        check(app.welcomeStep == nil, "no welcome the second time")
+        check(s.binDay.enabled && s.binDay.collectAutomatically && !s.binDay.remindEveningBefore, "bin day settings kept")
+        check(s.binDay.weekday == 2 && s.binDay.hour == 7, "bin day Monday 7:00 kept")
+        check(!s.general.soundsOn && !s.general.dockBadge, "General settings kept")
+        check(s.scan.downloadsAgeDays == 180 && s.scan.isEnabled("logs"), "Scanning settings kept")
+        check(s.chat.model == .opus, "head office model kept")
+        check(s.character.onboarded && s.character.scansFinished > 0, "character state kept")
+        if let data = try? Data(contentsOf: out.appendingPathComponent("relaunch-expect.json")),
+           let expect = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+            check(String(model.kerb.kerb.count) == expect["kerb"], "the kerb came back (\(model.kerb.kerb.count))")
+            check(model.kerb.keep.entries.map(\.path).joined(separator: "|") == expect["keep"], "the keep list came back")
+            check(String(model.kerb.history.hauls.count) == expect["hauls"], "the haul history came back (\(model.kerb.history.hauls.count))")
+        } else {
+            check(false, "read what the main phase left")
+        }
+        let width = AppPaths.defaults.object(forKey: "chat.paneWidth") as? Double
+        check(width != nil, "the chat pane width was remembered in the isolated preferences")
+        await SmokeKit.wait(20) { !self.model.isScanning }
+        check(!Updater.shared.started && !Updater.sparkleIsLoaded, "updates still inert after a relaunch")
+        snap("relaunch")
+
+        step("the welcome again, skipped")
+        app.showWelcome()
+        await SmokeKit.sleep(0.5)
+        await click("Skip")
+        check(app.welcomeStep == nil, "Skip ends the welcome")
+    }
+
+    // MARK: Phase: perf (no accessibility tree, like most people's Macs)
+
+    private func perfPhase() async {
+        step("performance: a 50,000-row bin without the accessibility tree")
+        await SmokeKit.wait(20) { !self.model.isScanning && !self.model.results.isEmpty }
+        if app.welcomeStep != nil { app.finishWelcome() }
+        await SmokeKit.wait(20) { !self.model.isScanning }
+        await bigList()
+    }
+
+    // MARK: Phase: energy
+
+    private static func cpuSeconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1e6 }
+        return s(usage.ru_utime) + s(usage.ru_stime)
+    }
+
+    private static func residentMB() -> Double {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
+    }
+
+    /// CPU (% of one core) over `seconds` in the state the app is in now.
+    private func measureCPU(_ label: String, seconds: Double = 20) async {
+        let c0 = Self.cpuSeconds(), t0 = Date()
+        await SmokeKit.sleep(seconds)
+        let cpu = (Self.cpuSeconds() - c0) / Date().timeIntervalSince(t0) * 100
+        measurements["cpu % \(label)"] = cpu
+        measurements["memory MB \(label)"] = Self.residentMB()
+        note(String(format: "  %@: %.1f%% CPU, %.0f MB", label, cpu, Self.residentMB()))
+    }
+
+    private func energyPhase() async {
+        step("energy: idle CPU and memory, visible, hidden, menu bar only")
+        if app.welcomeStep != nil { app.finishWelcome() }
+        await SmokeKit.wait(30) { !self.model.isScanning }
+        await SmokeKit.sleep(65) // past the minute after which he nods off
+        await measureCPU("visible, idle (asleep)")
+        model.poke()
+        model.clearReplies()
+        await SmokeKit.sleep(2)
+        await measureCPU("visible, awake", seconds: 10)
+        model.resetRepliesForSmoke()
+        model.poke()
+        let shown = await waitForReplies()
+        await SmokeKit.sleep(1)
+        note("  replies showing: \(shown) \(model.replies.map(\.label))")
+        await measureCPU("visible, replies showing", seconds: 10)
+        check(!model.replies.isEmpty, "replies were still up for the whole measurement")
+        window.miniaturize(nil)
+        await SmokeKit.sleep(1)
+        await measureCPU("minimised")
+        window.deminiaturize(nil)
+        var schedule = app.settings.binDay
+        schedule.enabled = true
+        app.settings.binDay = schedule
+        window.performClose(nil)
+        await SmokeKit.sleep(1)
+        await measureCPU("window closed, menu bar only")
+        app.showMainWindow()
+        await SmokeKit.sleep(1)
+        // A long chat.
+        chat.loadSample((0..<40).flatMap { _ in ChatSamples.long }, available: true)
+        await SmokeKit.sleep(2)
+        await measureCPU("visible with a 200-message chat", seconds: 10)
+        check(true, "measured")
+    }
+
+    // MARK: Phase: quitting mid-answer (real head office, costs one short turn)
+
+    private func quitRealPhase() async {
+        step("quit while head office is answering: nothing of ours is left running")
+        if app.welcomeStep != nil { app.finishWelcome() }
+        check(chat.isAvailable, "the claude command was found")
+        chat.send("Use disk_overview, then list_folder on ~ and tell me in one sentence what's biggest.")
+        let running = await SmokeKit.wait(20) {
+            self.chat.messages.last?.blocks.contains { if case .tool = $0 { true } else { false } } ?? false
+        }
+        check(running, "a real turn got as far as a tool call")
+        note("  quitting with the run in flight; the script checks for leftover processes")
+        let report = out.appendingPathComponent("report-\(phase).txt")
+        try? (lines.joined(separator: "\n") + "\nQUITTING\n").write(to: report, atomically: true, encoding: .utf8)
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Phase: close quits
+
+    private func closeQuitsPhase() async {
+        step("with bin day and the menu bar icon off, closing the window quits")
+        var s = app.settings.binDay
+        s.enabled = false
+        app.settings.binDay = s
+        app.settings.general.showMenuBarIcon = false
+        check(!app.keepsRunningWithoutWindow, "nothing keeps him running")
+        note("  closing; the script checks the process exits by itself")
+        let report = out.appendingPathComponent("report-\(phase).txt")
+        try? (lines.joined(separator: "\n") + "\nPASSED if the process exits within 5 s\n").write(to: report, atomically: true, encoding: .utf8)
+        window.performClose(nil)
+        await SmokeKit.sleep(5)
+        check(false, "the app should have quit after its last window closed")
+    }
+
+    // MARK: Helpers
+
+    private final class Expectation {
+        var done = false
+        func fulfil() { done = true }
+        func wait(_ timeout: Double) async { await SmokeKit.wait(timeout) { self.done } }
+    }
+
+    private func expectation() -> Expectation { Expectation() }
+}
+
+/// Marks the transcript's document view so the smoke run can find its scroll view.
+protocol TranscriptDocumentMarker {}

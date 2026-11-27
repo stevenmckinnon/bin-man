@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build number is the commit count
+      - name: Toolchain
+        run: swift --version
+      - name: Build (no warnings allowed)
+        run: |
+          swift build 2>&1 | tee build.log
+          if grep -E "warning:|error:" build.log; then exit 1; fi
+      - name: Test
+        run: swift test
+      - name: Test under Thread Sanitizer
+        run: swift test --sanitize=thread --scratch-path .build/tsan
+      # The headless-safe parts of the UI checks: offscreen renders and the scripted chat stream.
+      # (scripts/ui-smoke.sh needs a logged-in GUI session and real windows, so it runs on a Mac,
+      # not here.)
+      - name: Stream check
+        run: .build/debug/BinMan --stream-check
+      - name: Offscreen renders
+        run: |
+          mkdir -p renders
+          for r in street moods kerb chat settings menubar; do .build/debug/BinMan --render-$r renders/$r.png; done
+      - name: Offscreen renders (installer background)
+        run: .build/debug/BinMan --render-dmg-background renders/dmg-background.png
+      - name: App bundle
+        run: scripts/build-app.sh
+      - name: The development build never updates itself
+        run: |
+          # No feed or key in a development build, and the app binary never links Sparkle.
+          ! /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "build/Bin Man.app/Contents/Info.plist" 2>/dev/null
+          ! otool -L "build/Bin Man.app/Contents/MacOS/BinMan" | grep Sparkle
+          ! otool -L .build/debug/BinMan | grep Sparkle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renders
+          path: renders/
+
+  # The whole release pipeline, unsigned (no Developer ID, notary profile or Sparkle key here):
+  # tests, the universal release build, inside-out signing (ad hoc), the DMG, a Sparkle signature
+  # with a throwaway key, the appcast entry, changelog and cask. Keeps scripts/release.sh from rotting.
+  release-check:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: dmgbuild
+        run: python3 -m pip install --user --break-system-packages dmgbuild || python3 -m pip install --user dmgbuild
+      - name: Release dry run (unsigned)
+        run: |
+          # The next patch version, with throwaway notes if none are written yet.
+          next="$(awk -F. '{print $1"."$2"."$3+1}' VERSION)"
+          [[ -f "release-notes/$next.md" ]] || echo "CI check of the release pipeline." > "release-notes/$next.md"
+          scripts/release.sh "$next" --dry-run --no-sign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: |
+            build/release/*/Bin-Man-*.dmg
+            build/release/*/staged/
+            build/release/*/github-release.md

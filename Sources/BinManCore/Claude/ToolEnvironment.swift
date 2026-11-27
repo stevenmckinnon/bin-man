@@ -1,0 +1,181 @@
+import Foundation
+
+/// Everything the MCP tools need to know about the outside world, so tests can point them at a
+/// temporary home with fake apps and fake records.
+public struct ToolEnvironment: Sendable {
+    /// The user's home. Everything the tools look at must be inside it (`PathPolicy`).
+    public var home: URL
+    /// Where the app keeps `kerb.json`, `keep.json` and `last-scan.json`. Nil: no records.
+    public var supportDirectory: URL?
+    /// Folders holding installed apps, for `find_app_leftovers`.
+    public var appFolders: [URL]
+    /// Folders holding command-line tools. A leftover named like a command (`node`, `gh`) belongs
+    /// to a tool that is still installed even though it has no app.
+    public var commandFolders: [URL]
+    /// For the bin day. Nil: unknown.
+    public var preferences: PreferencesStore?
+    /// How long one tool call may spend walking and measuring before it answers with what it has.
+    public var timeBudget: TimeInterval
+    public var now: @Sendable () -> Date
+    public var disk: @Sendable () -> DiskStats?
+
+    public init(home: URL, supportDirectory: URL?, appFolders: [URL], commandFolders: [URL] = [],
+                preferences: PreferencesStore? = nil, timeBudget: TimeInterval = 12,
+                now: @escaping @Sendable () -> Date = { Date() },
+                disk: @escaping @Sendable () -> DiskStats? = { DiskStats.current() }) {
+        self.home = home
+        self.supportDirectory = supportDirectory
+        self.appFolders = appFolders
+        self.commandFolders = commandFolders
+        self.preferences = preferences
+        self.timeBudget = timeBudget
+        self.now = now
+        self.disk = disk
+    }
+
+    /// The real Mac, for `BinMan --mcp`.
+    public static func live() -> ToolEnvironment {
+        let home = AppPaths.home
+        let apps = [
+            "/Applications", "/Applications/Utilities", "/Applications/Setapp",
+            "/System/Applications", "/System/Applications/Utilities",
+            home.appendingPathComponent("Applications").path,
+            home.appendingPathComponent("Applications/Setapp").path,
+            // Homebrew casks: the Caskroom keeps a folder per installed cask, named after the cask.
+            "/opt/homebrew/Caskroom", "/usr/local/Caskroom",
+        ].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let commands = [
+            "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin",
+            home.appendingPathComponent(".local/bin").path, home.appendingPathComponent(".cargo/bin").path,
+            home.appendingPathComponent(".bun/bin").path, home.appendingPathComponent("go/bin").path,
+            "/opt/homebrew/Cellar", "/usr/local/Cellar",
+        ].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: apps,
+                               commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults))
+    }
+
+    // MARK: Records (read fresh on every call: the user may keep something mid-conversation)
+
+    var keepList: KeepList {
+        guard let supportDirectory else { return KeepList() }
+        return KeepListStore(directory: supportDirectory, readOnly: true).list
+    }
+
+    var policy: PathPolicy { PathPolicy(home: home, keep: keepList) }
+
+    var kerb: KerbStore? {
+        supportDirectory.map { KerbStore(directory: $0, readOnly: true) }
+    }
+
+    var lastScan: LastScanFile? {
+        supportDirectory.flatMap { LastScanStore(url: $0.appendingPathComponent("last-scan.json")).load() }
+    }
+}
+
+/// A "stop now" switch that flips itself when the time budget runs out.
+final class Deadline: Sendable {
+    let flag = CancellationFlag()
+    private let end: Date
+
+    init(seconds: TimeInterval) {
+        end = Date().addingTimeInterval(seconds)
+        let flag = self.flag
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0, seconds)) { flag.cancel() }
+    }
+
+    var expired: Bool { flag.isCancelled || Date() >= end }
+    var remaining: TimeInterval { max(0, end.timeIntervalSinceNow) }
+}
+
+/// How tool results describe things: compact, with human words *and* raw numbers.
+struct ToolFormat {
+    let home: String
+    let now: Date
+
+    init(home: URL, now: Date) {
+        self.home = PathPolicy.realPath(home.path) ?? home.path
+        self.now = now
+    }
+
+    /// `~/Downloads/foo` for anything in home; the full path otherwise.
+    func display(_ path: String) -> String {
+        if path == home { return "~" }
+        let prefix = home.hasSuffix("/") ? home : home + "/"
+        return path.hasPrefix(prefix) ? "~/" + path.dropFirst(prefix.count) : path
+    }
+
+    /// Accepts `~`, `~/x`, absolute paths, and paths relative to home. Doesn't resolve anything.
+    func expand(_ raw: String) -> String {
+        var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.hasPrefix("\""), path.hasSuffix("\""), path.count >= 2 { path = String(path.dropFirst().dropLast()) }
+        if path == "~" || path.isEmpty { return home }
+        if path.hasPrefix("~/") { return (home as NSString).appendingPathComponent(String(path.dropFirst(2))) }
+        if path.hasPrefix("/") { return path }
+        return (home as NSString).appendingPathComponent(path)
+    }
+
+    static func size(_ bytes: Int64) -> String { bytes.bytesString }
+    /// For headlines people read: "empty" (or `zero`) rather than "Zero KB".
+    static func spoken(_ bytes: Int64, zero: String = "empty") -> String { bytes == 0 ? zero : bytes.bytesString }
+
+    /// "today", "yesterday", "3 days ago", "5 weeks ago", "8 months ago", "2 years ago".
+    func ago(_ date: Date) -> String {
+        let days = Int((now.timeIntervalSince(date) / 86_400).rounded(.down))
+        switch days {
+        case ..<0: return "in the future"
+        case 0: return "today"
+        case 1: return "yesterday"
+        case 2..<14: return "\(days) days ago"
+        case 14..<60: return "\(days / 7) weeks ago"
+        case 60..<730: return "\(days / 30) months ago"
+        default: return "\(days / 365) years ago"
+        }
+    }
+
+    static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    func dateFields(_ date: Date?) -> [String: JSONValue] {
+        guard let date else { return [:] }
+        return ["modified": .string(ago(date)), "modified_iso": .string(Self.iso.string(from: date))]
+    }
+
+    func sizeFields(_ bytes: Int64?) -> [String: JSONValue] {
+        guard let bytes else { return ["size": "unknown (ran out of time measuring)", "bytes": .null] }
+        return ["size": .string(Self.size(bytes)), "bytes": .int(bytes)]
+    }
+}
+
+/// What's at a path, without following links.
+struct Entry {
+    enum Kind: String { case folder, file, app, package, symlink, other }
+
+    let path: String
+    let kind: Kind
+    let modified: Date?
+    /// For files: bytes on disk. Folders are measured separately.
+    let fileBytes: Int64
+
+    static func at(_ path: String) -> Entry? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        let modified = Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9)
+        let kind: Kind
+        switch st.st_mode & S_IFMT {
+        case S_IFDIR:
+            if path.lowercased().hasSuffix(".app") { kind = .app }
+            else if FileWalker.isPackage(path: path) { kind = .package }
+            else { kind = .folder }
+        case S_IFREG: kind = .file
+        case S_IFLNK: kind = .symlink
+        default: kind = .other
+        }
+        return Entry(path: path, kind: kind, modified: modified, fileBytes: kind == .file ? Int64(st.st_blocks) * 512 : 0)
+    }
+
+    var isDirectoryLike: Bool { kind == .folder || kind == .app || kind == .package }
+    var name: String { (path as NSString).lastPathComponent }
+}

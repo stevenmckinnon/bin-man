@@ -1,0 +1,512 @@
+import Foundation
+import Testing
+@testable import BinManCore
+
+/// A pretend Mac in a temporary folder: a home, Bin Man's records, installed apps and commands.
+final class FakeMac {
+    let root: TempDir
+    let home: URL
+    let support: URL
+    let apps: URL
+    let commands: URL
+    let defaults: UserDefaults
+    let suite = testDefaultsSuite()
+    var now = Date()
+
+    init() throws {
+        root = try TempDir()
+        home = try root.dir("home")
+        support = try root.dir("support")
+        apps = try root.dir("Applications")
+        commands = try root.dir("bin")
+        defaults = UserDefaults(suiteName: suite)!
+    }
+
+    deinit { defaults.removePersistentDomain(forName: suite) }
+
+    func environment(budget: TimeInterval = 10) -> ToolEnvironment {
+        let now = self.now
+        return ToolEnvironment(home: home, supportDirectory: support, appFolders: [apps], commandFolders: [commands],
+                               preferences: PreferencesStore(defaults: defaults), timeBudget: budget,
+                               now: { now }, disk: { DiskStats(total: 1_000_000_000_000, available: 250_000_000_000) })
+    }
+
+    func tools(budget: TimeInterval = 10) -> MCPTools { MCPTools(environment: environment(budget: budget)) }
+
+    func call(_ name: String, _ args: JSONValue = [:], budget: TimeInterval = 10) -> MCPTools.Outcome {
+        tools(budget: budget).call(name, arguments: args)!
+    }
+
+    @discardableResult
+    func file(_ relative: String, bytes: Int = 4096, modified: Date? = nil) throws -> URL {
+        try root.file("home/" + relative, bytes: bytes, modified: modified)
+    }
+
+    @discardableResult
+    func dir(_ relative: String, modified: Date? = nil) throws -> URL {
+        let url = try root.dir("home/" + relative)
+        if let modified { try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path) }
+        return url
+    }
+
+    func touch(_ relative: String, _ date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: home.appendingPathComponent(relative).path)
+    }
+
+    func keep(_ relative: String) throws {
+        var store = KeepListStore(directory: support)
+        store.list.add(home.appendingPathComponent(relative))
+        try store.save()
+    }
+
+    /// A fake .app with an Info.plist.
+    func app(_ name: String, bundleID: String, in folder: URL? = nil) throws {
+        let contents = (folder ?? apps).appendingPathComponent("\(name).app/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleIdentifier": bundleID, "CFBundleName": name, "CFBundleExecutable": name]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    /// Every path under home with its size, for "nothing changed" checks.
+    func snapshot() -> [String: Int64] {
+        var out: [String: Int64] = [:]
+        let e = FileManager.default.enumerator(atPath: home.path)
+        while let sub = e?.nextObject() as? String {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: home.appendingPathComponent(sub).path)
+            out[sub] = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+        }
+        return out
+    }
+}
+
+extension MCPTools.Outcome {
+    var items: [JSONValue] { result["items"]?.array ?? [] }
+    func item(named name: String) -> JSONValue? { items.first { $0["name"]?.string == name } }
+    func item(path: String) -> JSONValue? { items.first { $0["path"]?.string == path } }
+}
+
+@Suite struct MCPToolsTests {
+    let mac: FakeMac
+    let old = Date().addingTimeInterval(-400 * 86_400)
+
+    init() throws { mac = try FakeMac() }
+
+    // MARK: list_folder
+
+    @Test func listsChildrenBiggestFirstWithKindsSizesAndDates() throws {
+        try mac.file("Downloads/big.dmg", bytes: 300_000, modified: old)
+        try mac.file("Downloads/Folder/a", bytes: 100_000)
+        try mac.file("Downloads/Folder/b", bytes: 100_000)
+        try mac.file("Downloads/small.txt", bytes: 10)
+        try mac.dir("Downloads/Thing.app/Contents")
+        let out = mac.call("list_folder", ["path": "~/Downloads"])
+        #expect(!out.isError)
+        #expect(out.result["path"] == "~/Downloads")
+        #expect(out.items.compactMap { $0["name"]?.string } == ["big.dmg", "Folder", "small.txt", "Thing.app"])
+        let big = try #require(out.item(named: "big.dmg"))
+        #expect(big["kind"] == "file")
+        #expect((big["bytes"]?.int ?? 0) >= 300_000)
+        #expect(big["size"]?.string?.contains("KB") == true)
+        #expect(big["modified"] == "1 years ago" || big["modified"]?.string?.hasSuffix("ago") == true)
+        #expect(big["modified_iso"]?.string?.hasSuffix("Z") == true)
+        #expect(out.item(named: "Folder")?["kind"] == "folder")
+        #expect((out.item(named: "Folder")?["bytes"]?.int ?? 0) >= 200_000)
+        #expect(out.item(named: "Thing.app")?["kind"] == "app")
+        #expect(out.result["truncated"] == false)
+        #expect(out.result["headline"] == "Had a look in ~/Downloads · 4 items")
+    }
+
+    @Test func acceptsTildeRelativeAndAbsolutePaths() throws {
+        try mac.file("Documents/x")
+        for path in ["~/Documents", "Documents", mac.home.appendingPathComponent("Documents").path, "  ~/Documents/  "] {
+            #expect(mac.call("list_folder", ["path": .string(path)]).result["path"] == "~/Documents", "\(path)")
+        }
+        #expect(mac.call("list_folder", ["path": "~"]).result["path"] == "~")
+    }
+
+    @Test func limitTruncatesAndSaysSo() throws {
+        for i in 0..<12 { try mac.file("Many/f\(i)", bytes: 4096 * (i + 1)) }
+        let out = mac.call("list_folder", ["path": "~/Many", "limit": 5])
+        #expect(out.items.count == 5)
+        #expect(out.items.first?["name"] == "f11")
+        #expect(out.result["truncated"] == true)
+        #expect(out.result["total_items"] == 12)
+        #expect(out.result["note_truncated"] != nil)
+        // Limits are clamped, not refused; numbers as strings are fine.
+        #expect(mac.call("list_folder", ["path": "~/Many", "limit": "3"]).items.count == 3)
+        #expect(mac.call("list_folder", ["path": "~/Many", "limit": 0]).items.count == 1)
+    }
+
+    @Test func keptAndPrivateChildrenAreMarkedAndPrivateOnesNotMeasured() throws {
+        try mac.file("Library/Caches/Kept/blob", bytes: 50_000)
+        try mac.file("Library/Caches/Other/blob")
+        try mac.file(".ssh/id_ed25519")
+        try mac.keep("Library/Caches/Kept")
+        let caches = mac.call("list_folder", ["path": "~/Library/Caches"])
+        #expect(caches.item(named: "Kept")?["kept"] == true)
+        #expect(caches.item(named: "Other")?["kept"] == nil)
+        let home = mac.call("list_folder", ["path": "~"])
+        let ssh = try #require(home.item(named: ".ssh"))
+        #expect(ssh["off_limits"] == true)
+        #expect(ssh["bytes"] == nil)
+    }
+
+    @Test func refusalsSayWhatHappenedAndNoMore() throws {
+        try mac.file(".ssh/id_ed25519")
+        let ssh = mac.call("list_folder", ["path": "~/.ssh"])
+        #expect(ssh.isError)
+        #expect(ssh.result["error"] == "~/.ssh: That's SSH keys. Bin Man keeps out.")
+        #expect(ssh.result["headline"] == "Wasn't allowed in ~/.ssh")
+        #expect(ssh.result["items"] == nil)
+
+        let outside = mac.call("list_folder", ["path": "/usr"])
+        #expect(outside.isError)
+        #expect(outside.result["error"]?.string?.contains("outside your home folder") == true)
+
+        let missing = mac.call("list_folder", ["path": "~/Nope"])
+        #expect(missing.isError)
+        #expect(missing.result["headline"] == "Couldn't find ~/Nope")
+
+        // ../ can't climb out.
+        #expect(mac.call("list_folder", ["path": "~/../.."]).isError)
+        #expect(mac.call("list_folder", [:]).isError)
+    }
+
+    @Test func symlinksAreReportedNeverFollowed() throws {
+        let outside = try mac.root.dir("elsewhere")
+        try mac.root.file("elsewhere/huge", bytes: 2_000_000)
+        try mac.root.link("home/Stuff/link-out", to: outside)
+        try mac.file("Stuff/real", bytes: 4096)
+        let out = mac.call("list_folder", ["path": "~/Stuff"])
+        let link = try #require(out.item(named: "link-out"))
+        #expect(link["kind"] == "symlink")
+        #expect(link["bytes"] == 0)
+        // And a link passed as the path resolves to where it points, which is outside home: refused.
+        #expect(mac.call("list_folder", ["path": "~/Stuff/link-out"]).isError)
+    }
+
+    @Test func runningOutOfTimeLeavesSizesUnknownAndSaysSo() throws {
+        try mac.file("Slow/A/blob")
+        try mac.file("Slow/B/blob")
+        let out = mac.call("list_folder", ["path": "~/Slow"], budget: 0)
+        #expect(out.items.allSatisfy { $0["bytes"] == .null })
+        #expect(out.result["note"]?.string?.contains("Ran out of time") == true)
+    }
+
+    @Test func aFileIsNotAFolder() throws {
+        try mac.file("notes.txt")
+        let out = mac.call("list_folder", ["path": "~/notes.txt"])
+        #expect(out.isError)
+        #expect(out.result["error"]?.string?.contains("Use measure") == true)
+    }
+
+    // MARK: measure
+
+    @Test func measureCountsAndSaysWhetherItCouldBeProposed() throws {
+        try mac.file("Library/Caches/App/a", bytes: 10_000)
+        try mac.file("Library/Caches/App/sub/b", bytes: 10_000)
+        let app = mac.call("measure", ["path": "~/Library/Caches/App"])
+        #expect(!app.isError)
+        #expect(app.result["files"] == 2)
+        #expect(app.result["folders"] == 1)
+        #expect((app.result["bytes"]?.int ?? 0) >= 20_000)
+        #expect(app.result["complete"] == true)
+        #expect(app.result["proposable"] == true)
+        #expect(app.result["headline"]?.string?.hasPrefix("Measured ~/Library/Caches/App · ") == true)
+
+        let library = mac.call("measure", ["path": "~/Library/Caches"])
+        #expect(library.result["proposable"] == false)
+        #expect(library.result["not_proposable_because"]?.string?.contains("Library folders") == true)
+
+        try mac.keep("Library/Caches/App")
+        let kept = mac.call("measure", ["path": "~/Library/Caches/App"])
+        #expect(kept.result["kept"] == true)
+        #expect(kept.result["proposable"] == false)
+    }
+
+    // MARK: largest_items
+
+    @Test func largestItemsSplitsIntoPiecesThatAddUp() throws {
+        try mac.file("Big/a/x/1", bytes: 400_000)
+        try mac.file("Big/a/x/2", bytes: 100_000)
+        try mac.file("Big/a/y/1", bytes: 200_000)
+        try mac.file("Big/b/1", bytes: 50_000)
+        try mac.file("Big/top.bin", bytes: 300_000)
+        try mac.file("Big/Thing.app/Contents/MacOS/bin", bytes: 250_000)
+        let out = mac.call("largest_items", ["path": "~/Big", "depth": 2])
+        let paths = out.items.compactMap { $0["path"]?.string }
+        #expect(paths == ["~/Big/a/x", "~/Big/top.bin", "~/Big/Thing.app", "~/Big/a/y", "~/Big/b/1"])
+        #expect(out.item(path: "~/Big/Thing.app")?["kind"] == "app")   // a package is one piece
+        let sum = out.items.reduce(Int64(0)) { $0 + ($1["bytes"]?.int ?? 0) }
+        #expect(sum == out.result["total_bytes"]?.int)
+        #expect(sum == mac.call("measure", ["path": "~/Big"]).result["bytes"]?.int)
+        #expect(out.result["complete"] == true)
+
+        let top2 = mac.call("largest_items", ["path": "~/Big", "depth": 1, "limit": 2])
+        #expect(top2.items.compactMap { $0["path"]?.string } == ["~/Big/a", "~/Big/top.bin"])
+        #expect(top2.result["truncated"] == true)
+        #expect(top2.result["headline"]?.string?.contains("biggest is ~/Big/a") == true)
+    }
+
+    @Test func largestItemsSkipsPrivateFoldersAndDefaultsToHome() throws {
+        try mac.file(".ssh/key", bytes: 100_000)
+        try mac.file("Documents/doc", bytes: 10_000)
+        let out = mac.call("largest_items", ["depth": 1])
+        #expect(out.result["path"] == "~")
+        #expect(out.item(path: "~/.ssh") == nil)
+        #expect(out.result["off_limits_skipped"] == 1)
+        #expect(out.item(path: "~/Documents") != nil)
+    }
+
+    // MARK: find_dev_leftovers
+
+    @Test func devLeftoversNeedTheirMarkerAndAQuietProject() throws {
+        // Stale project with its marker: found.
+        try mac.file("Code/old/package.json", modified: old)
+        try mac.file("Code/old/node_modules/lib/index.js", bytes: 80_000, modified: old)
+        try mac.file("Code/old/src/app.js", modified: old)
+        try mac.touch("Code/old/src", old); try mac.touch("Code/old/node_modules", old); try mac.touch("Code/old", old)
+        // node_modules without package.json: not proof, not reported.
+        try mac.file("Code/odd/node_modules/x", bytes: 80_000, modified: old)
+        try mac.touch("Code/odd", old)
+        // Recently active project: skipped and counted.
+        try mac.file("Code/fresh/Package.swift")
+        try mac.file("Code/fresh/.build/debug/thing", bytes: 80_000)
+        // A virtualenv proves itself from inside.
+        try mac.file("Code/py/.venv/pyvenv.cfg", modified: old)
+        try mac.file("Code/py/.venv/lib/site.py", bytes: 40_000, modified: old)
+        try mac.touch("Code/py/.venv", old); try mac.touch("Code/py", old)
+        // ~/Library is never searched.
+        try mac.file("Library/Thing/package.json", modified: old)
+        try mac.file("Library/Thing/node_modules/x", modified: old)
+
+        let out = mac.call("find_dev_leftovers", ["stale_days": 90])
+        let paths = Set(out.items.compactMap { $0["path"]?.string })
+        #expect(paths == ["~/Code/old/node_modules", "~/Code/py/.venv"])
+        let nm = try #require(out.item(path: "~/Code/old/node_modules"))
+        #expect(nm["evidence"] == "next to package.json")
+        #expect(nm["project"] == "~/Code/old")
+        #expect(nm["project_last_activity"]?.string?.hasSuffix("ago") == true)
+        #expect(out.item(path: "~/Code/py/.venv")?["evidence"] == "contains pyvenv.cfg")
+        #expect(out.result["skipped_recently_active"] == 1)
+        #expect(out.result["complete"] == true)
+
+        // With no staleness required, the fresh one counts too.
+        let all = mac.call("find_dev_leftovers", ["root": "~/Code", "stale_days": 0])
+        #expect(all.item(path: "~/Code/fresh/.build")?["evidence"] == "next to Package.swift")
+
+        try mac.keep("Code/old/node_modules")
+        #expect(mac.call("find_dev_leftovers", [:]).item(path: "~/Code/old/node_modules")?["kept"] == true)
+    }
+
+    // MARK: find_app_leftovers
+
+    @Test func appLeftoversAreConservativeAndCarryEvidence() throws {
+        let ancient = Date().addingTimeInterval(-500 * 86_400)
+        try mac.app("Installed", bundleID: "com.acme.Installed")
+        try mac.app("Vendor Thing", bundleID: "com.bigco.thing", in: try mac.root.dir("Applications/Bigco Suite"))
+        FileManager.default.createFile(atPath: mac.commands.appendingPathComponent("sometool").path, contents: Data())
+
+        let support = "Library/Application Support/"
+        try mac.file(support + "com.acme.Installed/data", modified: ancient)          // installed: no
+        try mac.file(support + "com.acme.Installed.helper/data", modified: ancient)   // its helper: no
+        try mac.file(support + "Installed/data", modified: ancient)                   // by name: no
+        try mac.file(support + "Vendor Thing/data", modified: ancient)                // app in a vendor folder: no
+        try mac.file(support + "SomeTool/data", modified: ancient)                    // a command: no
+        try mac.file(support + "com.apple.something/data", modified: ancient)         // Apple's: no
+        try mac.file(support + "com.gone.OldApp/data", bytes: 20_000, modified: ancient)  // gone: yes
+        try mac.file(support + "com.gone.Recent/data", modified: Date())              // gone but busy: no
+        try mac.file(support + "Mystery Program/data", modified: ancient)             // plain name: yes, low
+        try mac.file("Library/Preferences/com.gone.OldApp.plist", modified: ancient)  // gone: yes
+        try mac.file("Library/Containers/com.gone.Sandboxed/Data/Library/Caches/c", modified: ancient)
+        try mac.file("Library/Containers/com.gone.Sandboxed/Data/Documents/d", modified: ancient)
+        for path in ["com.acme.Installed", "com.acme.Installed.helper", "Installed", "Vendor Thing", "SomeTool",
+                     "com.apple.something", "com.gone.OldApp", "Mystery Program"] {
+            try mac.touch(support + path, ancient)
+        }
+
+        let out = mac.call("find_app_leftovers")
+        let paths = Set(out.items.compactMap { $0["path"]?.string })
+        #expect(paths == [
+            "~/Library/Application Support/com.gone.OldApp",
+            "~/Library/Application Support/Mystery Program",
+            "~/Library/Preferences/com.gone.OldApp.plist",
+            "~/Library/Containers/com.gone.Sandboxed/Data/Library/Caches/c",   // only inside its caches, never the data
+        ])
+        let gone = try #require(out.item(path: "~/Library/Application Support/com.gone.OldApp"))
+        #expect(gone["confidence"] == "high")
+        #expect(gone["owner"] == "com.gone.OldApp")
+        let evidence = gone["evidence"]?.array?.compactMap(\.string) ?? []
+        #expect(evidence.contains("no installed app has the bundle id com.gone.OldApp"))
+        #expect(evidence.contains("no installed app from com.gone either"))
+        #expect(out.item(path: "~/Library/Application Support/Mystery Program")?["confidence"] == "low")
+        #expect(out.result["skipped_recently_modified"] == 1)
+        // Every reported path would get past the policy if proposed.
+        let policy = PathPolicy(home: mac.home)
+        for path in paths {
+            #expect(policy.mayBin(URL(fileURLWithPath: ToolFormat(home: mac.home, now: Date()).expand(path))).isAllowed, "\(path)")
+        }
+    }
+
+    @Test func bundleIDMatchingRules() {
+        var installed = AppLeftovers.Installed()
+        installed.bundleIDs = ["com.microsoft.vscode", "com.spotify.client"]
+        installed.names = ["visualstudiocode", "spotify", "zoomus"]
+        installed.commands = ["node", "gh"]
+        #expect(AppLeftovers.match("com.microsoft.VSCode", installed: installed) != nil)
+        #expect(AppLeftovers.match("com.microsoft.VSCode.ShipIt", installed: installed) != nil)
+        #expect(AppLeftovers.match("com.spotify", installed: installed) != nil)         // shorter id
+        #expect(AppLeftovers.match("ABCDE12345.com.spotify.client", installed: installed) != nil)
+        #expect(AppLeftovers.match("com.someone.Spotify", installed: installed) != nil) // last part is a name
+        #expect(AppLeftovers.match("Spotify", installed: installed) != nil)
+        #expect(AppLeftovers.match("zoom.us", installed: installed) != nil)
+        #expect(AppLeftovers.match("gh", installed: installed) != nil)
+        #expect(AppLeftovers.match("com.gone.App", installed: installed) == nil)
+        #expect(AppLeftovers.match("Gone App", installed: installed) == nil)
+        #expect(AppLeftovers.owner(of: "com.foo.bar.plist", in: .preferences) == "com.foo.bar")
+        #expect(AppLeftovers.owner(of: "ByHost", in: .preferences) == nil)
+        #expect(AppLeftovers.owner(of: "com.foo.bar.savedState", in: .savedState) == "com.foo.bar")
+    }
+
+    // MARK: propose_cleanup
+
+    @Test func proposalsAreCheckedAndMeasuredAndTouchNothing() throws {
+        try mac.file("Library/Caches/Good/blob", bytes: 30_000)
+        try mac.file("Library/Caches/Good/inner/blob", bytes: 1_000)
+        try mac.file("Library/Caches/Kept/blob")
+        try mac.file(".ssh/id_rsa")
+        try mac.file(".Trash/old.zip")
+        try mac.file("Documents/real", bytes: 4096)
+        try mac.root.link("home/Desktop/shortcut", to: mac.home.appendingPathComponent("Documents/real"))
+        try mac.keep("Library/Caches/Kept")
+        let before = mac.snapshot()
+
+        let out = mac.call("propose_cleanup", [
+            "title": "Crumbs", "summary": "Old caches.", "confidence": "medium",
+            "items": [
+                ["path": "~/Library/Caches/Good", "reason": "cache"],
+                ["path": "~/Library/Caches/Good/inner", "reason": "inside the first"],
+                ["path": "~/Library/Caches/Good", "reason": "again"],
+                ["path": "~/Library/Caches/Nope", "reason": "missing"],
+                ["path": "~/Library/Caches", "reason": "too broad"],
+                ["path": "~/Library/Caches/Kept", "reason": "kept"],
+                ["path": "~/.ssh/id_rsa", "reason": "private"],
+                ["path": "~/.Trash/old.zip", "reason": "already binned"],
+                ["path": "~/Desktop/shortcut", "reason": "a link"],
+                ["path": "/etc/hosts", "reason": "outside"],
+                ["path": "", "reason": "nothing"],
+            ],
+        ])
+        #expect(!out.isError)
+        #expect(mac.snapshot() == before)   // nothing on disk changed
+
+        func status(_ i: Int) -> (String?, String?) { (out.items[i]["status"]?.string, out.items[i]["why_rejected"]?.string) }
+        #expect(status(0).0 == "accepted")
+        #expect((out.items[0]["bytes"]?.int ?? 0) >= 31_000)   // measured by us
+        #expect(out.items[0]["resolved_path"]?.string == mac.home.appendingPathComponent("Library/Caches/Good").path)
+        #expect(status(1).1 == "Already covered by ~/Library/Caches/Good on this card.")
+        #expect(status(2).1 == "Listed twice.")
+        #expect(status(3).1 == "It isn't there.")
+        #expect(status(4).1?.contains("Library folders") == true)
+        #expect(status(5).1 == "You asked Bin Man to keep this.")
+        #expect(status(6).1?.contains("SSH keys") == true)
+        #expect(status(7).1?.contains("already in the Trash") == true)
+        #expect(status(8).1?.contains("symlink") == true)
+        #expect(status(9).1?.contains("outside your home") == true)
+        #expect(status(10).1 == "No path given.")
+        #expect(out.result["accepted"] == 1)
+        #expect(out.result["rejected"] == 10)
+        #expect(out.result["headline"]?.string?.hasSuffix("· 10 turned down") == true)
+
+        // And the session's proposal comes from this result.
+        let proposal = try #require(ClaudeStreamParser.proposal(id: "t1", result: out.result))
+        #expect(proposal.title == "Crumbs")
+        #expect(proposal.confidence == .medium)
+        #expect(proposal.accepted.map(\.path) == [mac.home.appendingPathComponent("Library/Caches/Good").path])
+        #expect(proposal.acceptedBytes == out.items[0]["bytes"]?.int)
+        #expect(proposal.rejected.count == 10)
+        #expect(proposal.items[3].rejection == "It isn't there.")
+    }
+
+    @Test func proposalLimitsAndEmptyProposals() throws {
+        for i in 0..<52 { try mac.file("Library/Caches/c\(i)/x") }
+        let items: [JSONValue] = (0..<52).map { ["path": .string("~/Library/Caches/c\($0)"), "reason": "cache"] }
+        let out = mac.call("propose_cleanup", ["title": "Lots", "summary": "", "confidence": "high", "items": .array(items)])
+        #expect(out.result["accepted"] == 50)
+        #expect(out.items[51]["why_rejected"]?.string?.contains("Too many") == true)
+        #expect(mac.call("propose_cleanup", ["title": "Nothing", "items": []]).isError)
+    }
+
+    @Test func proposalsNoteWhatsAlreadyOnTheKerb() throws {
+        let url = try mac.file("Library/Caches/Out/blob")
+        var kerb = KerbStore(directory: mac.support)
+        let bins = [bin("caches", [CleanupSource(id: "c", name: "c", root: mac.home.appendingPathComponent("Library/Caches"))])]
+        kerb.add(ScanItem(url: url.deletingLastPathComponent(), bytes: 1, modified: nil, sourceID: "c"), bin: bins[0],
+                 policy: PathPolicy(home: mac.home))
+        try kerb.save()
+        let out = mac.call("propose_cleanup", ["title": "x", "summary": "", "confidence": "low",
+                                               "items": [["path": "~/Library/Caches/Out", "reason": "r"]]])
+        #expect(out.items[0]["already_on_kerb"] == true)
+    }
+
+    // MARK: disk_overview
+
+    @Test func overviewReadsTheAppsRecordsWithoutChangingThem() throws {
+        let cache = try mac.file("Library/Caches/Crumbs/blob", bytes: 50_000)
+        let kept = try mac.file("Library/Caches/Kept/blob", bytes: 60_000)
+        let bins = [bin("caches", [CleanupSource(id: "c", name: "c", root: mac.home.appendingPathComponent("Library/Caches"))])]
+        let result = ScanResult(category: bins[0], items: [
+            ScanItem(url: kept.deletingLastPathComponent(), bytes: 60_000, modified: nil, sourceID: "c"),
+            ScanItem(url: cache.deletingLastPathComponent(), bytes: 50_000, modified: nil, sourceID: "c"),
+        ])
+        try LastScanStore(url: mac.support.appendingPathComponent("last-scan.json")).save(LastScanFile(results: [result]))
+        try mac.keep("Library/Caches/Kept")
+        var kerb = KerbStore(directory: mac.support)
+        kerb.add(ScanItem(url: cache.deletingLastPathComponent(), bytes: 50_000, modified: nil, sourceID: "c"), bin: bins[0],
+                 policy: PathPolicy(home: mac.home))
+        try kerb.save()
+        PreferencesStore(defaults: mac.defaults).binDay = BinDaySchedule(enabled: true, weekday: 5, hour: 9)
+        let filesBefore = try FileManager.default.contentsOfDirectory(atPath: mac.support.path).sorted()
+
+        let out = mac.call("disk_overview")
+        #expect(out.result["disk"]?["free"] == "250 GB")
+        #expect(out.result["disk"]?["used_percent"] == 75)
+        let caches = try #require(out.result["last_scan"]?["bins"]?[0])
+        #expect(caches["items"] == 1)                     // the kept one is left out
+        #expect(caches["bytes"] == 50_000)
+        #expect(caches["biggest"]?[0]?["path"] == "~/Library/Caches/Crumbs")
+        #expect(out.result["kerb"]?["items"] == 1)
+        #expect(out.result["bin_day"]?.string?.contains("9:00") == true || out.result["bin_day"]?.string?.contains("9") == true)
+        #expect(out.result["keep_list"] == 1)
+        #expect(out.result["headline"] == "Checked the disk · 250 GB free")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: mac.support.path).sorted() == filesBefore)
+    }
+
+    @Test func overviewWithNothingSavedYet() {
+        let out = mac.call("disk_overview")
+        #expect(out.result["last_scan"]?.string?.contains("No scan") == true)
+        #expect(out.result["bin_day"] == "not set")
+        #expect(out.result["kerb"]?["items"] == 0)
+    }
+
+    @Test func anUnreadableKeepListIsLeftWhereItIs() throws {
+        let keepFile = mac.support.appendingPathComponent("keep.json")
+        try Data("{ not json".utf8).write(to: keepFile)
+        _ = mac.call("list_folder", ["path": "~"])
+        #expect(FileManager.default.fileExists(atPath: keepFile.path))   // the app deals with it, not us
+    }
+
+    // MARK: Definitions
+
+    @Test func everyToolHasAnObjectSchemaAndADescription() {
+        #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
+                                                    "find_dev_leftovers", "find_app_leftovers", "propose_cleanup"])
+        for d in MCPTools.definitions {
+            #expect(d.inputSchema["type"] == "object", "\(d.name)")
+            #expect(d.description.count > 80, "\(d.name)")
+        }
+        #expect(MCPTools.allowedToolNames.first == "mcp__binman__disk_overview")
+        #expect(mac.tools().call("rm_rf", arguments: [:]) == nil)
+    }
+}

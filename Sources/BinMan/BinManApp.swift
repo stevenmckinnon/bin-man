@@ -1,0 +1,273 @@
+import BinManCore
+import SwiftUI
+
+/// Started by `Launcher` once it's sure this isn't a command-line run (`--mcp`, `--chat-probe`).
+struct BinManApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var app: AppModel
+
+    init() {
+        // `BinMan --render-icon out.png` writes the app icon, used by scripts/build-app.sh.
+        let args = CommandLine.arguments
+        AlmanacOverride.apply(args)
+        if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
+            // `--small` gives the tightly framed version for the 16 and 32 px slots.
+            let image = args.contains("--small") ? CrabIcon.small : CrabIcon.dock
+            if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: args[i + 1]))
+            }
+            exit(0)
+        }
+        // `BinMan --render-street out.png` writes the street at four times of day, with sample bins.
+        if let i = args.firstIndex(of: "--render-street"), i + 1 < args.count {
+            let width = 860.0
+            // Same shape as the real street: caches, logs, xcode, packages, downloads, big files, backups, trash.
+            let safeties = CleanupCategory.all.map(\.safety)
+            let layout = StreetLayout(width: width, binCount: safeties.count)
+            let levels = [4, 2, 3, 1, 3, 0, 2, 1]
+            // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, downloads, a backup.
+            let kerbBags = [3, 1, 2, 0, 2, 0, 1, 0]
+            func scene(hour: Int, selected: Int, mood: CrabMood, speech: String, lorry: Double?,
+                       bags: [Int] = kerbBags, awaiting: [Int] = []) -> some View {
+                let stand = layout.stand(forBin: selected)
+                let bins = levels.indices.map {
+                    StreetScene.Bin(safety: safeties[$0], level: levels[$0], open: $0 == selected,
+                                    selected: $0 == selected, bags: bags[$0],
+                                    bagsAwaitingLorry: $0 < awaiting.count ? awaiting[$0] : 0,
+                                    crabSide: $0 == selected ? stand.side : 0)
+                }
+                let s = StreetScene(layout: layout, t: 12.3, frozen: false, hour: hour, life: false, bins: bins,
+                                    crabX: stand.x, crabMood: mood, crabWalking: false, crabSide: stand.side,
+                                    speech: speech, typed: 999, lorryElapsed: lorry)
+                return Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
+            }
+            let sheet = VStack(spacing: 8) {
+                scene(hour: 11, selected: 3, mood: .idle, speech: "Morning! Bins out? Let's have a rummage.", lorry: nil)
+                scene(hour: 6, selected: 6, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
+                // Collection under way: the kerb is already empty in the model, so bags remain only
+                // in front of the bins the lorry hasn't reached yet.
+                scene(hour: 18, selected: 4, mood: .happy, speech: "Lovely. 4.2 GB hauled off. Empty the Trash to get the space back.",
+                      lorry: 1.4, bags: [0, 0, 0, 0, 0, 0, 0, 0], awaiting: kerbBags)
+                scene(hour: 23, selected: 7, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
+                // The live view, labels and all (no scan results, so every bin is empty).
+                StreetView().environment(BinManModel(persist: false)).frame(width: width)
+            }
+            .padding(8)
+            .background(Color.black)
+            let renderer = ImageRenderer(content: sheet)
+            renderer.scale = 2
+            if let tiff = renderer.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: args[i + 1]))
+            }
+            exit(0)
+        }
+        // `BinMan --render-kerb out.png` writes the kerb bar, the review and the hauls list with
+        // sample contents (in memory only), for checking the kerb UI without a screen.
+        if let i = args.firstIndex(of: "--render-kerb"), i + 1 < args.count {
+            KerbRender.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // `BinMan --render-settings out.png` and `--render-menubar out.png`: the Settings tabs and
+        // the menu bar glance, with sample contents in memory.
+        // `BinMan --render-chat out.png`: the chat pane from sample transcripts (several sheets).
+        if let i = args.firstIndex(of: "--render-chat"), i + 1 < args.count {
+            ChatRender.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // `BinMan --stream-check`: plays a fast scripted turn through the store and an offscreen
+        // pane, and reports coalescing and scroll pinning.
+        if args.contains("--stream-check") {
+            exit(StreamCheck.run())
+        }
+        if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count {
+            DevRender.settings(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        if let i = args.firstIndex(of: "--render-menubar"), i + 1 < args.count {
+            DevRender.menuBar(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // `BinMan --render-moods out.png` writes a sprite sheet of every mood and prop.
+        if let i = args.firstIndex(of: "--render-moods"), i + 1 < args.count {
+            CharacterRender.moods(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // `BinMan --render-dmg-background out.png` writes the installer window's background (and
+        // out@2x.png); `--render-dmg-preview out.png` shows it with stand-in icons and labels.
+        if let i = args.firstIndex(of: "--render-dmg-background"), i + 1 < args.count {
+            DMGBackground.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        if let i = args.firstIndex(of: "--render-dmg-preview"), i + 1 < args.count {
+            DMGBackground.preview(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // The character renders: staging, seasons, the lorry, onboarding, finds, the shelf, About.
+        if CharacterRender.handle(args) { exit(0) }
+        // One Bin Man per data folder: a second copy brings the first forward and leaves.
+        SingleInstance.claim()
+        // `--ui-smoke`: the pretend home is built before any store looks at it.
+        UISmoke.prepare()
+        let app = AppModel()
+        AppModel.shared = app
+        _app = State(initialValue: app)
+    }
+
+    var body: some Scene {
+        Window("Bin Man", id: "main") {
+            ContentView()
+                .environment(app)
+                .environment(app.model)
+                .environment(app.settings)
+                .environment(app.chat)
+                .environment(app.notifier)
+                .frame(minWidth: 940, minHeight: 660)
+                .defaultAppStorage(AppPaths.defaults)
+        }
+        .defaultSize(width: 1180, height: 760)
+        .windowResizability(.contentMinSize)
+        .commands { BinManCommands() }
+
+        Window("About Bin Man", id: "about") {
+            AboutView()
+                .environment(app.model)
+                .defaultAppStorage(AppPaths.defaults)
+        }
+        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+
+        Settings {
+            SettingsView()
+                .environment(app)
+                .environment(app.model)
+                .environment(app.settings)
+                .environment(app.notifier)
+                .environment(app.loginItem)
+                .defaultAppStorage(AppPaths.defaults)
+        }
+
+        MenuBarExtra(isInserted: Binding(get: { app.showsMenuBarIcon },
+                                         set: { on in
+                                             // SwiftUI calls this on every scene update; writing the same value
+                                             // would still notify observers and start the whole loop again.
+                                             if app.settings.general.showMenuBarIcon != on { app.settings.general.showMenuBarIcon = on }
+                                         })) {
+            MenuBarView()
+                .environment(app)
+                .environment(app.model)
+        } label: {
+            MenuBarLabel()
+                .environment(app)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Running straight from `swift run` there's no bundle, so make sure we get a Dock icon and menu bar.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.applicationIconImage = CrabIcon.dock
+        NSApp.activate()
+        // Bin day runs whether or not the window is ever shown.
+        MainActor.assumeIsolated {
+            if AppPaths.isIsolated { Self.keepWindowStateOutOfTheRealPreferences() }
+            AppModel.shared?.start()
+            // Sparkle, only in the released app (see `UpdatePolicy`); a no-op everywhere else.
+            Updater.shared.start()
+            UISmoke.startIfRequested()
+        }
+    }
+
+    /// A test instance (`--data-dir`) of the real app bundle shares the real app's defaults domain,
+    /// where AppKit saves window frames. Nothing of a test run may land there, so its windows
+    /// neither autosave their frames nor take part in window restoration.
+    private static func keepWindowStateOutOfTheRealPreferences() {
+        func scrub(_ window: NSWindow) {
+            if !window.frameAutosaveName.isEmpty { window.setFrameAutosaveName("") }
+            window.isRestorable = false
+        }
+        NSApp.windows.forEach(scrub)
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didUpdateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated { if let window = note.object as? NSWindow { scrub(window) } }
+            }
+        }
+    }
+
+    /// A head-office run in progress is stopped, with its CLI and MCP server, before we go.
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared?.chat.shutdown() }
+    }
+
+    /// Bin Man stays in the menu bar after its window closes while it has a job to do there.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        MainActor.assumeIsolated { !(AppModel.shared?.keepsRunningWithoutWindow ?? false) }
+    }
+
+    /// Clicking the Dock icon with no window open brings the window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MainActor.assumeIsolated { AppModel.shared?.showMainWindow() } }
+        return true
+    }
+}
+
+/// Renders the crab into images for the Dock and menu bar.
+@MainActor
+enum CrabIcon {
+    static let dock: NSImage = render(platePadding: 100, crabPadding: 150, kerb: true)
+
+    /// 16–64 px: the tile nearly full-bleed and the crab filling it, so he still reads as a crab
+    /// in a Finder list.
+    static let small: NSImage = render(platePadding: 24, crabPadding: 52, kerb: false)
+
+    private static func render(platePadding: Double, crabPadding: Double, kerb: Bool) -> NSImage {
+        let corner = 230 * (1024 - platePadding * 2) / 824
+        let view = ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.16, green: 0.15, blue: 0.24), Color(red: 0.09, green: 0.08, blue: 0.13)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .bottom) {
+                    if kerb {
+                        // A strip of kerb and road for him to stand on.
+                        VStack(spacing: 0) {
+                            Rectangle().fill(Color(red: 0.55, green: 0.57, blue: 0.62)).frame(height: 18)
+                            Rectangle().fill(Color(red: 0.25, green: 0.26, blue: 0.31)).frame(height: 120)
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                .padding(platePadding)
+            CrabView(mood: .idle, still: true, roomForProps: false)
+                .padding(crabPadding)
+                .offset(y: kerb ? 40 : 0)
+        }
+        .frame(width: 1024, height: 1024)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        return renderer.nsImage ?? NSImage()
+    }
+
+    /// The icon at a small size, the way `sips` would make it: resampled from 1024. Small
+    /// sizes get their own tighter drawing (see `small`).
+    static func scaled(_ size: Double) -> NSImage {
+        let source = size <= 64 ? small : dock
+        let out = NSImage(size: NSSize(width: size, height: size))
+        out.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        source.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
+        out.unlockFocus()
+        return out
+    }
+
+    static let menuBar: NSImage = {
+        // 24 × 16 pt keeps one grid cell per point, so the pixels stay crisp.
+        let renderer = ImageRenderer(content: CrabView(mood: .idle, still: true, roomForProps: false).frame(width: 24, height: 16))
+        renderer.scale = 2
+        let image = renderer.nsImage ?? NSImage(systemSymbolName: "trash", accessibilityDescription: "Bin Man") ?? NSImage()
+        image.size = NSSize(width: 24, height: 16)
+        return image
+    }()
+}

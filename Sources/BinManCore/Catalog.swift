@@ -1,0 +1,131 @@
+import Foundation
+
+extension CleanupCategory {
+    /// The street, in order, for the current user, with the default settings.
+    public static var all: [CleanupCategory] {
+        catalog(home: AppPaths.home)
+    }
+
+    public static let droppedID = "dropped"
+    public static let droppedSourceID = "dropped.home"
+
+    /// Where things dragged onto Bin Man go when no bin looks in their folder. Never scanned and
+    /// never on the street: it exists so a dropped thing has a bin to be collected from, checked
+    /// and put back like anything else. Its one source is the home folder, so `PathPolicy` and
+    /// the collector's "is it still inside its folder" check both still apply.
+    public static func dropped(home: URL) -> CleanupCategory {
+        CleanupCategory(
+            id: droppedID, name: "Dropped on Bin Man", shortName: "Dropped",
+            detail: "Things you dragged onto Bin Man yourself.",
+            quip: Voice.Quip.dropped, symbol: "hand.point.down", safety: .review,
+            sources: [CleanupSource(id: droppedSourceID, name: "Dropped on Bin Man", root: home, strategy: .handPicked)])
+    }
+
+    /// The bins on the street and in scans: the catalog without the ones switched off.
+    public static func street(home: URL, scan: ScanSettings = ScanSettings()) -> [CleanupCategory] {
+        catalog(home: home, scan: scan).filter { scan.isEnabled($0.id) }
+    }
+
+    /// Every bin a kerb item can belong to: the whole catalog (switched off or not, so turning a bin
+    /// off never quietly drops what was already put out) and the dropped-on-me bin.
+    public static func kerbBins(home: URL, scan: ScanSettings = ScanSettings()) -> [CleanupCategory] {
+        catalog(home: home, scan: scan) + [dropped(home: home)]
+    }
+
+    /// The eight bins on the street. Every path is relative to `home` so tests can point it at a fake one.
+    ///
+    /// Package cache locations are the tools' own macOS defaults (checked against each tool's docs);
+    /// anyone who has moved theirs simply gets an empty source, never a wrong one.
+    public static func catalog(home: URL, scan: ScanSettings = ScanSettings()) -> [CleanupCategory] {
+        func p(_ path: String) -> URL { home.appendingPathComponent(path, isDirectory: true) }
+        func source(_ id: String, _ name: String, _ path: String, _ strategy: CleanupSource.Strategy = .children,
+                    excluding prefixes: [String] = []) -> CleanupSource {
+            CleanupSource(id: id, name: name, root: p(path), strategy: strategy, excludedPrefixes: prefixes)
+        }
+
+        let oldDownloads = CleanupSource.Strategy.childrenOlderThan(days: scan.downloadsAgeDays)
+        let bigOld = CleanupSource.Strategy.largeOldFiles(minBytes: scan.bigFileMinBytes, olderThanDays: scan.bigFileAgeDays)
+
+        return [
+            CleanupCategory(
+                id: "caches", name: "App caches", shortName: "Caches",
+                detail: "Temporary files apps keep to speed things up. They rebuild these when needed.",
+                quip: Voice.Quip.caches, symbol: "shippingbox", safety: .safe,
+                sources: [
+                    // macOS's own caches and iCloud's are left alone. Children that another source
+                    // owns (Homebrew, pip, Yarn…) are skipped by the scanner so nothing is counted twice.
+                    source("caches.library", "App caches", "Library/Caches", excluding: ["com.apple.", "CloudKit"]),
+                ]
+            ),
+            CleanupCategory(
+                id: "logs", name: "Logs", shortName: "Logs",
+                detail: "Old diagnostic logs from apps. Useful only when debugging a crash.",
+                quip: Voice.Quip.logs, symbol: "doc.text", safety: .safe,
+                sources: [source("logs.library", "Logs", "Library/Logs")]
+            ),
+            CleanupCategory(
+                id: "xcode", name: "Xcode", shortName: "Xcode",
+                detail: "Build products, device debug symbols and simulator caches. Xcode rebuilds or re-downloads them when needed.",
+                quip: Voice.Quip.xcode, symbol: "hammer", safety: .safe,
+                sources: [
+                    source("xcode.deriveddata", "DerivedData", "Library/Developer/Xcode/DerivedData"),
+                    source("xcode.ios-devicesupport", "iOS Device Support", "Library/Developer/Xcode/iOS DeviceSupport"),
+                    source("xcode.watchos-devicesupport", "watchOS Device Support", "Library/Developer/Xcode/watchOS DeviceSupport"),
+                    source("xcode.tvos-devicesupport", "tvOS Device Support", "Library/Developer/Xcode/tvOS DeviceSupport"),
+                    source("xcode.visionos-devicesupport", "visionOS Device Support", "Library/Developer/Xcode/visionOS DeviceSupport"),
+                    source("xcode.simulator-caches", "Simulator caches", "Library/Developer/CoreSimulator/Caches"),
+                ]
+            ),
+            CleanupCategory(
+                id: "packages", name: "Package caches", shortName: "Packages",
+                detail: "Packages your developer tools have already downloaded once. They fetch them again on the next install.",
+                quip: Voice.Quip.packages, symbol: "cube", safety: .safe,
+                sources: [
+                    // Each cache is one item: thousands of hashed folders mean nothing to a person.
+                    source("packages.npm", "npm", ".npm/_cacache", .wholeFolder),
+                    source("packages.pnpm", "pnpm store", "Library/pnpm/store", .wholeFolder),
+                    source("packages.yarn", "Yarn", "Library/Caches/Yarn", .wholeFolder),
+                    source("packages.yarn-berry", "Yarn (Berry)", ".yarn/berry/cache", .wholeFolder),
+                    source("packages.bun", "Bun", ".bun/install/cache", .wholeFolder),
+                    source("packages.gradle", "Gradle", ".gradle/caches", .wholeFolder),
+                    source("packages.cargo", "Cargo", ".cargo/registry/cache", .wholeFolder),
+                    source("packages.pip", "pip", "Library/Caches/pip", .wholeFolder),
+                    source("packages.cocoapods", "CocoaPods", "Library/Caches/CocoaPods", .wholeFolder),
+                    source("packages.homebrew", "Homebrew", "Library/Caches/Homebrew", .wholeFolder),
+                ]
+            ),
+            CleanupCategory(
+                id: "downloads", name: "Old downloads", shortName: "Downloads",
+                detail: "Things in Downloads you haven't touched in \(ScanSettings.ageWords(scan.downloadsAgeDays)). Installers, zips, forgotten PDFs.",
+                quip: Voice.Quip.downloads, symbol: "arrow.down.circle", safety: .review,
+                sources: [source("downloads.old", "Downloads", "Downloads", oldDownloads)]
+            ),
+            CleanupCategory(
+                id: "bigfiles", name: "Big old files", shortName: "Big files",
+                detail: "Files over \(scan.bigFileMinBytes.bytesString) you haven't changed in \(ScanSettings.ageWords(scan.bigFileAgeDays)), in Movies, Documents and Desktop.",
+                quip: Voice.Quip.bigFiles, symbol: "externaldrive", safety: .review,
+                sources: [
+                    source("bigfiles.movies", "Movies", "Movies", bigOld),
+                    source("bigfiles.documents", "Documents", "Documents", bigOld),
+                    source("bigfiles.desktop", "Desktop", "Desktop", bigOld),
+                ]
+            ),
+            CleanupCategory(
+                id: "backups", name: "Backups and archives", shortName: "Backups",
+                detail: "Archived app builds and iPhone or iPad backups. Keep any you might still need.",
+                quip: Voice.Quip.backups, symbol: "archivebox", safety: .review,
+                sources: [
+                    source("backups.xcode-archives", "Xcode Archives", "Library/Developer/Xcode/Archives"),
+                    source("backups.ios", "iPhone and iPad backups", "Library/Application Support/MobileSync/Backup"),
+                ]
+            ),
+            CleanupCategory(
+                id: "trash", name: "Trash", shortName: "Trash",
+                detail: "Already in the bin. Emptying it deletes these for good.",
+                quip: Voice.Quip.trash, symbol: "trash", safety: .caution,
+                sources: [source("trash.user", "Trash", ".Trash")],
+                isTrash: true
+            ),
+        ]
+    }
+}

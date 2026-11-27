@@ -1,0 +1,469 @@
+import AppKit
+import BinManCore
+import SwiftUI
+
+/// Bin Man ▸ Settings… (⌘,). Plain and native: the character lives in his speech, not here.
+/// Every change takes effect at once.
+struct SettingsView: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        TabView(selection: $settings.tab) {
+            BinDaySettings()
+                .tabItem { Label("Bin day", systemImage: "calendar") }
+                .tag(SettingsTab.binDay)
+            KeepListSettings()
+                .tabItem { Label("Keep list", systemImage: "hand.raised") }
+                .tag(SettingsTab.keepList)
+            ScanningSettings()
+                .tabItem { Label("Scanning", systemImage: "magnifyingglass") }
+                .tag(SettingsTab.scanning)
+            HeadOfficeSettings()
+                .tabItem { Label("Head office", systemImage: "antenna.radiowaves.left.and.right") }
+                .tag(SettingsTab.headOffice)
+            GeneralSettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+        }
+        .frame(width: 540)
+    }
+}
+
+// MARK: - Bin day
+
+struct BinDaySettings: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(Notifier.self) private var notifier
+    @Environment(LoginItem.self) private var loginItem
+    @State private var askingForNotifications = false
+    @State private var prePrompt = Voice.notificationPrePrompt
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Toggle("Collect on a bin day each week", isOn: binding(\.enabled, asksForNotifications: true))
+                Picker("Day", selection: binding(\.weekday)) {
+                    ForEach(weekdaysInOrder, id: \.self) { day in
+                        Text(BinDay.weekdayName(day, calendar: settings.calendar)).tag(day)
+                    }
+                }
+                DatePicker("Time", selection: time, displayedComponents: .hourAndMinute)
+                LabeledContent("Next collection") {
+                    TimelineView(.everyMinute) { _ in
+                        Text(settings.nextCollectionWords()?.capitalizedFirstLetter ?? "Not set")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Bin Man has to be running (the menu bar is enough) to do bin day. If your Mac's asleep, it happens when it wakes.")
+                    .formFooter()
+            }
+
+            Section("On bin day") {
+                Picker("When the lorry comes", selection: binding(\.collectAutomatically)) {
+                    Text("Ask me first").tag(false)
+                    Text("Collect automatically").tag(true)
+                }
+                .pickerStyle(.radioGroup)
+                Toggle("Remind me the evening before, at 18:00", isOn: binding(\.remindEveningBefore, asksForNotifications: true))
+            }
+            .disabled(!settings.binDay.enabled)
+
+            Section {
+                LabeledContent("Notifications") { notificationStatus }
+            } footer: {
+                if notifier.status == .denied {
+                    Text("Bin day still works without them: Bin Man asks in the window and the menu bar instead.")
+                        .formFooter()
+                }
+            }
+
+            Section {
+                Toggle("Open Bin Man at login", isOn: Binding(get: { loginItem.state == .on || loginItem.state == .needsApproval },
+                                                              set: { loginItem.set($0) }))
+                    .disabled(loginItem.state == .unavailable)
+                loginItemStatus
+            } footer: {
+                if settings.binDay.enabled, loginItem.state == .off {
+                    Text("Worth turning on with bin day, so the lorry still comes after a restart.")
+                        .formFooter()
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .alert("Notifications", isPresented: $askingForNotifications) {
+            Button("Continue") { Task { await notifier.requestAuthorization() } }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text(prePrompt)
+        }
+        .task { await notifier.refresh() }
+        .onAppear { loginItem.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await notifier.refresh() }
+            loginItem.refresh()
+        }
+    }
+
+    @ViewBuilder private var notificationStatus: some View {
+        switch notifier.status {
+        case .allowed:
+            Label("On", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        case .notDetermined:
+            Button("Turn on…") {
+                prePrompt = Voice.notificationPrePrompt
+                askingForNotifications = true
+            }
+        case .denied:
+            HStack {
+                Text("Off").foregroundStyle(.secondary)
+                Button("Open System Settings") { notifier.openSystemSettings() }
+            }
+        case .unavailable:
+            Text("Only in the built app").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var loginItemStatus: some View {
+        switch loginItem.state {
+        case .needsApproval:
+            HStack {
+                Label("Needs your OK in System Settings → General → Login Items", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Open") { loginItem.openSystemSettings() }
+            }
+        case .unavailable:
+            Text("Only available in the built app.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        case .on, .off:
+            if let error = loginItem.lastError {
+                Text(error).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The week as this Mac starts it (Monday in the UK, Sunday in the US).
+    private var weekdaysInOrder: [Int] {
+        let first = settings.calendar.firstWeekday
+        return (0..<7).map { (first - 1 + $0) % 7 + 1 }
+    }
+
+    private var time: Binding<Date> {
+        Binding {
+            settings.calendar.date(bySettingHour: settings.binDay.hour, minute: settings.binDay.minute, second: 0, of: Date()) ?? Date()
+        } set: { date in
+            let parts = settings.calendar.dateComponents([.hour, .minute], from: date)
+            var schedule = settings.binDay
+            schedule.hour = parts.hour ?? schedule.hour
+            schedule.minute = parts.minute ?? schedule.minute
+            settings.binDay = schedule
+        }
+    }
+
+    /// Switching bin day or reminders on is the moment to ask about notifications, not launch.
+    private func binding<T>(_ key: WritableKeyPath<BinDaySchedule, T>, asksForNotifications: Bool = false) -> Binding<T> {
+        Binding {
+            settings.binDay[keyPath: key]
+        } set: { value in
+            settings.binDay[keyPath: key] = value
+            if asksForNotifications, value as? Bool == true, notifier.status == .notDetermined {
+                prePrompt = Voice.notificationPrePrompt
+                askingForNotifications = true
+            }
+        }
+    }
+}
+
+// MARK: - Keep list
+
+struct KeepListSettings: View {
+    @Environment(BinManModel.self) private var model
+
+    var body: some View {
+        let entries = model.kerb.keep.entries
+        VStack(alignment: .leading, spacing: 0) {
+            if entries.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing on the keep list", systemImage: "hand.raised")
+                } description: {
+                    Text("Anything you mark “Keep this” is never suggested or collected. It shows up here.")
+                }
+                .frame(maxWidth: .infinity, minHeight: 240)
+            } else {
+                List {
+                    ForEach(entries.reversed()) { entry in
+                        KeepRow(entry: entry)
+                    }
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .frame(minHeight: 240)
+            }
+            Divider()
+            HStack {
+                Button("Add a folder…", action: addFolder)
+                Spacer()
+                Text("Never suggested, never collected.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+        }
+        .frame(height: 340)
+    }
+
+    private func addFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = AppPaths.home
+        panel.prompt = "Keep"
+        panel.message = "Bin Man will never suggest or collect these, or anything inside them."
+        guard panel.runModal() == .OK else { return }
+        panel.urls.forEach { model.keepFromSettings($0) }
+    }
+}
+
+private struct KeepRow: View {
+    @Environment(BinManModel.self) private var model
+    let entry: KeepList.Entry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: entry.path))
+                .resizable()
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name).lineLimit(1)
+                Text((entry.path as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(entry.path)
+            }
+            Spacer()
+            Text("Added \(entry.added, format: .dateTime.day().month().year())")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                model.removeKeepFromSettings(entry.path)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Take off the keep list")
+            .accessibilityLabel("Take \(entry.name) off the keep list")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Scanning
+
+struct ScanningSettings: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section("Old downloads") {
+                Picker("Count as old after", selection: $settings.scan.downloadsAgeDays) {
+                    ForEach(ScanSettings.downloadsAgeChoices, id: \.self) {
+                        Text(ScanSettings.ageWords($0).capitalizedFirstLetter).tag($0)
+                    }
+                }
+            }
+            Section("Big old files") {
+                Picker("Bigger than", selection: $settings.scan.bigFileMinBytes) {
+                    ForEach(ScanSettings.bigFileSizeChoices, id: \.self) { Text($0.bytesString).tag($0) }
+                }
+                Picker("Unchanged for", selection: $settings.scan.bigFileAgeDays) {
+                    ForEach(ScanSettings.bigFileAgeChoices, id: \.self) {
+                        Text(ScanSettings.ageWords($0).capitalizedFirstLetter).tag($0)
+                    }
+                }
+            }
+            Section {
+                ForEach(CleanupCategory.catalog(home: AppPaths.home, scan: settings.scan)) { bin in
+                    Toggle(isOn: Binding(get: { settings.scan.isEnabled(bin.id) },
+                                         set: { on in
+                                             if on { settings.scan.disabledBins.remove(bin.id) } else { settings.scan.disabledBins.insert(bin.id) }
+                                         })) {
+                        Text(bin.name)
+                        Text(bin.detail)
+                    }
+                    // At least one bin stays on, or there's no street.
+                    .disabled(settings.scan.isEnabled(bin.id) && settings.scan.disabledBins.count >= CleanupCategory.catalog(home: AppPaths.home).count - 1)
+                }
+            } header: {
+                Text("Bins")
+            } footer: {
+                Text("Switched-off bins leave the street and aren't scanned. Anything already on the kerb from them stays there until you take it in.")
+                    .formFooter()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - General
+
+struct GeneralSettingsView: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(AppModel.self) private var app
+    @State private var hintsReset = false
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Toggle(isOn: $settings.general.soundsOn) {
+                    Text("Sounds")
+                    Text("The lorry, the lids and the odd snip. Only while Bin Man's window is showing.")
+                }
+                LabeledContent("Volume") {
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                        Slider(value: $settings.general.soundVolume, in: 0...1) { editing in
+                            // A snip when you let go, so you can hear the level.
+                            if !editing { app.model.sounds.play(.snip) }
+                        }
+                        .frame(maxWidth: 200)
+                        Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!settings.general.soundsOn)
+                Toggle(isOn: $settings.general.dockBadge) {
+                    Text("Show the kerb count on the Dock icon")
+                }
+                Toggle(isOn: $settings.general.offerReplies) {
+                    Text("Offer replies")
+                    Text("Now and then he gives you a few things to say back, like in a game. Press 1, 2 or 3, or Esc.")
+                }
+                .onChange(of: settings.general.offerReplies) { if !settings.general.offerReplies { app.model.clearReplies() } }
+                Picker(selection: $settings.general.rummage) {
+                    ForEach(RummageFrequency.allCases, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    Text("Rummage finds")
+                    Text("Now and then he holds up one interesting thing from a scan. Never more than once a session.")
+                }
+                Toggle(isOn: Binding(get: { settings.general.showMenuBarIcon || settings.binDay.enabled },
+                                     set: { settings.general.showMenuBarIcon = $0 })) {
+                    Text("Show Bin Man in the menu bar")
+                    if settings.binDay.enabled {
+                        Text("Always shown while bin day is on, so Bin Man has somewhere to live when the window's closed.")
+                    }
+                }
+                .disabled(settings.binDay.enabled)
+            }
+            Section {
+                HStack {
+                    Button("Meet the Bin Man again") { app.showWelcome() }
+                    Text("The welcome from the first time you opened Bin Man.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Reset first-time hints") {
+                        settings.resetHints()
+                        hintsReset = true
+                    }
+                    if hintsReset {
+                        Text("Done. They'll show again.").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            UpdateSettings()
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Settings › General › Updates. Sparkle keeps the setting itself; this only shows and changes it.
+struct UpdateSettings: View {
+    private let updater = Updater.shared
+
+    var body: some View {
+        Section {
+            LabeledContent("Bin Man", value: Updater.versionText)
+            if updater.isAvailable {
+                Toggle("Check for updates automatically", isOn: Binding(get: { updater.automaticallyChecks },
+                                                                        set: { updater.setAutomaticallyChecks($0) }))
+                LabeledContent("Last checked") {
+                    TimelineView(.everyMinute) { _ in
+                        Text(updater.lastCheck.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: .now).capitalizedFirstLetter } ?? "Never")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    if let version = updater.foundVersion {
+                        Text("Version \(version) is available.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Check Now") { updater.checkNow() }
+                        .disabled(!updater.canCheck)
+                }
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text(updater.isAvailable
+                 ? "Once a day Bin Man asks GitHub whether there's a newer version. It sends nothing about you or your files. Every update is signed, and checked before it's installed."
+                 : updater.statusLine)
+                .formFooter()
+        }
+    }
+}
+
+// MARK: - Head office
+
+struct HeadOfficeSettings: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Picker("Model", selection: $settings.chat.model) {
+                    ForEach(HeadOfficeModel.allCases, id: \.self) { model in
+                        Text(model.label).tag(model)
+                    }
+                }
+            } footer: {
+                Text("Sonnet answers quickly and is plenty for most questions. Opus takes longer and looks harder. \"Whatever the CLI uses\" follows your Claude Code setting. Takes effect from the next question.")
+                    .formFooter()
+            }
+            Section {
+                Toggle(isOn: $settings.chat.showCost) {
+                    Text("Show what each answer cost")
+                    Text("Beside the time it took, when you hover over an answer. It's Claude Code's list-price estimate, not what your plan charges.")
+                }
+            }
+            Section {
+                Text("Head office is Claude, through the Claude Code command on this Mac, using your own sign-in. It sees names, sizes and dates only, never what's inside a file, and it can't move or delete anything.")
+                    .formFooter()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private extension View {
+    func formFooter() -> some View {
+        font(.callout).foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension String {
+    /// "today at 9:00" → "Today at 9:00".
+    var capitalizedFirstLetter: String { prefix(1).uppercased() + dropFirst() }
+}

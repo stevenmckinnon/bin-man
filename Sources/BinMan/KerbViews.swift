@@ -1,0 +1,357 @@
+import BinManCore
+import SwiftUI
+
+/// The bottom bar: what's on the kerb, a way to review it, the history, and "Collect now".
+struct KerbBar: View {
+    @Environment(BinManModel.self) private var model
+    @Environment(AppModel.self) private var app
+    @Binding var confirm: Bool
+    @State private var showReview = false
+    @State private var showHauls = false
+    @State private var showShelf = false
+    /// Chosen once, so the line doesn't change every time the bar redraws.
+    @State private var emptyLine = Voice.kerbEmpty
+
+    var body: some View {
+        let kerb = model.kerb.kerb
+        HStack(spacing: 12) {
+            if kerb.isEmpty {
+                Text(emptyLine)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(emptyLine)
+            } else {
+                Text("On the kerb: \(kerb.count) item\(kerb.count == 1 ? "" : "s") · \(kerb.totalBytes.bytesString)")
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                Button("Review") { showReview.toggle() }
+                    .popover(isPresented: $showReview, arrowEdge: .top) {
+                        KerbReview().environment(model)
+                    }
+                    .help("See what's on the kerb and take things back in")
+                    .fixedSize()
+            }
+            Spacer(minLength: 8)
+            // The rest gives way as the window narrows (the chat pane takes room too): first the
+            // collection day goes, then Hauls and Shelf lose their words. Collect now never does.
+            ViewThatFits(in: .horizontal) {
+                trailing(showsSchedule: true, compact: false)
+                trailing(showsSchedule: false, compact: false)
+                trailing(showsSchedule: false, compact: true)
+            }
+            .layoutPriority(1)
+        }
+        .font(.callout)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .onChange(of: kerb.isEmpty) { emptyLine = Voice.kerbEmpty }
+        .onChange(of: model.route) {
+            // A notification asked for this. The review only exists when something's out.
+            switch model.route {
+            case .kerb: if !kerb.isEmpty { showReview = true }
+            case .hauls: showHauls = true
+            case .shelf: showShelf = true
+            case nil: return
+            }
+            model.route = nil
+        }
+    }
+
+    private func trailing(showsSchedule: Bool, compact: Bool) -> some View {
+        let kerb = model.kerb.kerb
+        return HStack(spacing: 12) {
+            if showsSchedule { NextCollection() }
+
+            if let kept = model.kerb.lastKept {
+                HStack(spacing: 4) {
+                    Text(compact ? "Kept" : "Keeping “\(kept.name)”")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                    Button("Undo") { model.undoKeep() }
+                        .buttonStyle(.link)
+                }
+                .font(.caption)
+                .frame(maxWidth: compact ? 90 : 260)
+            }
+
+            Color.clear.frame(width: 4, height: 1)
+
+            if model.kerb.canPutBackLatest, let haul = model.kerb.latestHaul, !model.isBinning {
+                Button {
+                    Task { await model.putBack(haul.id) }
+                } label: {
+                    Label("Put it back", systemImage: "arrow.uturn.backward")
+                        .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+                }
+                .disabled(model.kerb.isPuttingBack)
+                .help("Move the last haul (\(haul.totalBytes.bytesString)) out of the Trash, back where it was")
+            }
+
+            Button {
+                showHauls.toggle()
+            } label: {
+                Label("Hauls", systemImage: "clock.arrow.circlepath")
+                    .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+            }
+            .popover(isPresented: $showHauls, arrowEdge: .top) {
+                HaulsList().environment(model)
+            }
+            .help(model.lifetimeBinned > 0 ? "Hauls. Lifetime: \(model.lifetimeBinned.bytesString)" : "Hauls: what's been collected")
+
+            Button {
+                showShelf.toggle()
+            } label: {
+                Label("Shelf", systemImage: "trophy")
+                    .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+            }
+            .popover(isPresented: $showShelf, arrowEdge: .top) {
+                ShelfView().environment(model)
+            }
+            .help("The trophy shelf")
+
+            Button {
+                confirm = true
+            } label: {
+                Label("Collect now", systemImage: "truck.box")
+                    .padding(.horizontal, compact ? 0 : 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(kerb.isEmpty || model.isBinning)
+            .help("Take everything on the kerb to the Trash")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Lets a label switch between styles without changing the view's type.
+private struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(Label($0).labelStyle(style)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+/// "Collection: Thursday 9:00", or a quiet way to set one. Both open the Bin day settings.
+private struct NextCollection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        // Redrawn each minute so "today" becomes "tomorrow" without anyone touching anything.
+        TimelineView(.everyMinute) { _ in
+            if let words = app.settings.nextCollectionWords(.short) {
+                Button {
+                    app.showSettings(.binDay)
+                } label: {
+                    Label("Collection: \(words)", systemImage: "calendar")
+                        .labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(.link)
+                .foregroundStyle(.secondary)
+                .help("Bin day settings")
+            } else {
+                Button("Set a bin day") { app.showSettings(.binDay) }
+                    .buttonStyle(.link)
+                    .foregroundStyle(.secondary)
+                    .help("Pick a day for the lorry to come each week")
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
+/// Everything on the kerb, grouped by bin, each removable.
+struct KerbReview: View {
+    @Environment(BinManModel.self) private var model
+    @State private var emptyLine = Voice.kerbEmpty
+
+    var body: some View {
+        let kerb = model.kerb.kerb
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("On the kerb").font(.headline)
+                Spacer()
+                Text("\(kerb.count) · \(kerb.totalBytes.bytesString)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            Divider()
+            if kerb.isEmpty {
+                Text(emptyLine)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else {
+                List {
+                    ForEach(model.kerb.bins.filter { !kerb.items(inBin: $0.id).isEmpty }) { bin in
+                        Section {
+                            ForEach(kerb.items(inBin: bin.id)) { item in
+                                KerbReviewRow(item: item)
+                            }
+                        } header: {
+                            HStack {
+                                Text(bin.name)
+                                Spacer()
+                                Text((kerb.bytesByBin[bin.id] ?? 0).sizeLabel).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .frame(minHeight: 160, maxHeight: 380)
+                Divider()
+                HStack {
+                    Button("Take everything back in") {
+                        model.kerb.clear()
+                        model.speech = Voice.takenBackIn
+                    }
+                    .disabled(model.isBinning)
+                    Spacer()
+                    Text("Nothing has moved yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+            }
+        }
+        .frame(width: 420)
+    }
+}
+
+private struct KerbReviewRow: View {
+    @Environment(BinManModel.self) private var model
+    let item: KerbItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+                .resizable()
+                .frame(width: 16, height: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+                switch item.origin {
+                case .proposal(let title):
+                    Text("From head office: \(title)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                case .dropped:
+                    Text("You dropped this on Bin Man")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                case .scan:
+                    EmptyView()
+                }
+            }
+            .help(item.path)
+            Spacer()
+            Text(item.bytes.sizeLabel)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Button {
+                model.kerb.takeIn([item.path])
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .disabled(model.isBinning)
+            .help("Take back in")
+            .accessibilityLabel("Take \(item.name) back in")
+        }
+    }
+}
+
+/// What's been collected: newest first, with put-back where the Trash still has it.
+struct HaulsList: View {
+    @Environment(BinManModel.self) private var model
+    @State private var emptyLine = Voice.haulsEmpty
+
+    var body: some View {
+        let history = model.kerb.history
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Hauls").font(.headline)
+                Spacer()
+                if history.lifetime.bytes > 0 {
+                    Text("Lifetime: \(history.lifetime.bytes.bytesString) in \(history.lifetime.hauls) haul\(history.lifetime.hauls == 1 ? "" : "s")")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(12)
+            Divider()
+            if history.hauls.isEmpty {
+                Text(emptyLine)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else {
+                List(history.hauls.reversed()) { haul in
+                    HaulRow(haul: haul, restorable: model.kerb.restorable.contains(haul.id))
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .frame(minHeight: 120, maxHeight: 360)
+            }
+        }
+        .frame(width: 440)
+        .task { await model.kerb.refreshRestorable() }
+    }
+}
+
+private struct HaulRow: View {
+    @Environment(BinManModel.self) private var model
+    let haul: Haul
+    let restorable: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(haul.date, format: .dateTime.day().month().hour().minute())
+                    if haul.trigger == .binDay {
+                        Text("Bin day")
+                            .font(.caption2)
+                            .padding(.horizontal, 4)
+                            .background(.quaternary, in: Capsule())
+                    }
+                }
+                Text("\(haul.itemCount) item\(haul.itemCount == 1 ? "" : "s") · \(haul.totalBytes.bytesString)\(status)")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if restorable {
+                Button("Put back") {
+                    Task { await model.putBack(haul.id) }
+                }
+                .disabled(model.kerb.isPuttingBack || model.isBinning)
+                .help("Move these out of the Trash, back where they were. Anything with something new in its place is left alone.")
+            }
+            if restorable {
+                Button("Show in Trash") {
+                    let inTrash = haul.items.filter { !$0.restored }.compactMap(\.trashPath)
+                        .map { URL(fileURLWithPath: $0) }
+                        .filter { FileManager.default.fileExists(atPath: $0.path) }
+                    if !inTrash.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(inTrash) }
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var status: String {
+        switch haul.restoration {
+        case .none: ""
+        case .partly: " · partly put back"
+        case .fully: " · put back"
+        }
+    }
+}

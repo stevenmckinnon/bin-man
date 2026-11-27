@@ -1,0 +1,329 @@
+import AppKit
+import BinManCore
+import Foundation
+import Observation
+import os
+
+/// Owns the app's stores and the things that outlive the window: settings, the street and kerb
+/// (`BinManModel`), notifications, open-at-login and the bin-day scheduler. Views get the pieces
+/// they need through `.environment`.
+@MainActor
+@Observable
+final class AppModel {
+    let settings: AppSettings
+    let model: BinManModel
+    let notifier: Notifier
+    let loginItem: LoginItem
+    /// The conversation with head office.
+    let chat: ChatStore
+
+    private(set) var mainWindowOpen = false
+    /// The first-run welcome, when it's showing.
+    var welcomeStep: WelcomeView.Step?
+    /// Debug mode: bin day never collects for real (see `--debug-binday`).
+    private(set) var dryRun = false
+
+    /// Set by any live view that has `openWindow`/`openSettings` (the window, the menu bar label),
+    /// so notifications and the menu bar can bring things forward.
+    @ObservationIgnored var openMainWindowAction: (() -> Void)?
+    @ObservationIgnored var openSettingsAction: (() -> Void)?
+
+    @ObservationIgnored private var scheduler: BinDayScheduler?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "app")
+
+    static let stillHereHint = "window-closed-still-here"
+
+    /// The running app's model, for the AppKit delegate. Nil in renders.
+    static var shared: AppModel?
+
+    /// `persist: false` keeps everything in memory and leaves notifications and login items alone
+    /// (renders, previews).
+    init(persist: Bool = true) {
+        let settings = AppSettings(persist: persist)
+        self.settings = settings
+        model = BinManModel(persist: persist, settings: settings)
+        notifier = Notifier()
+        loginItem = LoginItem()
+        // `--fake-chat`: head office replaced by a scripted turn, for working on the chat for free.
+        chat = ChatStore(model: model, settings: settings, live: persist,
+                         transport: persist && CommandLine.arguments.contains("--fake-chat") ? FakeHeadOffice.transport() : nil)
+        settings.onBinDayChange = { [weak self] in self?.scheduler?.evaluate(reason: "schedule changed") }
+        settings.onScanChange = { [weak self] in self?.model.applyScanSettings() }
+        notifier.onResponse = { [weak self] in self?.handle($0) }
+        model.onCollected = { [weak self] _ in self?.notifier.withdraw(.binDay) }
+        // Sounds only when they're on and someone can see him: never from a bin day in the background.
+        model.sounds.settings = { [weak settings] in (settings?.general.soundsOn ?? false, settings?.general.soundVolume ?? 0) }
+        model.replyContext = { [weak self] in
+            guard let self else { return ReplyContext() }
+            return ReplyContext(headOfficeAvailable: self.chat.isAvailable, headOfficeBusy: self.chat.isRunning,
+                                blocked: self.welcomeStep != nil || self.chat.hasOpenProposal)
+        }
+        model.performAppAction = { [weak self] in self?.perform($0) }
+        model.sounds.audible = { [weak self] in
+            guard let self else { return false }
+            return self.mainWindowOpen && self.model.streetVisible
+        }
+    }
+
+    /// Once, at launch: last scan on the street, a fresh one behind it, and bin day running.
+    func start() {
+        guard !started else { return }
+        started = true
+        applyDebugFlags()
+        // `--no-welcome`: skip it this time without remembering (for measuring and screenshots).
+        if !settings.character.onboarded, !CommandLine.arguments.contains("--no-welcome") {
+            model.holdFirstScan = true
+            welcomeStep = .hello
+        }
+        keepDockBadgeUpToDate()
+        let scheduler = BinDayScheduler(app: self)
+        self.scheduler = scheduler
+        scheduler.start()
+        Task { await model.launch() }
+    }
+
+    // MARK: Welcome
+
+    /// Done (or skipped): remembered, and the first look round starts if it was waiting.
+    func finishWelcome() {
+        welcomeStep = nil
+        settings.character.onboarded = true
+        if model.holdFirstScan {
+            model.holdFirstScan = false
+            Task { await model.scan() }
+        }
+    }
+
+    /// "Meet the Bin Man again" in Settings.
+    func showWelcome() {
+        model.clearReplies()
+        welcomeStep = .hello
+        showMainWindow()
+    }
+
+    // MARK: Replies
+
+    /// The reply actions that need more than the street: head office and Settings.
+    private func perform(_ action: ReplyAction) {
+        switch action {
+        case .ask(let question):
+            showMainWindow()
+            chat.reveal()
+            chat.send(question.prompt, display: question.display)
+        case .openSettings(let page):
+            showSettings(SettingsTab(rawValue: page.rawValue) ?? .binDay)
+        default:
+            break
+        }
+    }
+
+    // MARK: Dock badge
+
+    /// The Dock icon shows how many things are on the kerb, when that's switched on.
+    private func keepDockBadgeUpToDate() {
+        let count = model.kerb.kerb.count
+        let on = settings.general.dockBadge
+        let label = on && count > 0 ? "\(count)" : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+        withObservationTracking {
+            _ = model.kerb.kerb.count
+            _ = settings.general.dockBadge
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.keepDockBadgeUpToDate() }
+        }
+    }
+
+    // MARK: Windows
+
+    /// Closing the window keeps Bin Man in the menu bar when bin day is on (it has a job to do)
+    /// or the menu bar icon is showing; otherwise it quits like any other app.
+    var keepsRunningWithoutWindow: Bool { settings.binDay.enabled || settings.general.showMenuBarIcon }
+
+    /// The menu bar icon is always there while bin day is on, so a windowless Bin Man can be found.
+    var showsMenuBarIcon: Bool { settings.general.showMenuBarIcon || settings.binDay.enabled }
+
+    func showMainWindow(route: KerbRoute? = nil) {
+        NSApp.setActivationPolicy(.regular)
+        if let window = mainWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindowAction?()
+            // SwiftUI reuses the closed window rather than make a new one; count it as open again.
+            if let window = mainWindow {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, window.isVisible else { return }
+                    self.mainWindowOpened()
+                    self.model.streetVisible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+                }
+            }
+        }
+        NSApp.activate()
+        if let route { model.route = route }
+    }
+
+    func showSettings(_ tab: SettingsTab? = nil) {
+        if let tab { settings.tab = tab }
+        openSettingsAction?()
+        NSApp.activate()
+    }
+
+    @ObservationIgnored private weak var mainWindow: NSWindow?
+    @ObservationIgnored private var closeObserver: NSObjectProtocol?
+    @ObservationIgnored private var visibilityObservers: [NSObjectProtocol] = []
+
+    /// The main window reported in (it can be a new one after a close and reopen).
+    func attachMainWindow(_ window: NSWindow) {
+        mainWindowOpened()
+        guard window !== mainWindow else { return }
+        mainWindow = window
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.mainWindowClosed() }
+        }
+        // The street stops drawing (and he stops making noise) whenever the window can't be seen.
+        visibilityObservers.forEach(NotificationCenter.default.removeObserver)
+        visibilityObservers = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                               NSWindow.didDeminiaturizeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    self.model.streetVisible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+                    // A closed window brought back is the same NSWindow, so nothing re-attaches it.
+                    if window.isVisible, !self.mainWindowOpen { self.mainWindowOpened() }
+                }
+            }
+        }
+        model.streetVisible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+    }
+
+    func mainWindowOpened() {
+        mainWindowOpen = true
+        NSApp.setActivationPolicy(.regular)
+    }
+
+    func mainWindowClosed() {
+        mainWindowOpen = false
+        model.streetVisible = false
+        model.sounds.stop()
+        guard keepsRunningWithoutWindow else { return }
+        // Out of the Dock and the app switcher; the menu bar is where he lives now.
+        NSApp.setActivationPolicy(.accessory)
+        guard settings.binDay.enabled, !settings.hintShown(Self.stillHereHint) else { return }
+        settings.markHintShown(Self.stillHereHint)
+        let note = Voice.stillHere(binDay: settings.nextCollectionWords(.short) ?? "next week")
+        log.notice("Window closed; staying in the menu bar")
+        model.speech = note.body
+        notifier.post(note, kind: .info, sound: false)
+    }
+
+    // MARK: Menu commands (they read nothing observable, so the menu never rebuilds itself)
+
+    func scanFromMenu() {
+        guard !model.isScanning, !model.isBinning else { return }
+        Task { await model.scan() }
+    }
+
+    func toggleChatFromMenu() {
+        showMainWindow()
+        chat.paneOpen.toggle()
+    }
+
+    // MARK: Bin day
+
+    /// Collects for bin day (automatic, or "Collect now" on the notification) and reports back.
+    func collectForBinDay() async {
+        let kerb = model.kerb.kerb
+        guard !kerb.isEmpty else { return }
+        if dryRun {
+            log.notice("Dry run: would collect \(kerb.count) items (\(kerb.totalBytes) bytes) for bin day")
+            notifier.post(Voice.Note(title: "Dry run", body: "Would have collected \(kerb.count) items (\(kerb.totalBytes.bytesString)). Nothing moved."),
+                          kind: .info, sound: false)
+            return
+        }
+        guard let summary = await model.collect(trigger: .binDay) else { return }
+        let sound = settings.general.soundsOn
+        if summary.collected.isEmpty {
+            notifier.post(Voice.binDayCollectionFailed, kind: .info, sound: sound)
+        } else if !summary.failed.isEmpty {
+            notifier.post(Voice.binDayCollectedPartly(summary.trip.collectedBytes, failures: summary.failed.count),
+                          kind: .result, haulID: summary.haul?.id, sound: sound)
+        } else {
+            notifier.post(Voice.binDayCollected(summary.trip.collectedBytes, count: summary.collected.count),
+                          kind: .result, haulID: summary.haul?.id, sound: sound)
+        }
+    }
+
+    private func handle(_ response: Notifier.Response) {
+        log.notice("Notification response: \(String(describing: response), privacy: .public)")
+        switch response {
+        case .opened(let kind):
+            switch kind {
+            case .binDay, .reminder: showMainWindow(route: .kerb)
+            case .result: showMainWindow(route: .hauls)
+            case .info: showMainWindow()
+            }
+        case .collectNow:
+            Task { await collectForBinDay() }
+        case .notToday:
+            model.speech = Voice.binDaySkipped
+        case .putBack(let id):
+            Task { await model.putBack(id) }
+        }
+    }
+
+    // MARK: Updates
+
+    /// Sparkle is about to show a new version: he mentions it on the street (Sparkle's window has
+    /// the details and the buttons).
+    func updateFound(_ version: String) {
+        guard !model.isBinning else { return }
+        model.clearReplies()
+        model.speech = Voice.updateAvailable(version)
+        model.act(.waving, for: 2)
+    }
+
+    /// The updater will quit the app to install. Collections are waited for (see
+    /// `mustFinishBeforeUpdating`); a head-office run is stopped now, with its CLI and MCP server,
+    /// rather than at the last moment. Everything else is already on disk: the kerb, keep list and
+    /// history are saved on every change, and the single-instance lock goes with the process.
+    func prepareForUpdate() {
+        if mustFinishBeforeUpdating { model.speech = Voice.updateWaitsForLorry }
+        chat.shutdown()
+    }
+
+    /// Sparkle asks before relaunching: a collection, put-back or emptying of the Trash finishes first.
+    var mustFinishBeforeUpdating: Bool { model.isBinning || model.kerb.isPuttingBack }
+
+    // MARK: Debug
+
+    /// `--debug-binday` (in-memory schedule, never collects), with `--debug-binday-in SECONDS`
+    /// to put bin day just ahead, `--debug-now-offset SECONDS` to shift the clock, and
+    /// `--debug-binday-auto` to try the automatic path (still a dry run).
+    private func applyDebugFlags() {
+        let args = CommandLine.arguments
+        guard args.contains("--debug-binday") else { return }
+        func number(_ flag: String) -> Double? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return Double(args[i + 1])
+        }
+        dryRun = true
+        model.dryRun = true
+        settings.enterDebugMode(nowOffset: number("--debug-now-offset") ?? 0,
+                                binDayIn: number("--debug-binday-in"),
+                                automatic: args.contains("--debug-binday-auto"))
+        log.notice("Debug bin day: \(String(describing: self.settings.binDay), privacy: .public), dry run")
+        // `--debug-close-window SECONDS`: closes the main window, to check Bin Man stays in the menu bar.
+        if let delay = number("--debug-close-window") {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self else { return }
+                self.log.notice("Debug: closing the main window (window known: \(self.mainWindow != nil))")
+                self.mainWindow?.performClose(nil)
+                try? await Task.sleep(for: .seconds(2))
+                self.log.notice("Debug: after close, policy \(NSApp.activationPolicy().rawValue), windowOpen \(self.mainWindowOpen)")
+            }
+        }
+    }
+}

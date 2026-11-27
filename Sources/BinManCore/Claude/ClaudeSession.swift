@@ -1,0 +1,269 @@
+import Foundation
+import os
+
+/// One conversation with head office, carried over as many turns as the user likes. Each turn
+/// runs `claude -p` once (see `ClaudeCLI` for the exact invocation); the first names the
+/// conversation with `--session-id`, later ones `--resume` it, so Claude remembers everything said
+/// and every tool result.
+///
+/// One run at a time. `cancel()` stops the CLI and everything it started (it runs in its own
+/// process group) and the stream ends with `ChatFailure.cancelled` straight away; a following
+/// `send` waits for the old process to be gone before starting.
+///
+/// Both of the child's output pipes are read continuously on their own threads, so a long reply
+/// or a chatty stderr can never fill a pipe and stall the CLI.
+public final class ClaudeSession: @unchecked Sendable {
+    public struct Configuration: Sendable {
+        public var systemPrompt: String
+        /// The program the CLI starts as our MCP server, and its arguments.
+        public var mcpCommand: String
+        public var mcpArguments: [String]
+        /// Where the CLI runs and keeps this app's conversations. Must stay the same across turns.
+        public var workingDirectory: URL
+        public var model: String?
+        public var maxTurns: Int
+        public var maxBudgetUSD: Double?
+        /// Nil: find `claude` on every send (it may be installed while the app is open).
+        public var cli: ClaudeCLI?
+        /// Extra environment for the CLI (tests).
+        public var environment: [String: String]?
+        /// Developer aid: every byte the CLI prints on stdout is appended here (`--chat-probe --raw`).
+        public var rawTranscript: URL?
+
+        public init(systemPrompt: String = HeadOffice.systemPrompt, mcpCommand: String, mcpArguments: [String] = ["--mcp"],
+                    workingDirectory: URL = HeadOffice.workingDirectory, model: String? = nil, maxTurns: Int = 16,
+                    maxBudgetUSD: Double? = 1, cli: ClaudeCLI? = nil, environment: [String: String]? = nil) {
+            self.systemPrompt = systemPrompt
+            self.mcpCommand = mcpCommand
+            self.mcpArguments = mcpArguments
+            self.workingDirectory = workingDirectory
+            self.model = model
+            self.maxTurns = maxTurns
+            self.maxBudgetUSD = maxBudgetUSD
+            self.cli = cli
+            self.environment = environment
+        }
+    }
+
+    /// One `claude -p` process and what we know about it.
+    private final class Run: @unchecked Sendable {
+        let continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation
+        /// Signalled once the process has been reaped.
+        let done = DispatchSemaphore(value: 0)
+        var child: ChildProcess?
+        var cancelled = false
+        var exited = false
+        init(continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation) { self.continuation = continuation }
+    }
+
+    private struct State {
+        var conversationID: String?
+        var resumable = false
+        var current: Run?
+    }
+
+    public var configuration: Configuration
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "head-office")
+
+    public init(configuration: Configuration) {
+        self.configuration = configuration
+    }
+
+    /// The CLI's id for this conversation, once a turn has started.
+    public var sessionID: String? { state.withLock { $0.conversationID } }
+    /// True when the next `send` continues an existing conversation rather than starting one.
+    public var isContinuing: Bool { state.withLock { $0.resumable } }
+    public var isRunning: Bool { state.withLock { $0.current.map { !$0.cancelled } ?? false } }
+
+    /// Forgets the conversation: the next `send` starts a new one. Stops any run first.
+    public func reset() {
+        cancel()
+        state.withLock {
+            $0.conversationID = nil
+            $0.resumable = false
+        }
+    }
+
+    /// Sends one message and streams the turn. Fails with `ChatFailure.busy` if a turn is running.
+    public func send(_ text: String) -> AsyncThrowingStream<ChatEvent, Error> {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: ChatEvent.self, throwing: Error.self)
+        let run = Run(continuation: continuation)
+        let previous: Run?? = state.withLock { s in
+            if let current = s.current, !current.cancelled { return .none }
+            let previous = s.current
+            s.current = run
+            return .some(previous)
+        }
+        guard case .some(let dying) = previous else {
+            continuation.finish(throwing: ChatFailure.busy)
+            return stream
+        }
+        continuation.onTermination = { [weak self, weak run] termination in
+            // The consumer went away (view closed, task cancelled): stop the run too.
+            if case .cancelled = termination, let run { self?.cancel(run) }
+        }
+        let thread = Thread { [self] in
+            // A cancelled turn may still be dying; let it go before the next one touches the conversation.
+            if let dying { _ = dying.done.wait(timeout: .now() + 5) }
+            execute(run, text: text)
+        }
+        thread.name = "head-office run"
+        thread.start()
+        return stream
+    }
+
+    /// Stops the running turn, if any. The stream ends with `ChatFailure.cancelled` at once; the
+    /// process tree gets SIGTERM, then SIGKILL if it's still there a moment later.
+    public func cancel() {
+        guard let run = state.withLock({ $0.current }) else { return }
+        cancel(run)
+    }
+
+    /// Cancels, then blocks until the process tree has been reaped (or `timeout` passes). For app
+    /// quit and the probe, so nothing outlives us. Returns false on timeout.
+    @discardableResult
+    public func cancelAndWait(timeout: TimeInterval = 3) -> Bool {
+        guard let run = state.withLock({ $0.current }) else { return true }
+        cancel(run)
+        return run.done.wait(timeout: .now() + timeout) == .success
+    }
+
+    private func cancel(_ run: Run) {
+        let child: ChildProcess? = state.withLock { _ in
+            guard !run.cancelled, !run.exited else { return nil }
+            run.cancelled = true
+            return run.child
+        }
+        run.continuation.finish(throwing: ChatFailure.cancelled)
+        guard let child else { return }
+        log.notice("Cancelling head office run \(child.pid)")
+        child.terminateGroup(signal: SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { [state] in
+            let alive = state.withLock { _ in !run.exited }
+            if alive { child.terminateGroup(signal: SIGKILL) }
+        }
+    }
+
+    // MARK: Running
+
+    /// Frees the session for the next turn, *then* ends the stream, so a consumer that sends again
+    /// the moment the stream ends never sees `busy`.
+    private func complete(_ run: Run, failure: ChatFailure?) {
+        state.withLock { s in
+            run.exited = true
+            if s.current === run { s.current = nil }
+        }
+        run.done.signal()
+        if let failure { run.continuation.finish(throwing: failure) } else { run.continuation.finish() }
+    }
+
+    private func execute(_ run: Run, text: String) {
+        if state.withLock({ _ in run.cancelled }) { return complete(run, failure: .cancelled) }
+
+        let config = configuration
+        guard let cli = config.cli ?? ClaudeCLI.locate() else { return complete(run, failure: .notInstalled) }
+        let conversation: ClaudeCLI.Conversation = state.withLock { s in
+            if s.resumable, let id = s.conversationID { return .resume(id: id) }
+            let id = UUID().uuidString.lowercased()
+            s.conversationID = id
+            return .start(id: id)
+        }
+        let options = ClaudeCLI.RunOptions(systemPrompt: config.systemPrompt, mcpCommand: config.mcpCommand,
+                                           mcpArguments: config.mcpArguments, conversation: conversation,
+                                           model: config.model, maxTurns: config.maxTurns, maxBudgetUSD: config.maxBudgetUSD)
+        try? FileManager.default.createDirectory(at: config.workingDirectory, withIntermediateDirectories: true)
+        var env = cli.environment()
+        config.environment?.forEach { env[$0.key] = $0.value }
+
+        let child: ChildProcess
+        do {
+            child = try ChildProcess.spawn(executable: cli.executable.path, arguments: ClaudeCLI.arguments(options),
+                                           environment: env, directory: config.workingDirectory.path)
+        } catch {
+            return complete(run, failure: .cliError(String(describing: error)))
+        }
+        // Cancelled while starting: stop it now rather than let it run.
+        let cancelledEarly = state.withLock { _ -> Bool in
+            run.child = child
+            return run.cancelled
+        }
+        if cancelledEarly { child.terminateGroup(signal: SIGKILL) }
+        log.info("Head office run \(child.pid) started (\(String(describing: conversation), privacy: .public))")
+
+        // stderr: drained on its own thread, last 32 KB kept for the error message.
+        let stderrDone = DispatchSemaphore(value: 0)
+        let stderrTail = OSAllocatedUnfairLock(initialState: Data())
+        let errThread = Thread {
+            var chunk = [UInt8](repeating: 0, count: 8 * 1024)
+            while true {
+                let n = chunk.withUnsafeMutableBytes { read(child.stderr, $0.baseAddress, $0.count) }
+                if n < 0, errno == EINTR { continue }
+                if n <= 0 { break }
+                let piece = Data(chunk[0..<n])
+                stderrTail.withLock { tail in
+                    tail.append(piece)
+                    if tail.count > 32 * 1024 { tail = Data(tail.suffix(32 * 1024)) }
+                }
+            }
+            close(child.stderr)
+            stderrDone.signal()
+        }
+        errThread.name = "head-office stderr"
+        errThread.start()
+
+        // stdin: the message, then closed so the CLI knows that's all. Its own thread, in case the
+        // message is bigger than the pipe and the CLI is slow to read.
+        let message = Data(text.utf8)
+        Thread.detachNewThread { ChildProcess.writeAndClose(message, to: child.stdin) }
+
+        // stdout: parsed as it arrives.
+        var parser = ClaudeStreamParser()
+        var failure: ChatFailure?
+        func deliver(_ outputs: [ClaudeStreamParser.Output]) {
+            for output in outputs {
+                switch output {
+                case .event(let event):
+                    if case .started(let id) = event {
+                        state.withLock { $0.conversationID = id }
+                    }
+                    run.continuation.yield(event)
+                case .failure(let f):
+                    failure = failure ?? f
+                }
+            }
+            if parser.sawConversation { state.withLock { $0.resumable = true } }
+        }
+        let transcript = config.rawTranscript.flatMap { url -> FileHandle? in
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            let handle = try? FileHandle(forWritingTo: url)
+            _ = try? handle?.seekToEnd()
+            return handle
+        }
+        defer { try? transcript?.close() }
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let n = buffer.withUnsafeMutableBytes { read(child.stdout, $0.baseAddress, $0.count) }
+            if n < 0, errno == EINTR { continue }
+            if n <= 0 { break }
+            let data = Data(buffer[0..<n])
+            transcript?.write(data)
+            deliver(parser.consume(data))
+        }
+        deliver(parser.flush())
+        close(child.stdout)
+
+        let status = child.wait()
+        state.withLock { _ in run.exited = true }
+        // Anything the CLI left behind in its group (it shouldn't) goes too.
+        killpg(child.pid, SIGKILL)
+        _ = stderrDone.wait(timeout: .now() + 2)
+        let stderr = String(decoding: stderrTail.withLock { $0 }, as: UTF8.self)
+        let cancelled = state.withLock { _ in run.cancelled }
+        log.info("Head office run \(child.pid) exited \(status) cancelled=\(cancelled)")
+
+        let outcome = parser.finish(exitStatus: status, stderr: stderr, cancelled: cancelled) ?? failure
+        if outcome != nil, !cancelled, !stderr.isEmpty { log.error("claude stderr: \(stderr.suffix(2000), privacy: .private)") }
+        complete(run, failure: outcome)
+    }
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Bin Man runs with the hardened runtime and needs no exceptions from it:
+  - not sandboxed (it has to look across the home folder and start the user's own `claude`
+    command, which an App Sandbox would forbid), so no sandbox entitlements;
+  - no JIT, no unsigned memory, no library-validation exception, no DYLD variables;
+  - no Apple Events, camera, microphone or network-server entitlements.
+  Folder access (Desktop, Documents, Downloads) comes from the usage descriptions in Info.plist
+  and the user's answer to macOS's prompt; Full Disk Access, if wanted, is granted by the user.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

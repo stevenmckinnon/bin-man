@@ -1,0 +1,1173 @@
+import BinManCore
+import SwiftUI
+
+/// The Bin Man's street: one wheelie bin per cleanup spot, filled according to how much is in it.
+/// Click a bin and he scuttles over, stands beside it and holds it while you look inside. The sky
+/// follows the real time of day, the street follows the season, and now and then something passes
+/// by. The lorry does a proper round when the kerb is collected.
+///
+/// It stays cheap: frames come quickly only while something is moving (a walk, the lorry, a line
+/// being typed), slowly otherwise, and not at all when the window can't be seen. Reduce Motion
+/// freezes it and turns the passers-by off.
+struct StreetView: View {
+    @Environment(BinManModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var walk = Walk()
+    @State private var speechAt = Date()
+    @State private var dropTargeted = false
+    @State private var keys = StreetKeyTarget()
+
+    static let sceneHeight: Double = 236
+    static let labelHeight: Double = 38
+
+    var body: some View {
+        GeometryReader { geo in
+            let categories = model.bins
+            let layout = StreetLayout(width: geo.size.width, binCount: categories.count)
+            // Replies: the bubble keeps room for them from the moment the line starts, and holds still
+            // over where he's going while they're up, so the buttons beside it never drift.
+            let plan = model.offersReplies ? model.replyPlan : []
+            let replies = model.offersReplies && model.find == nil ? model.replies : []
+            let anchor = plan.isEmpty ? nil : Int(walk.to.rounded())
+
+            VStack(spacing: 0) {
+                // Drawn by a plain view on its own clock: a SwiftUI redraw here would make the
+                // whole window lay out again, every frame.
+                let frames = frameInterval(layout: layout)
+                PixelCanvas(draw: { surface, _, now in
+                    makeScene(layout: layout, categories: categories, now: now).draw(on: surface, speech: false)
+                }, interval: frames.street)
+                .background(StreetKeys(target: keys) { key in
+                    guard !model.replies.isEmpty else { return false }
+                    switch key {
+                    case .reply(let index): model.pickReply(at: index)
+                    case .escape: model.dismissReplies()
+                    }
+                    return true
+                })
+                .overlay {
+                    // The speech bubble at full resolution, on its own layer: it only redraws while
+                    // a line is typing or he's on the move.
+                    PixelCanvas(draw: { surface, _, now in
+                        makeScene(layout: layout, categories: categories, now: now, replies: plan, anchor: anchor).drawSpeech(surface)
+                    }, interval: frames.bubble)
+                }
+                .frame(height: Self.sceneHeight)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    handleTap(at: tap.location, layout: layout, categories: categories)
+                })
+                // One element for the whole picture: what it is, and what he's saying. The bins
+                // themselves are operated through the labels underneath.
+                .accessibilityElement()
+                .accessibilityLabel("The Bin Man's street")
+                .accessibilityValue(model.speech)
+                .accessibilityAddTraits(.isImage)
+                .accessibilityAction(named: "Poke the Bin Man") { model.poke() }
+                .overlay(alignment: .topLeading) {
+                    if !replies.isEmpty {
+                        let speech = SpeechLayout(layout: layout, anchorX: anchor ?? Int(walk.to.rounded()),
+                                                  speech: model.speech, replies: plan)
+                        ReplyColumn(replies: replies, frames: speech.replies, cell: layout.cell) { model.pick($0) }
+                            .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: replies)
+
+                labels(layout: layout, categories: categories)
+            }
+            .onAppear {
+                let x = target(layout: layout, categories: categories)
+                walk = Walk(from: x, to: x, start: .now, patrol: false)
+            }
+            .onChange(of: model.selectedCategoryID) { retarget(layout, categories) }
+            .onChange(of: model.isScanning) { retarget(layout, categories) }
+            .onChange(of: geo.size.width) { retarget(layout, categories) }
+            .onChange(of: model.speech) { speechAt = .now }
+            .onChange(of: model.bins.count) { retarget(layout, categories) }
+            .onChange(of: model.replies) { if !model.replies.isEmpty { keys.focus() } }
+        }
+        .frame(height: Self.sceneHeight + Self.labelHeight)
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
+                    .padding(3)
+                    .allowsHitTesting(false)
+            }
+        }
+        // Drag files or folders from Finder onto the street to put them on the kerb.
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            FileDrop.load(providers) { urls in Task { await model.drop(urls) } }
+            return true
+        }
+    }
+
+    // MARK: Frames
+
+    /// 30 frames a second while something moves (a walk, the lorry, a line being typed), 5 when
+    /// he's just standing about (enough for a bob, a blink and a passing cat), none when frozen. The
+    /// canvas stops by itself while the window is hidden.
+    private func frameInterval(layout: StreetLayout) -> (street: (Date) -> Double?, bubble: (Date) -> Double?) {
+        let typingEnds = speechAt.addingTimeInterval(Double(model.speech.count) * 0.022 + 0.1)
+        let lorryEnds = model.lorryStart?.addingTimeInterval(LorryRoute.budget + 0.2) ?? .distantPast
+        let walkEnds = walk.arrival(layout: layout)
+        let busyUntil = walk.patrol ? .distantFuture
+            : max(walkEnds, typingEnds, lorryEnds, model.actingUntil ?? .distantPast, model.seagullUntil ?? .distantPast)
+        let bubbleBusyUntil = walk.patrol ? .distantFuture : max(walkEnds, typingEnds)
+        let frozen = reduceMotion
+        return ({ now in frozen ? nil : now < busyUntil ? 1.0 / 30 : 1.0 / 5 },
+                { now in frozen || now >= bubbleBusyUntil ? nil : 1.0 / 30 })
+    }
+
+    // MARK: Scene assembly
+
+    private func makeScene(layout: StreetLayout, categories: [CleanupCategory], now: Date,
+                           replies: [String] = [], anchor: Int? = nil) -> StreetScene {
+        let position = walk.position(at: now, layout: layout, instant: reduceMotion)
+        let arrived = !walk.patrol && abs(position - walk.to) < 0.5
+        let selectedIndex = categories.firstIndex { $0.id == model.selectedCategoryID }
+        let onKerb = model.kerb.kerb.bytesByBin
+        let visit = arrived ? selectedIndex.map { (index: $0, side: layout.stand(forBin: $0).side) } : nil
+
+        let bins = categories.enumerated().map { index, category -> StreetScene.Bin in
+            let result = model.results.first { $0.id == category.id }
+            let bytes = result?.totalBytes ?? 0
+            return StreetScene.Bin(
+                safety: category.safety,
+                level: StreetScene.level(for: bytes),
+                open: index == selectedIndex && arrived,
+                selected: index == selectedIndex,
+                bags: StreetScene.bags(for: onKerb[category.id] ?? 0),
+                bagsAwaitingLorry: StreetScene.bags(for: model.lorryBags[category.id] ?? 0),
+                crabSide: visit?.index == index ? visit?.side ?? 0 : 0)
+        }
+
+        let typed = reduceMotion ? model.speech.count : Int(now.timeIntervalSince(speechAt) / 0.022)
+        let calendar = Calendar.current
+        return StreetScene(
+            layout: layout,
+            t: reduceMotion ? 0.4 : now.timeIntervalSinceReferenceDate,
+            frozen: reduceMotion,
+            hour: calendar.component(.hour, from: now),
+            minute: calendar.component(.minute, from: now),
+            almanac: model.almanac,
+            life: !reduceMotion,
+            bins: bins,
+            crabX: Int(position.rounded()),
+            crabMood: model.mood,
+            crabWalking: !arrived,
+            crabSide: visit?.side ?? 0,
+            speech: model.speech,
+            typed: typed,
+            lorryElapsed: model.lorryStart.map { now.timeIntervalSince($0) },
+            seagullOnHead: (model.seagullUntil ?? .distantPast) > now,
+            replyLabels: replies,
+            speechAnchorX: anchor)
+    }
+
+    // MARK: Walking
+
+    private func target(layout: StreetLayout, categories: [CleanupCategory]) -> Double {
+        if let index = categories.firstIndex(where: { $0.id == model.selectedCategoryID }) {
+            return Double(layout.stand(forBin: index).x)
+        }
+        return Double((layout.cols - layout.crabCols) / 2)
+    }
+
+    private func retarget(_ layout: StreetLayout, _ categories: [CleanupCategory]) {
+        let now = Date()
+        let here = walk.position(at: now, layout: layout, instant: reduceMotion)
+        walk = Walk(from: here, to: target(layout: layout, categories: categories),
+                    start: now, patrol: model.isScanning)
+    }
+
+    private func handleTap(at point: CGPoint, layout: StreetLayout, categories: [CleanupCategory]) {
+        // The street takes the keyboard (1, 2, 3 and Esc for replies) when you click it, unless
+        // you're typing somewhere (Esc in the composer hands it back).
+        keys.focus()
+        // A tap anywhere while the lorry's out skips its little show.
+        if model.lorryStart != nil {
+            model.skipLorry()
+            return
+        }
+        let col = Int(point.x / layout.cell), row = Int(point.y / layout.cell)
+        let crabX = Int(walk.position(at: .now, layout: layout, instant: reduceMotion).rounded())
+        if (crabX + 6..<crabX + layout.crabCols - 6).contains(col), row >= layout.crabY {
+            model.poke()
+            return
+        }
+        for index in categories.indices {
+            let x = layout.binX(index)
+            if (x - 1..<x + StreetLayout.binWidth + 1).contains(col), row >= layout.binY - 4, row < layout.kerbRow {
+                model.choose(categories[index].id)
+                return
+            }
+        }
+    }
+
+    // MARK: Labels
+
+    private func labels(layout: StreetLayout, categories: [CleanupCategory]) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
+                let result = model.results.first { $0.id == category.id }
+                let bytes = result?.totalBytes ?? 0
+                let isSelected = category.id == model.selectedCategoryID
+                Button {
+                    model.choose(category.id)
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(category.shortName).fontWeight(.semibold)
+                        // A bin still being measured for the first time shows dots, not "empty".
+                        let measuring = result == nil && model.scanningBins.contains(category.id)
+                        Text(bytes > 0 ? bytes.bytesString : measuring ? "…" : "–")
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+                    .frame(width: layout.pitch * layout.cell - 2)
+                    .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.3)) : AnyShapeStyle(.clear),
+                                in: RoundedRectangle(cornerRadius: 5))
+                    .opacity(bytes > 0 || isSelected ? 1 : 0.5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(category.name)
+                .accessibilityLabel("\(category.name), \(bytes > 0 ? bytes.bytesString : result == nil && model.scanningBins.contains(category.id) ? "measuring" : "empty")")
+                .position(x: (Double(layout.binX(index)) + Double(StreetLayout.binWidth) / 2) * layout.cell,
+                          y: Self.labelHeight / 2)
+            }
+        }
+        .frame(height: Self.labelHeight)
+        .background(.bar)
+    }
+}
+
+// MARK: - Layout
+
+/// Where things sit on the street, in grid cells.
+struct StreetLayout {
+    static let binWidth = 12
+    static let binHeight = 16
+
+    let cell: Double
+    let cols: Int
+    let rows: Int
+    let binCount: Int
+
+    init(width: Double, binCount: Int) {
+        cell = width >= 700 ? 4 : 3
+        cols = max(40, Int((width / cell).rounded(.up)))
+        rows = Int(StreetView.sceneHeight / cell)
+        self.binCount = binCount
+    }
+
+    /// The crab is drawn bigger than everything else: he's the star.
+    static let crabScale = 1.5
+    var crabCols: Int { Int(Double(PixelCrab.cols) * Self.crabScale) }
+    var crabRows: Int { Int(Double(PixelCrab.rows) * Self.crabScale) }
+
+    /// First row of the road. The pavement sits above it.
+    var kerbRow: Int { rows - 14 }
+    var paveTop: Int { kerbRow - 12 }
+    /// Bins stand at the back of the pavement, against the wall.
+    var binY: Int { kerbRow - 9 - Self.binHeight }
+    /// Top of the garden wall behind the bins.
+    var wallTop: Int { binY + 1 }
+    /// He works from the road, in front of the pavement.
+    var crabY: Int { rows - 2 - crabRows }
+
+    private var marginLeft: Int { 14 }
+    private var marginRight: Int { 14 }
+
+    var pitch: Double {
+        Double(cols - marginLeft - marginRight - Self.binWidth) / Double(max(1, binCount - 1))
+    }
+
+    func binX(_ index: Int) -> Int { marginLeft + Int((pitch * Double(index)).rounded()) }
+
+    /// Where he stands to work on a bin: beside it, never in front, so the bin and the bags at its
+    /// kerb stay in full view. Normally on its right, reaching across with his left claw; on its
+    /// left when there's no room on the right (the last bin, or a narrow street).
+    /// `side` is which side of the bin he's on: 1 right, -1 left.
+    func stand(forBin index: Int) -> (x: Int, side: Int) {
+        let bin = binX(index)
+        // His reaching claw ends up just touching the bin's edge.
+        let right = bin + Self.binWidth + 1
+        if right + crabCols <= cols - 1 { return (right, 1) }
+        let left = bin - crabCols + 1
+        return (max(Int(crabMinX), left), -1)
+    }
+
+    var crabMinX: Double { 1 }
+    var crabMaxX: Double { Double(cols - crabCols - 1) }
+}
+
+/// The crab's journey along the kerb, worked out from the clock so no per-frame state is needed.
+struct Walk {
+    var from: Double = 0
+    var to: Double = 0
+    var start: Date = .now
+    /// Pacing up and down the street (while scanning) instead of heading somewhere.
+    var patrol = false
+
+    static let speed: Double = 42 // cells per second
+
+    func arrival(layout: StreetLayout) -> Date {
+        patrol ? .distantFuture : start.addingTimeInterval(abs(to - from) / Self.speed + 0.05)
+    }
+
+    func position(at now: Date, layout: StreetLayout, instant: Bool) -> Double {
+        let travelled = max(0, now.timeIntervalSince(start)) * Self.speed
+        if patrol {
+            if instant { return from }
+            let length = max(1, layout.crabMaxX - layout.crabMinX)
+            let unfolded = (from - layout.crabMinX + travelled).truncatingRemainder(dividingBy: length * 2)
+            return layout.crabMinX + (unfolded <= length ? unfolded : length * 2 - unfolded)
+        }
+        if instant { return to }
+        let distance = abs(to - from)
+        return travelled >= distance ? to : from + (to > from ? travelled : -travelled)
+    }
+}
+
+// MARK: - Painting
+
+struct StreetScene {
+    struct Bin {
+        let safety: Safety
+        /// 0 empty … 4 overflowing.
+        let level: Int
+        let open: Bool
+        let selected: Bool
+        /// Bin bags on the kerb in front of it: 0 none … 3 a lot.
+        let bags: Int
+        /// Bags that were out when the lorry set off; they stay until it collects from this bin.
+        var bagsAwaitingLorry: Int = 0
+        /// Which side of it he's standing (1 right, -1 left, 0 not here), so the overflow bag
+        /// goes on the other side.
+        var crabSide: Int = 0
+    }
+
+    let layout: StreetLayout
+    let t: Double
+    let frozen: Bool
+    let hour: Int
+    var minute: Int = 0
+    var almanac = Almanac(season: .autumn, occasion: nil, weather: .clear)
+    /// Passers-by, weather and the like.
+    var life = true
+    let bins: [Bin]
+    let crabX: Int
+    let crabMood: CrabMood
+    let crabWalking: Bool
+    /// Which side of the bin he's working on he stands (0 when he isn't at one).
+    var crabSide: Int = 0
+    let speech: String
+    let typed: Int
+    let lorryElapsed: Double?
+    var seagullOnHead = false
+    /// Replies he's offering with this line: the bubble makes room for them.
+    var replyLabels: [String] = []
+    /// Where the bubble is centred, when not on him (it holds still while replies are up).
+    var speechAnchorX: Int?
+
+    static func level(for bytes: Int64) -> Int {
+        switch bytes {
+        case ..<1: 0
+        case ..<100_000_000: 1
+        case ..<1_000_000_000: 2
+        case ..<5_000_000_000: 3
+        default: 4
+        }
+    }
+
+    /// How many bags a kerbful of bytes makes.
+    static func bags(for bytes: Int64) -> Int {
+        switch bytes {
+        case ..<1: 0
+        case ..<100_000_000: 1
+        case ..<1_000_000_000: 2
+        default: 3
+        }
+    }
+
+    static let lorryLength = 46
+
+    /// Where the hopper stops for a bin's bags.
+    func lorryStop(forBin index: Int) -> Int { layout.binX(index) + 3 }
+
+    /// The lorry's round, from the bins that had bags out when it set off.
+    var lorryRoute: LorryRoute {
+        LorryRoute(stopColumns: bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }.map(lorryStop(forBin:)),
+                   streetCols: layout.cols, lorryLength: Self.lorryLength)
+    }
+
+    enum Phase { case dawn, day, dusk, night }
+    var phase: Phase {
+        switch hour {
+        case 5..<8: .dawn
+        case 8..<17: .day
+        case 17..<20: .dusk
+        default: .night
+        }
+    }
+    var dark: Bool { phase == .night || phase == .dusk }
+
+    var f8: Int { Int(t * 8) }
+
+    typealias Px = (Int, Int, Int, Int, Color) -> Void
+
+    func draw(_ context: inout GraphicsContext) {
+        draw(on: CanvasSurface(ctx: context))
+    }
+
+    func draw(on surface: PixelSurface, speech withSpeech: Bool = true) {
+        let ctx = surface
+        let cell = layout.cell
+        func px(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: Color) {
+            guard w > 0, h > 0 else { return }
+            surface.fill(CGRect(x: Double(x) * cell, y: Double(y) * cell, width: Double(w) * cell, height: Double(h) * cell), color)
+        }
+
+        // Evening falls over the street; lights and the cast stay bright.
+        let dim: Color? = switch phase {
+        case .day: almanac.weather == .rain ? Color(hex: 0x3A4250).opacity(0.14) : nil
+        case .dawn: Color(hex: 0xFFB37A).opacity(0.12)
+        case .dusk: Color(hex: 0x3B2E6E).opacity(0.30)
+        case .night: Color(hex: 0x0B1030).opacity(0.50)
+        }
+
+        drawSky(px)
+        drawFireworks(px)
+        drawSkyline(px)
+        drawGround(px)
+        drawWallDecorations(px)
+        if let dim { px(0, layout.wallTop, layout.cols, layout.rows, dim) }
+        drawLights(ctx, px)
+
+        let lorryState = lorryElapsed.flatMap { frozen ? nil : lorryRoute.state(at: $0) }
+        if life { drawCat(px) }
+        for (index, bin) in bins.enumerated() { drawBin(bin, x: layout.binX(index), px) }
+        drawFrost(px)
+        drawOccasionProps(px)
+        drawKerbBags(lorryState, px)
+        if life && lorryState == nil { drawPassersBy(px) }
+
+        var crab = PixelCrab(t: t, mood: crabMood, frozen: frozen)
+        crab.walking = crabWalking
+        crab.fixedX = true
+        crab.outlined = true
+        crab.facing = -crabSide
+        // He holds the bin while you look inside, unless he's busy with something else.
+        if crabSide != 0, [.idle, .glancing, .worried].contains(crabMood) { crab.reach = -crabSide }
+        crab.draw(on: surface, cell: cell * StreetLayout.crabScale, origin: CGPoint(x: Double(crabX) * cell, y: Double(layout.crabY) * cell))
+        if seagullOnHead { drawGullOnHead(px) }
+
+        if let lorryState { drawLorry(lorryState, px) }
+        if life { drawBirds(px) }
+        drawWeather(px)
+        if withSpeech { drawSpeech(ctx) }
+    }
+
+    // MARK: Time
+
+    /// 0…1 through a recurring event: it happens for `length` seconds out of every `period`,
+    /// `offset` seconds in. Nil when it isn't happening.
+    func happening(every period: Double, for length: Double, offset: Double = 0) -> (progress: Double, round: Int)? {
+        guard !frozen else { return nil }
+        let shifted = t + offset
+        let into = shifted.truncatingRemainder(dividingBy: period)
+        guard into < length else { return nil }
+        return (into / length, Int(shifted / period))
+    }
+
+    // MARK: Backdrop
+
+    private func drawSky(_ px: Px) {
+        var bands: [UInt32] = switch phase {
+        case .day: [0x6EC6F0, 0x86D0F3, 0xA3DDF6, 0xC4EAF9]
+        case .dawn: [0x8FB8DE, 0xF2B79A, 0xF9CFA6, 0xFCE6C4]
+        case .dusk: [0x3B2E6E, 0x7A4A8C, 0xD9737A, 0xF5A66B]
+        case .night: [0x0B1030, 0x111942, 0x182252, 0x212C62]
+        }
+        if phase == .day, almanac.weather == .rain || almanac.weather == .snow {
+            bands = [0x8E9AA8, 0x9DA8B4, 0xADB7C1, 0xBEC6CE] // overcast
+        }
+        let horizon = layout.wallTop
+        let bandHeight = Int((Double(horizon) / Double(bands.count)).rounded(.up))
+        for (i, hex) in bands.enumerated() {
+            px(0, i * bandHeight, layout.cols, bandHeight, Color(hex: hex))
+        }
+
+        if dark {
+            for i in 0..<(layout.cols / 6) {
+                let x = (i * 7919 + 31) % layout.cols, y = (i * 104_729 + 7) % max(1, horizon - 14)
+                let twinkle = frozen ? true : (Int(t * 2) + i) % 5 != 0
+                if twinkle { px(x, y, 1, 1, Color.white.opacity(phase == .night ? 0.9 : 0.5)) }
+            }
+        }
+
+        // Sun or moon, top right.
+        let ox = layout.cols - 22, oy = 3
+        let orb = Color(hex: phase == .night ? 0xF3F1DC : (phase == .dusk ? 0xFFC46B : 0xFFE36B))
+        if !(phase == .day && almanac.weather == .rain) {
+            px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb)
+            if phase == .night { px(ox + 3, oy + 1, 1, 1, Color(hex: 0xCFCDB6)); px(ox + 1, oy + 3, 2, 1, Color(hex: 0xCFCDB6)) }
+        }
+
+        if phase == .day || phase == .dawn {
+            let grey = almanac.weather == .rain || almanac.weather == .snow
+            let cloud = grey ? Color(hex: 0xD4D9DE).opacity(0.95) : Color.white.opacity(0.9)
+            for (i, speed) in (grey ? [1.6, 1.0, 1.3] : [1.6, 1.0]).enumerated() {
+                let span = Double(layout.cols + 30)
+                let x = Int((t * speed + Double(i) * span * 0.55).truncatingRemainder(dividingBy: span)) - 20
+                let y = 4 + i * 6
+                px(x + 2, y, 8, 1, cloud); px(x, y + 1, 14, 2, cloud); px(x + 3, y + 3, 9, 1, cloud)
+            }
+        }
+    }
+
+    /// Far-off rooftops in one quiet tone, so they sit back and let the bins do the talking.
+    /// At dusk the windows come on one by one; at night most are lit.
+    private func drawSkyline(_ px: Px) {
+        let (wall, roof, glass): (UInt32, UInt32, UInt32) = switch phase {
+        case .day: (0xA8C6DA, 0x97B8CE, 0xB9D3E3)
+        case .dawn: (0xE3B79C, 0xD4A388, 0xF1CDB2)
+        case .dusk: (0x5F4580, 0x4F376E, 0x735893)
+        case .night: (0x1B2452, 0x151C44, 0x263066)
+        }
+        // Minutes into the evening, for the windows coming on.
+        let evening = phase == .dusk ? (hour - 17) * 60 + minute : phase == .night ? 999 : -1
+        let base = layout.wallTop
+        let width = 22
+        var index = 0
+        var x = -6
+        while x < layout.cols {
+            let height = 9 + (index * 7) % 3 * 2
+            let top = base - height
+            px(x, top, width, height, Color(hex: wall))
+            for step in 0..<4 { px(x + step * 2 - 1, top - 1 - step, width + 2 - step * 4, 1, Color(hex: roof)) }
+            px(x + 15, top - 6, 2, 3, Color(hex: roof))
+            if almanac.weather == .snow {
+                px(x - 1, top - 1, width + 2, 1, Color(hex: 0xF4F7FA).opacity(0.9))
+            }
+            for (slot, wx) in [4, 14].enumerated() {
+                let id = index * 2 + slot
+                // Each window has its own time to come on, spread over the evening (170 min).
+                let comesOn = (id * 53 + 11) % 170
+                var on = evening >= comesOn && (index * 5 + slot * 3) % 4 != 0
+                // The one that's just come on flickers before it settles.
+                if on, !frozen, evening - comesOn < 1, Int(t * 6) % 3 == 0 { on = false }
+                px(x + wx, top + 3, 4, 3, Color(hex: on ? 0xFFD76A : glass))
+            }
+            x += width
+            index += 1
+        }
+    }
+
+    private func drawGround(_ px: Px) {
+        let wall = layout.wallTop, pave = layout.paveTop, kerb = layout.kerbRow
+        // A plain garden wall: a calm backdrop for the bins.
+        px(0, wall, layout.cols, pave - wall, Color(hex: 0xE2DACB))
+        px(0, wall, layout.cols, 1, Color(hex: 0xF3EDE1))
+        var row = wall + 3
+        while row < pave { px(0, row, layout.cols, 1, Color(hex: 0xD8CFBF)); row += 3 }
+        // Pavement, kerb, road.
+        px(0, pave, layout.cols, kerb - pave, Color(hex: 0xC9CDD1))
+        px(0, pave, layout.cols, 1, Color(hex: 0xB4B9BE))
+        px(0, kerb - 1, layout.cols, 1, Color(hex: 0x9198A0))
+        px(0, kerb, layout.cols, layout.rows - kerb + 1, Color(hex: almanac.weather == .rain ? 0x40434C : 0x4A4D56))
+        var x = 2
+        while x < layout.cols { px(x, kerb + 5, 6, 1, Color(hex: 0x6A6E78)); x += 14 }
+        if almanac.weather == .snow {
+            px(0, wall, layout.cols, 1, Color(hex: 0xFAFCFF))
+            px(0, pave, layout.cols, 2, Color(hex: 0xEEF2F6))
+            px(0, kerb - 1, layout.cols, 1, Color(hex: 0xE4E9EE))
+        }
+        if almanac.weather == .rain {
+            // Puddles that catch the sky.
+            for i in 0..<max(1, layout.cols / 60) {
+                let px0 = (i * 97 + 23) % max(1, layout.cols - 10)
+                px(px0, kerb + 9, 9, 1, Color(hex: 0x6C7686))
+            }
+        }
+    }
+
+    /// Street lamps in the gaps between bins; they glow once it gets dark.
+    private func drawLights(_ ctx: PixelSurface, _ px: Px) {
+        guard bins.count > 1 else { return }
+        for x in lampColumns {
+            let top = layout.wallTop - 9
+            let pole = Color(hex: dark ? 0x2E3138 : 0x7D858E)
+            px(x, top, 1, layout.paveTop - top + 1, pole)
+            px(x - 1, top - 1, 3, 1, pole)
+            px(x - 1, top, 3, 1, Color(hex: dark ? 0xFFE9A0 : 0xE6E9EC))
+            if almanac.weather == .snow { px(x - 1, top - 2, 3, 1, Color(hex: 0xFAFCFF)) }
+            if dark {
+                let c = layout.cell
+                ctx.glow(CGRect(x: (Double(x) - 11) * c, y: (Double(top) - 10) * c, width: 23 * c, height: 23 * c),
+                         Color(hex: 0xFFE9A0).opacity(0.35))
+            }
+        }
+    }
+
+    var lampColumns: [Int] {
+        guard bins.count > 1 else { return [] }
+        return stride(from: 1, to: bins.count - 1, by: 3).map { index in
+            let gapStart = layout.binX(index) + StreetLayout.binWidth
+            return (gapStart + layout.binX(index + 1)) / 2
+        }
+    }
+
+    /// Middles of the gaps between bins, for things that sit on the wall.
+    var gapColumns: [Int] {
+        guard bins.count > 1 else { return [layout.cols / 2] }
+        return (0..<(bins.count - 1)).map { (layout.binX($0) + StreetLayout.binWidth + layout.binX($0 + 1)) / 2 }
+    }
+
+    // MARK: Bins
+
+    private func drawBin(_ bin: Bin, x: Int, _ px: Px) {
+        let y = layout.binY
+        let (body, shade, lid): (UInt32, UInt32, UInt32) = switch bin.safety {
+        case .safe: (0x3F9A52, 0x2E7A3F, 0x55B869)
+        case .review: (0xE09A2B, 0xB87A1C, 0xF2B550)
+        case .caution: (0x4A4E58, 0x363941, 0xC9483F)
+        }
+        let bag = Color(hex: 0x24252B), bagLight = Color(hex: 0x3D3F48)
+        let lidOpen = bin.open || bin.level >= 3
+
+        px(x + 1, y + 15, 10, 1, .black.opacity(0.18)) // shadow
+
+        if bin.selected {
+            // A bright outline picks out the bin he's working on.
+            let glow = Color(hex: 0xFFF8E7)
+            if lidOpen {
+                px(x, y - 1, 12, 11, glow)
+            } else {
+                px(x - 1, y + 2, 14, 4, glow); px(x, y + 5, 12, 5, glow)
+            }
+            px(x + 1, y + 10, 10, 5, glow)
+        }
+
+        if lidOpen {
+            // Lid flipped up behind the bin.
+            px(x + 1, y, 10, 5, Color(hex: shade))
+            px(x + 1, y, 10, 1, Color(hex: lid))
+            if bin.level == 0 {
+                px(x + 2, y + 4, 8, 1, .black.opacity(0.45)) // looking into an empty bin
+            }
+        }
+
+        // Rubbish.
+        if lidOpen && bin.level >= 1 {
+            px(x + 2, y + 3, 8, 2, bag); px(x + 3, y + 2, 3, 1, bag); px(x + 7, y + 2, 2, 1, bag)
+            px(x + 4, y + 3, 1, 1, bagLight)
+        }
+        if lidOpen && bin.level >= 3 {
+            px(x + 2, y + 1, 4, 2, bag); px(x + 6, y + 1, 3, 1, bag); px(x + 3, y, 2, 1, bag)
+            px(x + 3, y + 1, 1, 1, bagLight)
+        }
+        if bin.level >= 4 {
+            px(x + 5, y - 1, 4, 2, bag); px(x + 6, y - 2, 2, 1, bag); px(x + 6, y - 1, 1, 1, bagLight)
+            // One that didn't fit, on the pavement, on the side he isn't standing.
+            let bx = bin.crabSide > 0 ? x - 1 : x + 10
+            px(bx, y + 12, 3, 3, bag); px(bx + 1, y + 11, 1, 1, bag); px(bx, y + 12, 1, 1, bagLight)
+            // Flies.
+            if !frozen {
+                for i in 0..<2 {
+                    let a = t * 5 + Double(i) * 2.4
+                    px(x + 6 + Int((cos(a) * 4).rounded()), y - 5 + Int((sin(a * 1.3) * 2).rounded()), 1, 1, Color(hex: 0x1B1B1F))
+                }
+            }
+        }
+
+        // Body: wider at the top, like the real thing.
+        px(x + 1, y + 5, 10, 5, Color(hex: body))
+        px(x + 2, y + 10, 8, 4, Color(hex: body))
+        px(x + 1, y + 7, 10, 1, Color(hex: shade))
+        px(x + 9, y + 8, 2, 2, Color(hex: shade)); px(x + 8, y + 10, 2, 4, Color(hex: shade))
+        px(x + 2, y + 5, 1, 2, Color(hex: lid))
+        // Wheels.
+        px(x + 2, y + 14, 2, 2, Color(hex: 0x1F2024)); px(x + 8, y + 14, 2, 2, Color(hex: 0x1F2024))
+
+        if !lidOpen {
+            let lift = bin.level == 2 ? 1 : 0
+            if lift == 1 { px(x + 2, y + 4, 8, 1, bag); px(x + 4, y + 4, 1, 1, bagLight) }
+            px(x, y + 4 - lift, 12, 1, Color(hex: lid))
+            px(x + 1, y + 3 - lift, 10, 1, Color(hex: lid))
+            px(x + 5, y + 2 - lift, 2, 1, Color(hex: shade)) // handle
+            if almanac.weather == .snow { px(x + 1, y + 2 - lift, 10, 1, Color(hex: 0xFAFCFF)) }
+        }
+    }
+
+    /// Bags at the kerb, and the ones hopping into the lorry.
+    private func drawKerbBags(_ lorry: LorryRoute.State?, _ px: Px) {
+        let route = lorry != nil ? lorryRoute : nil
+        let stops = bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }
+        for (index, bin) in bins.enumerated() {
+            let x = layout.binX(index)
+            guard let lorry, let route, let stop = stops.firstIndex(of: index) else {
+                drawBags(bin.bags, x: x, px)
+                continue
+            }
+            let count = max(bin.bags, bin.bagsAwaitingLorry)
+            if stop > lorry.done || (stop == lorry.done && lorry.parkedAt == nil) {
+                drawBags(count, x: x, px) // not reached yet
+            } else if lorry.parkedAt == stop {
+                // Hopping in, one after another.
+                let spots = Self.bagSpots.prefix(min(count, 3))
+                for (k, spot) in spots.enumerated().reversed() {
+                    let local = min(1, max(0, (lorry.stopProgress * 1.4 - Double(k) * 0.18) / 0.8))
+                    let ground = layout.kerbRow - 2
+                    let fromX = Double(x + spot.dx), fromY = Double(ground + spot.dy)
+                    let toX = route.stops[stop] + 0, toY = Double(layout.rows - 22 + 8)
+                    guard local < 1 else { continue }
+                    let bx = fromX + (toX - fromX) * local
+                    let by = fromY + (toY - fromY) * local - sin(.pi * local) * 9
+                    drawBag(x: Int(bx.rounded()), bottom: Int(by.rounded()), px)
+                }
+                _ = bin
+            } else {
+                drawBags(bin.bags, x: x, px) // collected; anything put out since stays
+            }
+        }
+    }
+
+    static let bagSpots: [(dx: Int, dy: Int)] = [(0, 0), (6, 0), (3, -4)]
+
+    /// Tied bin bags at the kerb edge in front of a bin: what's going out on collection.
+    private func drawBags(_ count: Int, x: Int, _ px: Px) {
+        guard count > 0 else { return }
+        let ground = layout.kerbRow - 2 // last row of pavement before the kerb stone
+        // Two side by side, the third on top: 1 bag for a little, 3 for a lot.
+        px(x, ground + 1, count > 1 ? 12 : 6, 1, .black.opacity(0.2)) // shadow on the kerb
+        for spot in Self.bagSpots.prefix(min(count, 3)) {
+            drawBag(x: x + spot.dx, bottom: ground + spot.dy, px)
+        }
+    }
+
+    private func drawBag(x: Int, bottom: Int, _ px: Px) {
+        let bag = Color(hex: 0x24252B), sheen = Color(hex: 0x50535F), tie = Color(hex: 0xF2C14E)
+        let top = bottom - 6
+        px(x + 1, top, 1, 1, bag); px(x + 4, top, 1, 1, bag)     // the knotted ears
+        px(x + 2, top + 1, 2, 1, tie)                              // drawstring
+        px(x + 1, top + 2, 4, 1, bag)
+        px(x, top + 3, 6, 3, bag)                                  // full belly
+        px(x + 1, top + 6, 4, 1, bag)                              // sits flat on the pavement
+        px(x + 1, top + 3, 1, 2, sheen)                            // light catching the plastic
+    }
+
+    // MARK: Lorry
+
+    private func drawLorry(_ state: LorryRoute.State, _ px: Px) {
+        guard !state.finished else { return }
+        let x = Int(state.x.rounded())
+        let moving = state.parkedAt == nil
+        let bounce = moving ? f8 % 2 : 0
+        let top = layout.rows - 22 + bounce
+        let panel = Color(hex: 0xE9EDF0), dark = Color(hex: 0x2E3138), green = Color(hex: 0x2F7D5B)
+
+        // Hopper at the back; its lid lifts while it's parked and loading.
+        let lift = state.parkedAt != nil ? Int((sin(.pi * min(1, state.stopProgress * 1.2)) * 3).rounded()) : 0
+        px(x, top + 6, 6, 10, Color(hex: 0x5C616B))
+        px(x + 1, top + 8, 4, 5, dark)
+        px(x - 1 , top + 5 - lift, 7, 1, Color(hex: 0x7D838D))
+        // Body, hi-vis band.
+        px(x + 6, top + 2, 24, 14, panel)
+        px(x + 6, top + 2, 24, 1, Color(hex: 0xC9CED3))
+        px(x + 6, top + 11, 24, 2, Color(hex: 0xCDED33))
+        var stripe = x + 7
+        while stripe < x + 29 { px(stripe, top + 11, 2, 2, Color(hex: 0xF08A24)); stripe += 5 }
+        // A crab on the side, naturally.
+        px(x + 15, top + 5, 6, 3, Color(hex: 0xE36140)); px(x + 14, top + 4, 1, 2, Color(hex: 0xE36140)); px(x + 21, top + 4, 1, 2, Color(hex: 0xE36140))
+        // Cab, with the driver.
+        px(x + 31, top + 5, 13, 11, green)
+        px(x + 37, top + 7, 6, 4, Color(hex: 0xA9DDF2))
+        px(x + 39, top + 8, 2, 2, Color(hex: 0x6B4A3A)); px(x + 39, top + 10, 2, 1, Color(hex: 0xCDED33))
+        px(x + 43, top + 13, 1, 1, Color(hex: 0xFFE36B))
+        px(x + 34, top + 3, 2, 2, Color(hex: f8 % 2 == 0 ? 0xFFB02E : 0x9A6A1C)) // beacon
+        px(x, top + 16, 44, 1, dark)
+        // Wheels.
+        for wx in [x + 4, x + 11, x + 35] {
+            px(wx + 1, top + 15, 3, 1, dark); px(wx, top + 16, 5, 3, dark); px(wx + 1, top + 19, 3, 1, dark)
+            px(wx + 2, top + 17, 1, 1, Color(hex: 0x9AA0A8))
+        }
+        // A puff from the exhaust when it pulls away.
+        if moving, state.done > 0 || state.x > Double(-Self.lorryLength + 4) {
+            let puff = f8 % 4
+            px(x - 3 - puff, top + 14 - puff / 2, 2, 2, Color.white.opacity(0.5 - Double(puff) * 0.1))
+        }
+    }
+
+    // MARK: Life
+
+    /// A ginger cat who walks the wall now and then, sometimes stopping for a sit.
+    private func drawCat(_ px: Px) {
+        guard let (p, round) = happening(every: 83, for: 16, offset: 37) else { return }
+        let leftToRight = round % 2 == 0
+        let span = Double(layout.cols + 20)
+        // Walks, sits for a bit in the middle, walks on.
+        let walkP: Double
+        let sitting: Bool
+        switch p {
+        case ..<0.45: walkP = p / 0.45 * 0.5; sitting = false
+        case ..<0.62: walkP = 0.5; sitting = true
+        default: walkP = 0.5 + (p - 0.62) / 0.38 * 0.5; sitting = false
+        }
+        let x0 = Int(walkP * span) - 10
+        let x = leftToRight ? x0 : layout.cols - x0
+        let y = layout.wallTop - 5
+        let fur = Color(hex: 0xD98A3D), stripe = Color(hex: 0xA8601F), eye = Color(hex: 0x7BD45A)
+        let step = f8 % 2
+        func at(_ dx: Int, _ dy: Int, _ w: Int, _ h: Int, _ c: Color) {
+            let fx = leftToRight ? x + dx : x + 8 - dx - w + 1
+            px(fx, y + dy, w, h, c)
+        }
+        if sitting {
+            // Sat up, tail curled round, looking at the street.
+            at(3, 0, 1, 1, fur); at(5, 0, 1, 1, fur)
+            at(3, 1, 3, 2, fur); at(4, 1, 1, 1, eye)
+            at(2, 3, 5, 2, fur); at(3, 3, 1, 1, stripe); at(5, 3, 1, 1, stripe)
+            at(0, 4, 2, 1, fur); at(0, 3, 1, 1, fur)
+            if Int(t * 2) % 3 == 0 { at(0, 2, 1, 1, fur) } // tail flick
+            return
+        }
+        at(0, 0, 1, 1, fur); at(1, 1, 1, 1, fur)           // tail up
+        at(6, 0, 1, 1, fur); at(8, 0, 1, 1, fur)           // ears
+        at(6, 1, 3, 2, fur); at(7, 1, 1, 1, eye)          // head
+        at(2, 2, 5, 2, fur); at(3, 2, 1, 1, stripe); at(5, 2, 1, 1, stripe)
+        if step == 0 { at(2, 4, 1, 1, fur); at(6, 4, 1, 1, fur) } else { at(3, 4, 1, 1, fur); at(5, 4, 1, 1, fur) }
+    }
+
+    /// Gulls. One flies over every so often; one sometimes perches on a lamp post, eyeing the bins.
+    private func drawBirds(_ px: Px) {
+        let white = Color(hex: 0xF7F8FA), grey = Color(hex: 0x8E959E), beak = Color(hex: 0xF2B43A)
+        if let (p, round) = happening(every: 41, for: 9, offset: 11) {
+            let rtl = round % 2 == 1
+            let span = Double(layout.cols + 16)
+            let x = rtl ? layout.cols + 8 - Int(p * span) : Int(p * span) - 8
+            let y = 9 + (round * 7) % 8 + Int((sin(p * 9) * 1.5).rounded())
+            for (i, dx) in (round % 3 == 0 ? [0, 9] : [0]).enumerated() {
+                let up = (f8 / 2 + i) % 2 == 0
+                let bx = x + dx * (rtl ? 1 : -1), by = y + i * 3
+                if up {
+                    px(bx, by, 1, 1, grey); px(bx + 6, by, 1, 1, grey)
+                    px(bx + 1, by + 1, 2, 1, white); px(bx + 4, by + 1, 2, 1, white); px(bx + 3, by + 2, 1, 1, white)
+                } else {
+                    px(bx, by + 1, 3, 1, white); px(bx + 4, by + 1, 3, 1, white); px(bx + 3, by + 1, 1, 2, white)
+                    px(bx, by + 2, 1, 1, grey); px(bx + 6, by + 2, 1, 1, grey)
+                }
+            }
+        }
+        if let lamp = lampColumns.first, happening(every: 97, for: 24, offset: 60) != nil {
+            let x = lamp - 2, y = layout.wallTop - 15
+            let peck = Int(t * 1.5) % 4 == 0
+            px(x + 1, y, 2, 2, white); px(x + 3, y + (peck ? 2 : 1), 1, 1, beak)
+            px(x, y + 2, 4, 2, white); px(x - 1, y + 2, 2, 2, grey)
+            px(x + 1, y + 4, 1, 1, beak); px(x + 2, y + 4, 1, 1, beak)
+        }
+    }
+
+    /// The easter egg: a gull on his head, between the eye stalks.
+    private func drawGullOnHead(_ px: Px) {
+        let white = Color(hex: 0xF7F8FA), grey = Color(hex: 0x8E959E), beak = Color(hex: 0xF2B43A), ink = Color(hex: 0x1C171A)
+        let x = crabX + layout.crabCols / 2 - 4, y = layout.crabY - 3
+        let shuffle = frozen ? 0 : (Int(t * 2) % 5 == 0 ? 1 : 0)
+        px(x + 3 + shuffle, y - 3, 3, 3, white); px(x + 5 + shuffle, y - 2, 1, 1, ink); px(x + 6 + shuffle, y - 1, 2, 1, beak)
+        px(x, y, 7, 3, white); px(x - 1, y, 4, 2, grey); px(x - 2, y + 1, 2, 1, grey)
+        px(x + 2, y + 3, 1, 1, beak); px(x + 4, y + 3, 1, 1, beak)
+    }
+
+    /// Now and then: the milk float hums by, or a cyclist. Behind him, on the far side of the road.
+    private func drawPassersBy(_ px: Px) {
+        let road = layout.kerbRow + 8 // wheels' row
+        if let (p, _) = happening(every: 211, for: 14, offset: 120) {
+            // The milk float, right to left, unhurried.
+            let x = layout.cols + 4 - Int(p * Double(layout.cols + 30))
+            let y = road - 9
+            px(x, y + 2, 5, 6, Color(hex: 0x2F6FB0))                  // cab
+            px(x + 1, y + 3, 3, 2, Color(hex: 0xA9DDF2))
+            px(x + 5, y + 3, 16, 5, Color(hex: 0xF4F4F0))             // flatbed of crates
+            px(x + 4, y, 18, 2, Color(hex: 0x2F6FB0))                 // roof
+            for b in stride(from: x + 6, to: x + 20, by: 2) { px(b, y + 3, 1, 2, Color(hex: 0xFFFFFF)); px(b, y + 5, 1, 1, Color(hex: 0xC7CED6)) }
+            px(x + 5, y + 6, 16, 1, Color(hex: 0x3BA55C))
+            for wx in [x + 2, x + 16] { px(wx, y + 8, 3, 2, Color(hex: 0x1F2024)) }
+        } else if let (p, _) = happening(every: 157, for: 6, offset: 40) {
+            // A cyclist, left to right, in a hurry.
+            let x = Int(p * Double(layout.cols + 20)) - 10
+            let y = road - 9
+            let pedal = f8 % 2
+            let dark = Color(hex: 0x1F2024)
+            for wx in [x, x + 6] { px(wx, y + 6, 3, 1, dark); px(wx, y + 8, 3, 1, dark); px(wx - 1, y + 7, 1, 1, dark); px(wx + 3, y + 7, 1, 1, dark) }
+            px(x + 2, y + 5, 5, 1, Color(hex: 0xC9483F))             // frame
+            px(x + 3, y + 1, 2, 4, Color(hex: 0xCDED33))             // rider in hi-vis
+            px(x + 4, y - 1, 2, 2, Color(hex: 0xE8B48C))             // head
+            px(x + 4, y - 2, 3, 1, Color(hex: 0x3A6FD8))             // helmet
+            px(x + 5, y + 2, 2, 1, Color(hex: 0xCDED33))             // arm to the bars
+            px(x + 3 + pedal, y + 5, 1, 2, Color(hex: 0x2E3138))     // leg
+        }
+    }
+
+    // MARK: Seasons and occasions
+
+    private func drawWeather(_ px: Px) {
+        guard life else { return }
+        let w = layout.cols, h = layout.rows
+        switch almanac.weather {
+        case .rain:
+            let drop = Color(hex: 0xC9D8E8).opacity(0.55)
+            for i in 0..<(w / 4) {
+                let speed = 70.0 + Double(i % 5) * 6
+                let y = Int((t * speed + Double(i * 37)).truncatingRemainder(dividingBy: Double(h + 6))) - 3
+                let x = (i * 53 + Int(Double(y) * 0.25)) % w
+                px(x, y, 1, 3, drop)
+            }
+        case .snow:
+            let flake = Color.white.opacity(0.9)
+            for i in 0..<(w / 7) {
+                let speed = 5.0 + Double(i % 4) * 2
+                let y = Int((t * speed + Double(i * 29)).truncatingRemainder(dividingBy: Double(h + 4))) - 2
+                let x = (i * 61 + Int((sin(t * 0.8 + Double(i)) * 3).rounded()) + w) % w
+                px(x, y, 1, 1, flake)
+            }
+        case .leaves, .blossom:
+            let colours: [UInt32] = almanac.weather == .leaves ? [0xD9822B, 0xB5542B, 0xE8B23A, 0x9A6A2C] : [0xF7B8C8, 0xFAD3DD, 0xF39BB4]
+            for i in 0..<max(8, w / 22) {
+                let speed = 9.0 + Double(i % 3) * 3
+                let p = (t * speed + Double(i * 41)).truncatingRemainder(dividingBy: Double(h + w / 3))
+                let y = Int(p) - 4
+                let x = (i * 71 + Int(p * 0.8) + Int((sin(t * 1.7 + Double(i)) * 3).rounded())) % w
+                let c = Color(hex: colours[i % colours.count])
+                // Tumbling: flat, on edge, flat the other way.
+                switch (f8 / 2 + i) % 3 {
+                case 0: px(x, y, 2, 1, c); px(x + 1, y + 1, 2, 1, c)
+                case 1: px(x, y, 1, 2, c); px(x + 1, y + 1, 1, 2, c)
+                default: px(x + 1, y, 2, 1, c); px(x, y + 1, 2, 1, c)
+                }
+            }
+        case .clear, .frost:
+            break
+        }
+    }
+
+    /// Frost glitters on the wall top and the lids.
+    private func drawFrost(_ px: Px) {
+        guard almanac.weather == .frost else { return }
+        let ice = Color(hex: 0xEAF4FF)
+        var x = 0
+        while x < layout.cols { px(x, layout.wallTop, 1, 1, ice); x += 3 }
+        for (index, bin) in bins.enumerated() where !(bin.open || bin.level >= 3) {
+            let bx = layout.binX(index)
+            for dx in stride(from: 1, to: 11, by: 3) { px(bx + dx, layout.binY + 3 - (bin.level == 2 ? 1 : 0), 1, 1, ice) }
+        }
+    }
+
+    /// Decorations on the garden wall for the obvious days.
+    private func drawWallDecorations(_ px: Px) {
+        switch almanac.occasion {
+        case .christmas?:
+            // Fairy lights strung along the top of the wall, sagging between hooks.
+            let wire = Color(hex: 0x2E3A2E)
+            let sag = [0, 1, 2, 2, 1, 0]
+            let bulbs: [UInt32] = [0xFF4D4D, 0x5BD45B, 0xFFD34D, 0x4DA6FF]
+            for x in 0..<layout.cols {
+                let y = layout.wallTop + 1 + sag[x % 6]
+                px(x, y, 1, 1, wire)
+                if x % 6 == 3 {
+                    let n = x / 6
+                    let on = frozen || (Int(t * 1.5) + n) % 4 != 0
+                    let c = Color(hex: bulbs[n % bulbs.count])
+                    px(x, y + 1, 1, 2, on ? c : c.opacity(0.35))
+                    if on, dark { px(x - 1, y + 1, 3, 2, c.opacity(0.3)) } // a little halo after dark
+                }
+            }
+        case .newYear?, .midsummer?:
+            drawBunting(px)
+        case .valentines?:
+            // A chalk heart on the wall.
+            if let x = gapColumns.dropFirst().first {
+                let pink = Color(hex: 0xF07A9A), y = layout.wallTop + 3
+                px(x - 3, y, 2, 1, pink); px(x + 1, y, 2, 1, pink)
+                px(x - 4, y + 1, 7, 2, pink); px(x - 3, y + 3, 5, 1, pink); px(x - 2, y + 4, 3, 1, pink); px(x - 1, y + 5, 1, 1, pink)
+            }
+        default:
+            break
+        }
+    }
+
+    private func drawBunting(_ px: Px) {
+        let colours: [UInt32] = [0xE84A4A, 0xF2F2F2, 0x3A6FD8, 0xF2C14E, 0x3BA55C]
+        let y = layout.wallTop - 13
+        for x in 0..<layout.cols {
+            let dip = [0, 0, 1, 1, 1, 0][(x / 4) % 6]
+            px(x, y + dip, 1, 1, Color(hex: 0x6A5A4A))
+            if x % 4 == 0 {
+                let c = Color(hex: colours[(x / 4) % colours.count])
+                px(x, y + dip + 1, 3, 1, c); px(x + 1, y + dip + 2, 1, 1, c)
+            }
+        }
+    }
+
+    /// Pumpkins on the wall, an egg by a bin.
+    private func drawOccasionProps(_ px: Px) {
+        switch almanac.occasion {
+        case .halloween?:
+            let orange = Color(hex: 0xE8781E), rind = Color(hex: 0xB5541A), stem = Color(hex: 0x4E7A2E)
+            let glow = Color(hex: dark ? 0xFFE066 : 0x3A2A1A)
+            for x in gapColumns.enumerated().filter({ $0.offset % 3 == 0 }).map(\.element) {
+                let y = layout.wallTop - 4
+                px(x - 2, y, 5, 4, orange); px(x - 3, y + 1, 7, 2, orange); px(x, y, 1, 4, rind)
+                px(x, y - 1, 1, 1, stem)
+                px(x - 2, y + 1, 1, 1, glow); px(x + 2, y + 1, 1, 1, glow); px(x - 1, y + 3, 3, 1, glow)
+            }
+        case .easter?:
+            if bins.count > 1 {
+                let x = layout.binX(0) + StreetLayout.binWidth + 2, y = layout.kerbRow - 6
+                px(x + 1, y, 2, 1, Color(hex: 0xF4D35E)); px(x, y + 1, 4, 3, Color(hex: 0xF4D35E))
+                px(x, y + 2, 4, 1, Color(hex: 0x7A5CC7)); px(x + 1, y + 4, 2, 1, Color(hex: 0xF4D35E))
+            }
+        default:
+            break
+        }
+    }
+
+    /// Bonfire night and new year's eve: the odd firework once it's dark.
+    private func drawFireworks(_ px: Px) {
+        guard almanac.occasion == .bonfireNight || almanac.occasion == .newYear, dark, !frozen else { return }
+        let colours: [UInt32] = [0xFF6B6B, 0xFFD34D, 0x6BD3FF, 0xB86BFF, 0x7BEA7B]
+        for i in 0..<2 {
+            guard let (p, round) = happening(every: 3.7 + Double(i) * 1.3, for: 1.4, offset: Double(i) * 1.9) else { continue }
+            let cx = (round * 47 + i * 101) % max(1, layout.cols - 20) + 10
+            let cy = 8 + (round * 13) % 10
+            let r = 2 + p * 8
+            let c = Color(hex: colours[(round + i) % colours.count]).opacity(1 - p * 0.55)
+            for k in 0..<12 {
+                let a = Double(k) / 12 * 2 * .pi
+                let x = cx + Int((cos(a) * r).rounded()), y = cy + Int((sin(a) * r).rounded()) + Int(p * p * 3)
+                px(x, y, 1, 1, c)
+                // A short trail behind each spark.
+                px(cx + Int((cos(a) * r * 0.65).rounded()), cy + Int((sin(a) * r * 0.65).rounded()), 1, 1, c.opacity(0.5))
+            }
+            if p < 0.3 { px(cx, cy, 1, 1, .white) }
+        }
+    }
+
+    // MARK: Speech
+
+    /// Where the bubble and any reply buttons go. Shared by the drawing (here) and the SwiftUI
+    /// buttons laid over it (`ReplyColumn`), so the two always agree.
+    var speechLayout: SpeechLayout {
+        SpeechLayout(layout: layout, anchorX: speechAnchorX ?? crabX, speech: speech, replies: replyLabels)
+    }
+
+    func drawSpeech(_ ctx: PixelSurface) {
+        guard !speech.isEmpty else { return }
+        let cell = layout.cell
+        let ink = Color(hex: 0x24252B)
+        let geometry = speechLayout
+        let rect = geometry.bubble
+        let crabCentre = geometry.crabCentre
+
+        let paper = Color(hex: 0xFFF8E7)
+        let border = cell / 2
+        func block(_ r: CGRect, _ c: Color) { ctx.fill(r, c) }
+        // Pixel bubble: a cross of two rectangles gives the nipped corners.
+        block(rect.insetBy(dx: border, dy: -border), ink); block(rect.insetBy(dx: -border, dy: border), ink)
+        block(rect.insetBy(dx: border, dy: 0), paper); block(rect.insetBy(dx: 0, dy: border), paper)
+        // Tail, pointing down at him.
+        let tailX = min(max(rect.minX + 10, crabCentre - cell), rect.maxX - 10 - cell * 2)
+        block(CGRect(x: tailX - border, y: rect.maxY, width: cell * 2 + border * 2, height: cell), ink)
+        block(CGRect(x: tailX, y: rect.maxY - border, width: cell * 2, height: cell), paper)
+        block(CGRect(x: tailX + cell / 2 - border, y: rect.maxY + cell, width: cell + border * 2, height: cell), ink)
+        block(CGRect(x: tailX + cell / 2, y: rect.maxY + cell - border, width: cell, height: cell), paper)
+
+        // Only the typed part, in the box sized for the whole line.
+        let shown = String(speech.prefix(max(0, typed)))
+        let padding = SpeechLayout.padding
+        ctx.text(shown, size: SpeechLayout.textSize, color: ink,
+                 in: CGRect(x: rect.minX + padding, y: rect.minY + padding,
+                            width: geometry.text.width + 1, height: geometry.text.height + 1))
+    }
+}
+
+/// The speech bubble's place in the sky, and the reply buttons beside it. The bubble is centred
+/// over him as far as the street allows; replies stack in a column on the open side (towards the
+/// middle of the street), top-aligned with the bubble, so neither ever reaches down to the bins or
+/// to him. With replies the bubble gives up some width so the column always fits, down to the
+/// narrowest street (560 pt, the window at its minimum with the chat open).
+struct SpeechLayout: Equatable {
+    static let textSize: CGFloat = 12
+    static let replyTextSize: CGFloat = 11
+    static let padding = 8.0
+    static let top = 8.0
+    static let margin = 6.0
+    static let gap = 8.0
+    static let replyHeight = 18.0
+    static let replyGap = 4.0
+    /// The number badge, its gap to the label, and the button's side padding.
+    static let badge = 13.0, badgeGap = 5.0, replyPadding = 6.0
+
+    let bubble: CGRect
+    let text: CGSize
+    let crabCentre: Double
+    let replies: [CGRect]
+    let repliesOnLeft: Bool
+
+    init(layout: StreetLayout, anchorX: Int, speech: String, replies labels: [String]) {
+        let cell = layout.cell
+        let streetWidth = Double(layout.cols) * cell
+        let columnWidth = labels.isEmpty ? 0
+            : (labels.map { Self.measure($0, size: Self.replyTextSize, maxWidth: 400).width }.max() ?? 0)
+                + Self.badge + Self.badgeGap + Self.replyPadding * 2 + 2
+        let room = labels.isEmpty ? streetWidth - 24 : streetWidth - Self.margin * 2 - columnWidth - Self.gap
+        let maxWidth = max(120, min(360.0, room))
+        text = Self.measure(speech, size: Self.textSize, maxWidth: maxWidth - Self.padding * 2)
+        let size = CGSize(width: text.width + Self.padding * 2, height: text.height + Self.padding * 2)
+        crabCentre = (Double(anchorX) + Double(layout.crabCols) / 2) * cell
+        let centred = crabCentre - size.width / 2
+
+        guard !labels.isEmpty else {
+            let x = min(max(Self.margin, centred), streetWidth - size.width - Self.margin)
+            bubble = CGRect(x: x.rounded(), y: Self.top, width: size.width, height: size.height)
+            self.replies = []
+            repliesOnLeft = false
+            return
+        }
+        // The column goes towards the middle of the street, where there's room.
+        let left = crabCentre > streetWidth / 2
+        let x: Double
+        if left {
+            x = min(max(Self.margin + columnWidth + Self.gap, centred), streetWidth - size.width - Self.margin)
+        } else {
+            x = min(max(Self.margin, centred), streetWidth - size.width - columnWidth - Self.gap - Self.margin)
+        }
+        bubble = CGRect(x: x.rounded(), y: Self.top, width: size.width, height: size.height)
+        let columnX = (left ? bubble.minX - Self.gap - columnWidth : bubble.maxX + Self.gap).rounded()
+        self.replies = labels.indices.map { i in
+            CGRect(x: columnX, y: Self.top + Double(i) * (Self.replyHeight + Self.replyGap), width: columnWidth.rounded(.up),
+                   height: Self.replyHeight)
+        }
+        repliesOnLeft = left
+    }
+
+    /// The same measurement the live drawing uses (`CGSurface`), so boxes fit their text exactly.
+    static func measure(_ text: String, size: CGFloat, maxWidth: Double) -> CGSize {
+        let string = NSAttributedString(string: text, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .medium)])
+        let bounds = string.boundingRect(with: CGSize(width: maxWidth, height: 400), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}

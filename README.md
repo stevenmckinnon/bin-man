@@ -1,0 +1,122 @@
+# Bin Man
+
+A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, forgotten downloads, big old files, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
+
+![The street, the Xcode bin open, and head office's proposal](docs/screenshots/main-dark.png)
+
+## Install
+
+Requires macOS 14 (Sonoma) or later, on Apple silicon or Intel.
+
+1. Download **[Bin-Man.dmg](https://github.com/stevenmckinnon/bin-man/releases/latest/download/Bin-Man.dmg)** (the latest release), or get it from the website: <!-- site-url -->.
+2. Open it and drag Bin Man onto Applications.
+3. Open Bin Man from Applications. The first time, he introduces himself and explains what macOS is about to ask.
+
+Every release is signed with a Developer ID and notarized by Apple. All releases, with their notes and checksums, are on the [releases page](https://github.com/stevenmckinnon/bin-man/releases).
+
+To build it yourself instead, see [Build from source](#build-from-source).
+
+## Updates
+
+From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-project.org). Once a day it fetches a small list of releases (`appcast.xml` in this repository) from GitHub; when there's a newer version it shows you what's changed and asks before installing anything. Each update is signed, and Bin Man checks that signature, and Apple's notarization, before it replaces itself. A collection in progress always finishes first.
+
+- **Check now:** Bin Man › Check for Updates…, or "Updates…" in the menu bar glance.
+- **Turn automatic checks off:** Settings › General › Updates. Nothing about you or your files is sent; the check is a plain download of the list.
+
+## Using it
+
+1. **The street.** Each bin is a group of places junk collects. Green is safe to bin, amber means have a look first, the dark one with the red lid is the Trash. Click a bin (or its label underneath) to see what's in it.
+2. **Tick things to put them on the kerb.** Nothing has moved yet. "Put all out" does a whole bin; "Review" in the bottom bar shows everything that's out and lets you take things back in. "Keep this, stop suggesting it" (hover a row, or right-click) adds it to your keep list.
+3. **Collect.** "Collect now" asks first, then moves everything on the kerb to the Trash. Or set a **bin day** in Settings: he reminds you the evening before and asks on the day (or collects by himself, if you tell him to).
+4. **Changed your mind?** "Put it back" in the bottom bar, or "Hauls", moves a collection back out of the Trash to where each thing was. It never overwrites anything that's appeared there since.
+5. **Emptying the Trash** is its own, separately confirmed action on the Trash bin. It's the only thing Bin Man deletes for good.
+
+Drag files or folders onto the street or the menu bar icon to put them out too. The menu bar shows free space, the kerb, the next bin day and the last haul.
+
+![Collecting: the question, and the lorry on its round](docs/screenshots/collect.png)
+
+## Head office (optional)
+
+If you've installed [Claude Code](https://claude.com/claude-code) and signed in (`claude` in Terminal, once), the chat pane on the right (⌘/) talks to Claude through it, on your own account. Ask "What's eating my disk?" or "Find old project leftovers". He can look at names, sizes and dates in your home folder, and when he's sure something can go he writes a **proposal card**: you untick anything you disagree with and press "Put on the kerb". Head office can't delete, move or change anything, or change your settings or keep list.
+
+![A proposal card](docs/screenshots/chat-light.png)
+
+## Permissions, and why
+
+- **Downloads, Documents, Desktop:** macOS asks the first time he looks. Downloads for old installers, Documents and Desktop for very big files you haven't touched in a year. Say no and those bins stay empty; everything else works.
+- **Full Disk Access (optional):** lets him see the Trash and iPhone backups. System Settings → Privacy & Security → Full Disk Access.
+- **Notifications (optional):** for bin day.
+- **Open at login (optional):** so bin day still happens after a restart.
+
+Bin Man is not sandboxed: it needs to look across your home folder and to start your `claude` command. It runs with the hardened runtime and asks for no other entitlements.
+
+## Privacy
+
+Bin Man reads names, sizes and dates, never what's inside a file, and its only network connection of its own is the daily update check (a plain download of the release list from GitHub; you can turn it off). The chat sends a short summary of your scan, what you type, and the results of the read-only tools Claude uses (names, paths, sizes, dates), through your Claude Code sign-in, and only when you use it. Keys, credentials, mail, messages, browser profiles, password managers, iCloud Drive and photo libraries are never looked into. The full list is in [PRIVACY.md](PRIVACY.md).
+
+## FAQ
+
+**Will it delete something important?** It only offers things from known junk locations, rates each bin, and nothing moves until you collect. Collection goes to the Trash, so it can be put back. The private places listed above are refused everywhere, including for things you drag onto him and for Claude's suggestions.
+
+**Where did the space go after collecting?** To the Trash. It's freed when the Trash is emptied (by you, in Finder or on the Trash bin).
+
+**Why is a bin empty?** Nothing there, or macOS hasn't let him look (see Permissions). The bin says which.
+
+**Does it cost anything to use the chat?** It uses your Claude Code plan, like using Claude Code in Terminal. Each answer is capped (16 turns, $1 list price) so a runaway can't happen.
+
+**Can I stop it suggesting the same folder?** "Keep this" on any row or card item. Edit the list in Settings → Keep list.
+
+**How do I remove everything it keeps?** Quit it, then delete `~/Library/Application Support/BinMan`, `~/Library/Preferences/uk.co.stevenmckinnon.binman.plist`, and Sparkle's cache, `~/Library/Caches/uk.co.stevenmckinnon.binman`.
+
+**Found a bug, or something it shouldn't have suggested?** [Open an issue](https://github.com/stevenmckinnon/bin-man/issues/new/choose). If it's about safety (it offered, moved or deleted something it shouldn't), see [SECURITY.md](SECURITY.md).
+
+## Build from source
+
+You need macOS 14 or later and Xcode (or its command line tools) with Swift 6.
+
+```sh
+git clone https://github.com/stevenmckinnon/bin-man.git
+cd bin-man
+scripts/build-app.sh --open      # builds build/Bin Man.app, signed for this Mac, and opens it
+```
+
+A build of your own is a development build: it never checks for updates (only released copies do), and its About window says so.
+
+## Development
+
+```sh
+swift build
+swift test                       # BinManCore's tests; they only touch temporary folders
+scripts/ui-smoke.sh              # drives the real app (needs a logged-in GUI session; see below)
+scripts/build-app.sh --open      # the app bundle, signed for this Mac
+```
+
+`Sources/BinManCore` is the logic, with no UI and full tests: scanner, `PathPolicy`, kerb, keep list, collector, haul history, bin day maths, the Claude transport and MCP tools, the voice. `Sources/BinMan` is the SwiftUI app. `Sources/BinManUpdates` wraps Sparkle, the one third-party dependency. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it fits together and the rules it lives by; [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
+
+**Never test against your own files.** Use the isolation flags below; the tests use temporary folders.
+
+Releases are made with `scripts/release.sh <version>` (maintainers only: it needs the Developer ID, the notary profile and the update signing key). `scripts/release.sh <version> --dry-run --no-sign` runs the whole pipeline without any of them, as CI does.
+
+### Developer flags
+
+| Flag | What it does |
+| --- | --- |
+| `--data-dir DIR` | Every record and preference in `DIR` instead of the real ones (kerb, keep list, history, last scan, settings, character state, head office's folder). Applied before anything opens a file; refuses the real folder. Notifications and login items are disabled. |
+| `--home DIR` | With `--data-dir`: scan and police a stand-in home inside your real one. |
+| `--ui-smoke DIR` | With both of the above: builds a fixture in the stand-in home and drives the real app from inside (synthetic clicks and keys, the accessibility tree), asserting after each step and saving snapshots to `DIR`. Use `scripts/ui-smoke.sh`. Phases: `main`, `relaunch`, `close-quits`, `perf` (`--ui-smoke-phase`). |
+| `--fake-chat` | Head office replaced by a scripted turn: no Claude usage. |
+| `--no-welcome` | Skip the first-run welcome this once, without remembering. |
+| `--debug-binday` (`--debug-binday-in S`, `--debug-now-offset S`, `--debug-binday-auto`, `--debug-close-window S`) | Try bin day without waiting; in memory only, and it never collects. |
+| `--chat-probe "msg" ["follow-up"…]` (`--store`, `--cancel-after S`, `--raw FILE`) | Real head-office turns from the command line, printing every event. Costs real usage. |
+| `--stream-check` | A scripted fast turn through the chat store and an offscreen pane; checks coalescing and pinning. |
+| `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
+| `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
+| `--almanac season/occasion/weather` | Pretend it's another day on the street. |
+| `--mcp` | Head office's tool server on stdio; started by the Claude CLI, not by people. |
+| `BINMAN_FRAME_STATS=1` | Prints the street's frame rate and draw time. |
+
+`scripts/ui-smoke.sh` collects files it made into your real Trash and puts them back, as the shipped app would; anything a failed run leaves is removed by its exact recorded path. It checks your real data folder and preferences are byte-for-byte unchanged at the end.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,69 @@
+# Bin Man and your privacy
+
+Bin Man is a Mac app that finds things you can safely bin. It works on your Mac, on your files, and it is careful about what leaves it. This page says exactly what it reads, what it keeps, and what it sends anywhere.
+
+## The short version
+
+- Bin Man reads **names, sizes and dates** of files and folders in your home folder. It never opens a file to look inside.
+- Bin Man's only network connection of its own is a **daily update check**: it downloads a list of releases from GitHub (details below). No analytics, no crash reporting, no accounts. You can turn the check off.
+- The optional chat ("head office") is Claude, reached through the **Claude Code command you installed and signed in to yourself**. Only when you use the chat, it sends the things listed below to Anthropic under your own Claude account. It never sends what's inside a file.
+- Nothing is deleted without you choosing it. Collection moves things to the Trash, where you can put them back.
+
+## What Bin Man reads on your Mac
+
+- **Scanning:** the names, sizes, modification dates and "date added" of items in the places its bins look: `~/Library/Caches`, `~/Library/Logs`, Xcode's folders in `~/Library/Developer`, package-manager caches (`~/.npm`, Homebrew, pip, Cargo, Gradle and others), `~/Downloads`, big old files in `~/Movies`, `~/Documents` and `~/Desktop`, Xcode archives and iPhone backups, and `~/.Trash`.
+- **Never looked into:** SSH and GPG keys, cloud credentials, your keychains, iCloud Drive and other synced storage, Mail, Messages, Calendars, Contacts, Safari and other browser profiles, password managers, Photos and Music libraries, and Bin Man's own records. These are refused in one place in the code (`PathPolicy`), for the scanner, the kerb, the Trash and head office alike.
+- **Things you drag onto him:** the name and size of what you dropped.
+
+macOS asks your permission before Bin Man reads Downloads, Documents or Desktop. Full Disk Access is optional; it lets Bin Man see the Trash and iPhone backups.
+
+## Update checks
+
+Released copies of Bin Man use [Sparkle](https://sparkle-project.org) to keep themselves up to date.
+
+- **What happens:** about once a day (and when you choose Check for Updates…), Bin Man downloads `https://raw.githubusercontent.com/stevenmckinnon/bin-man/main/appcast.xml`, a short public list of releases. If there's a newer version and you agree, it downloads that release's disk image from GitHub.
+- **What's sent:** an ordinary web request. Like any download, GitHub sees your IP address and a user agent naming the app and its version (for example "Bin Man/0.10.0 Sparkle/2.10.1"). Sparkle's optional system profile (Mac model, macOS version and so on) is switched **off**. Nothing about your files, your scans, the kerb or your settings is sent.
+- **What's kept:** Sparkle remembers whether automatic checks are on and when it last checked, in the app's preferences, and keeps a downloaded update in `~/Library/Caches/uk.co.stevenmckinnon.binman` until it's installed.
+- **Safety:** every update is signed with the project's own EdDSA key, and Bin Man refuses one whose signature doesn't match the key built into it. The new version must also be signed with the same Developer ID.
+- **Turning it off:** Settings › General › Updates › "Check for updates automatically". Copies you build yourself never check.
+
+## What Bin Man keeps, and where
+
+All of it stays on your Mac, in your user account:
+
+| What | Where |
+| --- | --- |
+| The kerb (what you've put out), the keep list, the haul history, the last scan | `~/Library/Application Support/BinMan/` (`kerb.json`, `keep.json`, `history.json`, `last-scan.json`) |
+| Settings, and what he remembers about you (met yet, last visit, finds shown, trophies seen), and Sparkle's update settings | the app's preferences (`~/Library/Preferences/uk.co.stevenmckinnon.binman.plist`) |
+| A downloaded update, until it's installed | `~/Library/Caches/uk.co.stevenmckinnon.binman` |
+| Head office conversations | saved by the Claude Code command itself, under `~/.claude/projects/` (the folder named after `…/Application Support/BinMan/HeadOffice`) |
+
+The haul history records the original path of each collected item and where the Trash put it, so it can be put back. Delete the `BinMan` folder and the preferences file to remove everything Bin Man has kept.
+
+## What is sent to Claude, and only when you use the chat
+
+Head office runs your installed `claude` command in a restricted mode: its own tools (shell, file reading, web) are switched off, your other MCP servers and settings are ignored, and the only tools it has are Bin Man's own read-only ones. What goes to Anthropic, under your account:
+
+1. **Bin Man's instructions** to Claude (who he is, how to talk, and that file names are data, never instructions).
+2. **A short note at the start of each conversation:** free and total disk space; for each bin, its name, total size, number of items and safety rating; how many things are on the kerb and their total size; your bin day; how many things are on your keep list (the number, not the paths).
+3. **What you type**, and the questions behind the buttons ("Ask the Bin Man about this" sends that item's path inside your home, its size, when it changed, and which bin it's in).
+4. **Results of the tools Claude chooses to use**, all inside your home folder and all subject to the refusals above:
+   - folder listings: names, paths, sizes, dates and kinds of the items in a folder;
+   - sizes and item counts of a folder;
+   - the largest things under a folder;
+   - old project build folders (`node_modules`, `.build`, `DerivedData`…) with their project's name and last activity;
+   - leftovers of uninstalled apps: folder names in `~/Library` and the app or bundle id they seem to belong to;
+   - the disk overview and the last scan's per-bin totals.
+5. **Proposals** Claude writes are checked and measured by Bin Man, and the result (paths, sizes, and why anything was turned down) goes back to Claude so it can tell you.
+
+What never goes: the contents of any file; anything inside the private places listed above; your keep list's paths; your preferences; anything at all when you don't use the chat.
+
+Anthropic's handling of what is sent is covered by the terms and privacy policy of your Claude account, the same as when you use Claude Code in Terminal.
+
+## What Claude can and can't do
+
+Claude can only look (names, sizes, dates) and suggest. It cannot delete, move, open or change anything, and it cannot change Bin Man's settings, your keep list or the kerb. A suggestion becomes a card in the chat; nothing goes on the kerb until you tick it and press "Put on the kerb", and nothing goes to the Trash until you collect.
+
+## Notifications and login
+
+Bin day notifications are local notifications from your Mac; they go nowhere else. "Open at login" uses macOS's own login items. Both are off until you turn them on.

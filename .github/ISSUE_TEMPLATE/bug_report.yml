@@ -1,0 +1,38 @@
+name: Bug report
+description: Something in Bin Man is wrong or broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If Bin Man offered, moved or deleted something it shouldn't have, please **don't** file it here: report it privately (see SECURITY.md). To get things back, press "Put it back" or use Finder's Trash › Put Back.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead. A screenshot helps, but please check it shows no private file names or paths.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: Bin Man version
+      description: Bin Man › About Bin Man. Say if you built it yourself.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "e.g. 15.4, Apple silicon"
+    validations:
+      required: true
+  - type: input
+    id: claude
+    attributes:
+      label: Claude Code version
+      description: Only if it's about head office (the chat). Run `claude --version`.

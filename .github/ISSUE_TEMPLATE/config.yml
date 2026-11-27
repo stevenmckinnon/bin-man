@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Safety or security problem
+    url: https://github.com/stevenmckinnon/bin-man/security/advisories/new
+    about: It offered, moved or deleted something it shouldn't have, or anything else sensitive. Reported privately.

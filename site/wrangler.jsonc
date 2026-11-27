@@ -1,0 +1,23 @@
+// Cloudflare deploy for the Bin Man site: the built site (dist/) as Workers static assets, like Dashbar's.
+// Every page and file is a static asset served without running the Worker. The Worker only runs for
+// addresses with no file (it serves the 404 page with the security headers), so traffic doesn't use
+// Worker requests. Deployed by `npm run deploy`, or by the GitHub workflow (deploy-workflow.yml.example).
+//
+// A real domain later, two changes:
+//   1. here: "workers_dev": false, and uncomment "routes" with the domain (its DNS must be on Cloudflare);
+//   2. src/config.js: SITE_URL (canonical address, social card, sitemap).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bin-man",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // "routes": [{ "pattern": "binman.example/*", "zone_name": "binman.example" }],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

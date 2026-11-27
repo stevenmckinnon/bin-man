@@ -1,0 +1,229 @@
+import Foundation
+
+/// Collection: takes what's on the kerb to the Trash through `Collector`, and writes up the haul.
+///
+/// Split in three so the app can do the slow part off the main actor and still use exactly the
+/// code the tests use: `KerbStore.validate`, then `run` (touches the disk), then `apply`.
+/// `collect` does all three in one go.
+public struct Lorry: Sendable {
+    public struct Failure: Sendable, Equatable {
+        public let item: KerbItem
+        public let reason: String
+    }
+
+    /// What one trip did.
+    public struct Trip: Sendable {
+        /// Nil when nothing was collected.
+        public let haul: Haul?
+        public let collected: [KerbItem]
+        /// Still on the kerb.
+        public let failed: [Failure]
+        public var collectedBytes: Int64 { collected.reduce(0) { $0 + $1.bytes } }
+
+        public init(haul: Haul?, collected: [KerbItem], failed: [Failure]) {
+            self.haul = haul
+            self.collected = collected
+            self.failed = failed
+        }
+    }
+
+    public struct Summary: Sendable {
+        public let trip: Trip
+        /// Taken off the kerb by validation before the lorry set off.
+        public let dropped: [KerbDrop]
+
+        public init(trip: Trip, dropped: [KerbDrop]) {
+            self.trip = trip
+            self.dropped = dropped
+        }
+
+        public var haul: Haul? { trip.haul }
+        public var collected: [KerbItem] { trip.collected }
+        public var failed: [Failure] { trip.failed }
+    }
+
+    public let collector: Collector
+    public let bins: [CleanupCategory]
+
+    public init(collector: Collector, bins: [CleanupCategory]) {
+        self.collector = collector
+        self.bins = bins
+    }
+
+    /// Moves each item to the Trash. Touches the disk; nothing else changes.
+    public func run(_ items: [KerbItem], trigger: Haul.Trigger, now: Date = Date()) -> Trip {
+        var targets: [Collector.Target] = []
+        var failed: [Failure] = []
+        for item in items {
+            guard let bin = bins.first(where: { $0.id == item.binID }) else {
+                failed.append(Failure(item: item, reason: "It doesn't belong to any bin now."))
+                continue
+            }
+            let scanItem = ScanItem(url: item.url, bytes: item.bytes, modified: nil, sourceID: item.sourceID)
+            targets.append(Collector.Target(item: scanItem, bin: bin))
+        }
+        let byPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var collected: [KerbItem] = []
+        var haulItems: [Haul.Item] = []
+        for report in collector.moveToTrash(targets) {
+            guard let item = byPath[report.item.url.path] else { continue }
+            switch report.outcome {
+            case .trashed(let to):
+                collected.append(item)
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID))
+            case .deleted:
+                // moveToTrash never deletes; if it ever did, it's still gone from the kerb.
+                collected.append(item)
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: nil, binID: item.binID))
+            case .refused(let why), .failed(let why):
+                failed.append(Failure(item: item, reason: why))
+            }
+        }
+        let haul = haulItems.isEmpty ? nil : Haul(date: now, trigger: trigger, items: haulItems)
+        return Trip(haul: haul, collected: collected, failed: failed)
+    }
+
+    /// Takes what was collected off the kerb and records the haul. Failed items stay out.
+    public static func apply(_ trip: Trip, kerb: inout KerbStore, history: inout HaulHistory) {
+        kerb.remove(paths: trip.collected.map(\.path))
+        if let haul = trip.haul { history.record(haul) }
+    }
+
+    /// Validate, collect, write up. The caller saves both stores afterwards.
+    public func collect(kerb: inout KerbStore, history: inout HaulHistory, trigger: Haul.Trigger,
+                        now: Date = Date()) -> Summary {
+        let dropped = kerb.validate(bins: bins, policy: collector.policy)
+        let trip = run(kerb.items, trigger: trigger, now: now)
+        Self.apply(trip, kerb: &kerb, history: &history)
+        return Summary(trip: trip, dropped: dropped)
+    }
+}
+
+// MARK: - Put back
+
+/// Moves files around for put-back. Abstracted so tests never go near the real Trash.
+public protocol FileMover: Sendable {
+    func itemExists(at url: URL) -> Bool
+    /// Must fail rather than replace anything already at `destination`.
+    func moveItem(at source: URL, to destination: URL) throws
+}
+
+public struct SystemFileMover: FileMover {
+    public init() {}
+    public func itemExists(at url: URL) -> Bool { somethingExists(atPath: url.path) }
+    public func moveItem(at source: URL, to destination: URL) throws {
+        // FileManager.moveItem refuses to overwrite, which is what we want.
+        try FileManager.default.moveItem(at: source, to: destination)
+    }
+}
+
+/// Undoes a haul while its things are still in the Trash: each goes back from where the Trash put
+/// it to where it came from. Never overwrites: if something's at the original path now, that item
+/// is skipped and reported.
+public struct PutBack: Sendable {
+    public enum Outcome: Sendable, Equatable {
+        case restored
+        case alreadyBack
+        /// Something is at the original path now.
+        case occupied
+        /// It's not in the Trash any more (emptied, or moved).
+        case notInTrash
+        /// The Trash never said where it went.
+        case noTrashRecord
+        /// The folder it came from isn't there any more.
+        case folderGone
+        case refused(String)
+        case failed(String)
+
+        public var succeeded: Bool { self == .restored }
+
+        public var explanation: String {
+            switch self {
+            case .restored: "Put back."
+            case .alreadyBack: "Already put back."
+            case .occupied: "Something else is there now, so it was left in the Trash."
+            case .notInTrash: "It isn't in the Trash any more."
+            case .noTrashRecord: "The Trash didn't say where it went."
+            case .folderGone: "The folder it came from isn't there any more."
+            case .refused(let why): why
+            case .failed(let why): why
+            }
+        }
+    }
+
+    public struct Report: Sendable, Equatable {
+        public let item: Haul.Item
+        public let outcome: Outcome
+    }
+
+    public enum Result: Sendable, Equatable {
+        case all
+        case some
+        case none
+    }
+
+    public let policy: PathPolicy
+    private let mover: any FileMover
+
+    public init(policy: PathPolicy = PathPolicy(), mover: any FileMover = SystemFileMover()) {
+        self.policy = policy
+        self.mover = mover
+    }
+
+    /// Can anything in this haul still be put back? (Something not yet restored is still in the
+    /// Trash.) Cheap enough to call when the window comes forward.
+    public func canPutBack(_ haul: Haul) -> Bool {
+        haul.items.contains { item in
+            guard !item.restored, let trash = item.trashPath else { return false }
+            return mover.itemExists(at: URL(fileURLWithPath: trash))
+        }
+    }
+
+    public func run(_ haul: Haul) -> [Report] {
+        haul.items.map { Report(item: $0, outcome: putBack($0)) }
+    }
+
+    /// Marks what came back in the history.
+    public static func apply(_ reports: [Report], haulID: UUID, history: inout HaulHistory) {
+        let back = Set(reports.filter(\.outcome.succeeded).map(\.item.originalPath))
+        history.markRestored(haulID: haulID, originalPaths: back)
+    }
+
+    public static func result(of reports: [Report]) -> Result {
+        let attempted = reports.filter { $0.outcome != .alreadyBack }
+        let restored = attempted.filter(\.outcome.succeeded).count
+        if restored == 0 { return .none }
+        return restored == attempted.count ? .all : .some
+    }
+
+    /// `~/.Trash/…`, or a volume's `/.Trashes/<uid>/…`.
+    static func isInTrash(_ path: String) -> Bool {
+        let parts = (path as NSString).standardizingPath.split(separator: "/")
+        return parts.dropLast().contains { $0 == ".Trash" || $0 == ".Trashes" } && !path.contains("/../")
+    }
+
+    private func putBack(_ item: Haul.Item) -> Outcome {
+        if item.restored { return .alreadyBack }
+        guard let trashPath = item.trashPath else { return .noTrashRecord }
+        let source = URL(fileURLWithPath: trashPath)
+        let destination = URL(fileURLWithPath: item.originalPath)
+        // Only ever out of a Trash, whatever the history file says: a hand-edited record mustn't
+        // turn put-back into "move anything anywhere".
+        guard Self.isInTrash(trashPath) else { return .refused("The record says it's somewhere other than the Trash.") }
+        guard mover.itemExists(at: source) else { return .notInTrash }
+        if mover.itemExists(at: destination) { return .occupied }
+        // Only ever back into the home folder, and never into somewhere Bin Man keeps out of,
+        // whatever the history file says.
+        let parent = destination.deletingLastPathComponent()
+        guard PathPolicy.realPath(parent.path) != nil else { return .folderGone }
+        if case .denied(let why) = policy.mayList(parent) { return .refused(why) }
+        do {
+            try mover.moveItem(at: source, to: destination)
+            return .restored
+        } catch {
+            // Lost a race with something new appearing there: still not overwritten.
+            if mover.itemExists(at: source), mover.itemExists(at: destination) { return .occupied }
+            return .failed(error.localizedDescription)
+        }
+    }
+}

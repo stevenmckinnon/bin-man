@@ -1,0 +1,1132 @@
+import AppKit
+import BinManCore
+import Foundation
+import Observation
+import os
+
+/// What the app tells the model about the world outside it, for replies.
+struct ReplyContext {
+    var headOfficeAvailable = false
+    var headOfficeBusy = false
+    /// A proposal card or the welcome is up.
+    var blocked = false
+}
+
+/// Where to take someone who clicked a notification.
+enum KerbRoute: Equatable {
+    case kerb
+    case hauls
+    case shelf
+}
+
+@MainActor
+@Observable
+final class BinManModel {
+    /// One per bin, in street order. Bins fill in as the scanner reports them.
+    var results: [ScanResult] = []
+    /// Bins being measured right now.
+    var scanningBins: Set<String> = []
+    var selectedCategoryID: String?
+    var disk: DiskStats? = DiskStats.current()
+
+    var isScanning = false
+    var isBinning: Bool { kerb.isCollecting || isEmptyingTrash }
+    var isEmptyingTrash = false
+    /// Head office is on the radio (set by `ChatStore` while a turn runs).
+    var isThinking = false
+    var celebrating = false
+    var worried = false
+    var poked = false
+    var sleeping = false
+    /// When the lorry last set off down the street.
+    var lorryStart: Date?
+    /// What was on the kerb when it set off, per bin, so bags stay put until the lorry reaches them.
+    var lorryBags: [String: Int64] = [:]
+
+    /// A moment of acting (a glance, a whistle, a wince, a wave…) and when it ends.
+    private(set) var acting: CrabMood?
+    private(set) var actingUntil: Date?
+    /// The window is on screen: the street animates and sounds may play.
+    var streetVisible = true
+    /// The easter egg: a seagull on his head until then.
+    private(set) var seagullUntil: Date?
+    /// A rummage find he's holding up.
+    private(set) var find: RummageFind?
+    /// A trophy just earned, for its moment on the street.
+    private(set) var newTrophy: TrophyAward?
+    /// The first scan waits until the welcome is done, so macOS's folder prompts come after he's
+    /// explained them.
+    var holdFirstScan = false
+
+    @ObservationIgnored let sounds = SoundBoard()
+    @ObservationIgnored private var actingTask: Task<Void, Never>?
+    @ObservationIgnored private var winced: Set<String> = []
+    @ObservationIgnored private var offeredFind = false
+    @ObservationIgnored private var sessionPokes = 0
+    @ObservationIgnored private var almanacCache: (day: Date, value: Almanac)?
+    /// Days since the window was last opened, worked out once at launch.
+    @ObservationIgnored private var daysAway: Int?
+
+    var speech = "" {
+        didSet {
+            // He's said something else: the replies for the last line go, and the room kept for them.
+            guard speech != oldValue, speech != offeredLine else { return }
+            clearReplies()
+            replyPlan = []
+            offeredLine = nil
+        }
+    }
+
+    // MARK: Replies state
+
+    /// Replies showing now (they appear once his line has finished typing).
+    private(set) var replies: [Reply] = []
+    /// Labels of the replies offered with the current line, from the moment it's said, so the
+    /// bubble is laid out with room for them while it types.
+    private(set) var replyPlan: [String] = []
+    /// Bumped by the "Collect now, then" reply: the window asks its usual question.
+    var collectRequested = 0
+    /// What he remembers about replies this session (snoozed, chats had, "not now"s).
+    @ObservationIgnored private(set) var dialogueSession = DialogueSession()
+    @ObservationIgnored private var offeredLine: String?
+    @ObservationIgnored private var replyTask: Task<Void, Never>?
+    @ObservationIgnored private var remarked: Set<String> = []
+    @ObservationIgnored private let sessionStart = Date()
+    /// From the app: head office's state and whether a find, proposal card or the welcome is up.
+    @ObservationIgnored var replyContext: () -> ReplyContext = { ReplyContext() }
+    /// From the app: the actions it does (head office, Settings).
+    @ObservationIgnored var performAppAction: ((ReplyAction) -> Void)?
+
+    /// The kerb, the keep list and the haul history.
+    let kerb: KerbModel
+
+    /// The bins on the street and in scans, from the scanning settings.
+    private(set) var bins: [CleanupCategory]
+
+    /// A notification asked for the kerb review or the hauls list; the kerb bar opens it.
+    var route: KerbRoute?
+
+    /// Debug mode: collection is refused, whatever's on the kerb.
+    var dryRun = false
+
+    /// Told after every collection that took something (any trigger).
+    @ObservationIgnored var onCollected: ((Lorry.Summary) -> Void)?
+
+    @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let home = AppPaths.home
+
+    /// Lifetime tally, kept between launches in the haul history.
+    var lifetimeBinned: Int64 { kerb.history.lifetime.bytes }
+
+    private var lastActivity = Date()
+    private var recentPokes: [Date] = []
+
+    /// `persist: false` keeps the kerb, keep list and history in memory (renders, previews).
+    init(persist: Bool = true, settings: AppSettings? = nil) {
+        let settings = settings ?? AppSettings(persist: false)
+        self.settings = settings
+        bins = CleanupCategory.street(home: home, scan: settings.scan)
+        kerb = KerbModel(directory: persist ? SupportFiles.defaultDirectory : nil,
+                         bins: CleanupCategory.kerbBins(home: home, scan: settings.scan))
+        if let last = settings.character.lastOpened {
+            daysAway = Calendar.current.dateComponents([.day], from: last, to: Date()).day
+        }
+        speech = Voice.greeting(moment())
+        if persist {
+            settings.character.lastOpened = Date()
+            if settings.character.firstLaunch == nil { settings.character.firstLaunch = Date() }
+        }
+        // Nod off after a minute of nobody needing anything.
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self else { return }
+                let idle = Date().timeIntervalSince(self.lastActivity)
+                if !self.sleeping, self.mood == .idle, self.find == nil, self.replies.isEmpty, self.replyPlan.isEmpty,
+                   idle > 40, Date().timeIntervalSince(self.sessionStart) > 90, !self.results.isEmpty, self.canOffer(.idle) {
+                    self.speech = Voice.fancyAChat
+                    self.offer(.idle)
+                }
+                if !self.sleeping, self.mood == .idle, self.find == nil, self.replies.isEmpty, idle > 60 {
+                    self.sleeping = true
+                    self.speech = Voice.asleep
+                    self.sounds.play(.snore)
+                }
+            }
+        }
+    }
+    private let lastScanStore = LastScanStore()
+    private var scanTask: Task<Void, Never>?
+    private var scanGeneration = 0
+    private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "model")
+
+    var mood: CrabMood {
+        if let acting, !isBinning { return acting }
+        if find != nil, !isBinning { return .holdingUp }
+        if isThinking { return .onRadio }
+        if isScanning || isBinning { return .scanning }
+        if poked { return .poked }
+        if celebrating { return .happy }
+        if worried { return .worried }
+        if sleeping { return .sleeping }
+        return .idle
+    }
+
+    /// The moment he's speaking in, for lines that care about the day.
+    func moment(_ now: Date = Date()) -> Moment {
+        let calendar = Calendar.current
+        let next = settings.nextCollection
+        return Moment(date: now, calendar: calendar,
+                      firstVisit: !settings.character.onboarded && settings.character.scansFinished == 0,
+                      daysAway: daysAway,
+                      binDayToday: next.map { calendar.isDate($0, inSameDayAs: now) } ?? false,
+                      binDayTomorrow: next.map { calendar.isDateInTomorrow($0) } ?? false,
+                      anniversaryYears: Moment.anniversary(of: settings.character.firstLaunch, on: now, calendar: calendar))
+    }
+
+    /// Today's season, occasion and weather, worked out once a day.
+    var almanac: Almanac {
+        let today = Calendar.current.startOfDay(for: Date())
+        if let cached = almanacCache, cached.day == today { return cached.value }
+        let value = AlmanacOverride.value ?? Almanac(date: Date())
+        almanacCache = (today, value)
+        return value
+    }
+
+    var totalReclaimable: Int64 { results.reduce(0) { $0 + $1.totalBytes } }
+
+    var selectedResult: ScanResult? { results.first { $0.id == selectedCategoryID } }
+
+    var trashResult: ScanResult? { results.first { $0.category.isTrash } }
+
+    // MARK: Scanning
+
+    private var launched = false
+
+    /// Renders: the window's launch work (loading the last scan, scanning) is skipped, so sample
+    /// contents stay put.
+    func skipLaunch() { launched = true }
+
+    /// At launch (window or not): last scan on the street at once, then a fresh one behind it.
+    func launch() async {
+        guard !launched else { return }
+        launched = true
+        let dropped = kerb.validate()
+        // People who had Bin Man before the shelf get their trophies quietly, not a parade.
+        checkTrophies(celebrate: false)
+        await loadLastScan()
+        await kerb.refreshRestorable()
+        if !dropped.isEmpty { speech = Voice.kerbTidied(dropped.count) }
+        // The welcome starts the first look round itself, once it's explained the permission prompts.
+        guard !holdFirstScan else { return }
+        await scan()
+        if !dropped.isEmpty { speech = Voice.kerbTidied(dropped.count) }
+    }
+
+    /// Puts the last saved scan on the street straight away, so there's something to look at while
+    /// the fresh scan runs.
+    func loadLastScan() async {
+        guard results.isEmpty else { return }
+        let store = lastScanStore, bins = bins
+        let keep = kerb.keep
+        let cached = await Task.detached(priority: .userInitiated) {
+            store.load()?.results(for: bins).map { $0.leavingOut(keep) }
+        }.value
+        guard let cached, !cached.isEmpty, results.isEmpty else { return }
+        log.info("Loaded last scan: \(cached.count) bins")
+        results = cached
+        if selectedCategoryID == nil {
+            selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id
+        }
+    }
+
+    /// Scans every bin, filling each one in the moment it's measured. Starting a scan cancels any
+    /// scan already running.
+    func scan(quietScan: Bool = false) async {
+        scanTask?.cancel()
+        scanGeneration += 1
+        let generation = scanGeneration
+        touch()
+        isScanning = true
+        worried = false
+        if !quietScan { speech = Voice.scanStart }
+        scanningBins = []
+
+        let scanner = DiskScanner(bins: bins, policy: kerb.policy)
+        let started = Date()
+        let task = Task { [weak self] in
+            for await event in scanner.scan() {
+                guard let self, !Task.isCancelled else { return }
+                self.handle(event)
+            }
+        }
+        scanTask = task
+        await task.value
+
+        // A newer scan took over; it owns the finishing touches.
+        guard generation == scanGeneration else { return }
+        scanTask = nil
+        scanningBins = []
+        isScanning = false
+        disk = DiskStats.current()
+        log.info("Scan finished in \(Date().timeIntervalSince(started), format: .fixed(precision: 2))s")
+        pendingSave?.cancel()
+        saveLastScan()
+
+        let safe = results.filter { $0.category.safety == .safe }.reduce(0) { $0 + $1.totalBytes }
+        var character = settings.character
+        let firstScan = character.scansFinished == 0
+        character.scansFinished += 1
+        character.quietScans = totalReclaimable < 50_000_000 ? character.quietScans + 1 : 0
+        settings.character = character
+        if !quietScan {
+            speech = Voice.scanDone(total: totalReclaimable, safe: safe, firstScan: firstScan, quietStreak: character.quietScans)
+            offer(.scanFinished)
+            offerFindSoon()
+        }
+        touch()
+    }
+
+    private func handle(_ event: ScanEvent) {
+        switch event {
+        case .started(let binID):
+            scanningBins.insert(binID)
+        case .finished(let result):
+            scanningBins.remove(result.id)
+            log.info("Bin \(result.id, privacy: .public) in: \(result.totalBytes) bytes, \(result.items.count) items")
+            if let index = results.firstIndex(where: { $0.id == result.id }) {
+                results[index] = result
+            } else {
+                // Keep the street's order rather than whichever bin finished first.
+                let order = bins.firstIndex { $0.id == result.id } ?? bins.count
+                let insertAt = results.firstIndex { r in (bins.firstIndex { $0.id == r.id } ?? bins.count) > order } ?? results.count
+                results.insert(result, at: insertAt)
+            }
+            if selectedCategoryID == nil || selectedResult == nil {
+                selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id
+            }
+            // Saved bin by bin, so a bin stuck behind a permission prompt doesn't stop the rest being kept.
+            scheduleSave()
+        }
+    }
+
+    private var pendingSave: Task<Void, Never>?
+
+    /// Coalesces the burst of saves as bins finish close together.
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            self.saveLastScan()
+        }
+    }
+
+    private func saveLastScan() {
+        let file = LastScanFile(results: results)
+        let store = lastScanStore, log = log
+        Task.detached(priority: .utility) {
+            do { try store.save(file) } catch {
+                log.error("Couldn't save last scan: \(error.localizedDescription, privacy: .private)")
+            }
+        }
+    }
+
+    // MARK: The kerb
+
+    /// The toolbar's "Put out everything safe".
+    func putOutEverythingSafe() {
+        touch()
+        var added = 0
+        for result in results where result.category.safety == .safe && !result.category.isTrash {
+            added += kerb.putOut(result.items, in: result.category).added
+        }
+        guard added > 0 else { return }
+        sounds.play(.snip)
+        if added >= 10 {
+            act(.whistling, for: 2.6)
+            speech = Voice.bigPutOut(count: added, kerbBytes: kerb.kerb.totalBytes)
+        } else {
+            speech = Voice.putOut(count: added, kerbBytes: kerb.kerb.totalBytes)
+        }
+    }
+
+    /// Ticking a row: puts it on the kerb, or takes it back in.
+    func toggle(_ item: ScanItem, in category: CleanupCategory) {
+        touch()
+        if kerb.isOut(item.url) {
+            kerb.takeIn([item.url.path])
+            speech = Voice.takenBackIn
+            sounds.play(.unsnip)
+        } else {
+            putOut([item], in: category)
+        }
+    }
+
+    /// "Put all out" / "Take all back in" for a bin or one of its sections.
+    func setAll(_ on: Bool, items: [ScanItem], in category: CleanupCategory) {
+        touch()
+        if on {
+            putOut(items, in: category)
+        } else {
+            kerb.takeIn(items.map(\.url.path))
+            speech = Voice.takenBackIn
+            sounds.play(.unsnip)
+        }
+    }
+
+    private func putOut(_ items: [ScanItem], in category: CleanupCategory) {
+        let before = kerb.kerb.totalBytes
+        let (added, refusal) = kerb.putOut(items, in: category)
+        if added > 0 {
+            worried = false
+            sounds.play(.snip)
+            let total = kerb.kerb.totalBytes
+            // A big armful and he whistles while he works; otherwise a glance at the bin.
+            if added >= 10 || total - before >= 2_000_000_000 {
+                act(.whistling, for: 2.6)
+                speech = Voice.bigPutOut(count: added, kerbBytes: total)
+            } else {
+                act(.glancing, for: 0.9)
+                speech = Voice.putOut(count: added, kerbBytes: total)
+            }
+            offerKerbWaitingIfWorthIt()
+        } else if let refusal {
+            speech = refusal
+        }
+    }
+
+    // MARK: Collection
+
+    /// Takes everything on the kerb to the Trash. `Collector` re-checks every item against
+    /// `PathPolicy` (keep list included) and its own source folder.
+    @discardableResult
+    func collect(trigger: Haul.Trigger = .manual) async -> Lorry.Summary? {
+        guard !kerb.kerb.isEmpty, !isBinning else { return nil }
+        if dryRun {
+            log.notice("Dry run: collection refused")
+            speech = "Dry run. I'm not touching anything."
+            return nil
+        }
+        touch()
+        worried = false
+        let dropped = kerb.validate()
+        guard !kerb.kerb.isEmpty else {
+            speech = Voice.kerbTidied(dropped.count)
+            return nil
+        }
+        speech = Voice.collecting
+        lorryBags = kerb.kerb.bytesByBin
+        let started = Date()
+        lorryStart = started
+        sounds.play(.lorry)
+
+        guard let summary = await kerb.collect(trigger: trigger) else { return nil }
+        let freed = summary.trip.collectedBytes
+        let failures = summary.failed.count
+        let before = lifetimeBinned - freed
+        if !summary.collected.isEmpty {
+            // Off the street at once; the quiet rescan behind it picks up the Trash's new contents.
+            let gone = Set(summary.collected.map(\.path))
+            for index in results.indices { results[index].items.removeAll { gone.contains($0.url.path) } }
+            await scan(quietScan: true)
+        }
+
+        let gb: Int64 = 1_000_000_000
+        let milestone = [100 * gb, 50 * gb, 10 * gb, gb]
+            .first { before < $0 && lifetimeBinned >= $0 }
+            .flatMap { Voice.milestone(crossing: $0) }
+
+        if summary.collected.isEmpty {
+            speech = Voice.collectionFailed
+            worried = true
+        } else if failures > 0 {
+            speech = Voice.collectedPartly(freed, failures: failures)
+            worried = true
+        } else {
+            speech = milestone ?? Voice.collected(freed, count: summary.collected.count)
+            celebrate()
+            if trigger == .manual { offer(.collected) }
+        }
+        // The lorry finishes its round on its own clock (the work above never waited for it);
+        // then he waves it off, and anything earned goes on the shelf.
+        let tookSomething = !summary.collected.isEmpty
+        Task { [weak self] in
+            let left = started.addingTimeInterval(LorryRoute.budget).timeIntervalSinceNow
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            guard let self else { return }
+            if self.lorryStart == started {
+                self.lorryStart = nil
+                self.lorryBags = [:]
+            }
+            guard tookSomething else { return }
+            self.act(.waving, for: 1.8)
+            self.sounds.play(milestone != nil ? .fanfare : .jingle)
+            try? await Task.sleep(for: .seconds(2.2))
+            self.checkTrophies(celebrate: true)
+        }
+        if !summary.collected.isEmpty { onCollected?(summary) }
+        touch()
+        return summary
+    }
+
+    // MARK: Dropped on him
+
+    /// Files or folders dragged onto the street or the menu bar. Each is checked (home only, not
+    /// kept, not in the Trash, `PathPolicy`), measured off the main actor, and put out in the bin
+    /// that looks there, or the dropped-on-me bin.
+    func drop(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        touch()
+        guard !kerb.isCollecting else { return }
+        let policy = kerb.policy
+        var refusals: [(name: String, why: String)] = []
+        var measurable: [URL] = []
+        for url in urls {
+            if case .denied(let why) = policy.mayBin(url) {
+                refusals.append((url.lastPathComponent, why))
+            } else {
+                measurable.append(url)
+            }
+        }
+        let sized = await Task.detached(priority: .userInitiated) {
+            measurable.map { ($0, ItemSize.onDisk($0) ?? 0) }
+        }.value
+        var added = 0
+        for (url, bytes) in sized {
+            switch kerb.drop(url, bytes: bytes) {
+            case .added: added += 1
+            case .alreadyOut: break
+            case .refused(let why): refusals.append((url.lastPathComponent, why))
+            }
+        }
+        if added > 0, refusals.isEmpty {
+            worried = false
+            speech = Voice.droppedOn(count: added, kerbBytes: kerb.kerb.totalBytes)
+        } else if added > 0, let first = refusals.first {
+            speech = Voice.droppedSome(added: added, refused: refusals.count, firstReason: first.why)
+        } else if let first = refusals.first {
+            speech = Voice.dropRefused(first.name, why: first.why)
+        } else {
+            speech = Voice.putOut(count: 1, kerbBytes: kerb.kerb.totalBytes)
+        }
+        touch()
+    }
+
+    // MARK: Settings
+
+    /// The scanning settings changed: new bins at once, a quiet rescan shortly after (so clicking
+    /// through a picker doesn't start five scans).
+    func applyScanSettings() {
+        let scan = settings.scan
+        bins = CleanupCategory.street(home: home, scan: scan)
+        kerb.bins = CleanupCategory.kerbBins(home: home, scan: scan)
+        // Switched-off bins leave the street now; the rest pick up their new descriptions, and
+        // the rescan brings their contents in line.
+        results = results.compactMap { result in
+            guard let bin = bins.first(where: { $0.id == result.id }) else { return nil }
+            return ScanResult(category: bin, items: result.items.filter { bin.source(id: $0.sourceID) != nil },
+                              note: result.note, unreadableSourceIDs: result.unreadableSourceIDs, scannedAt: result.scannedAt)
+        }
+        if let selected = selectedCategoryID, !bins.contains(where: { $0.id == selected }) {
+            selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id
+        }
+        rescanSoon()
+    }
+
+    private func rescanSoon() {
+        pendingRescan?.cancel()
+        pendingRescan = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self, self.launched else { return }
+            await self.scan(quietScan: true)
+        }
+    }
+
+    @ObservationIgnored private var pendingRescan: Task<Void, Never>?
+
+    /// Undoes a haul as far as the Trash allows.
+    func putBack(_ haulID: UUID) async {
+        guard !isBinning, !kerb.isPuttingBack else { return }
+        touch()
+        let reports = await kerb.putBack(haulID)
+        guard !reports.isEmpty else { return }
+        let restored = reports.filter(\.outcome.succeeded).count
+        let skipped = reports.filter { !$0.outcome.succeeded && $0.outcome != .alreadyBack }.count
+        switch PutBack.result(of: reports) {
+        case .all:
+            speech = Voice.putBack(count: restored)
+            worried = false
+            act(.sheepish, for: 3)
+            offer(.putBack)
+        case .some:
+            speech = Voice.putBackPartly(restored: restored, skipped: skipped)
+            worried = true
+            act(.sheepish, for: 3)
+        case .none:
+            speech = Voice.putBackNothing
+            worried = true
+        }
+        if restored > 0 { await scan(quietScan: true) }
+    }
+
+    /// The window came forward: the Trash or the files may have changed while we were away.
+    func windowBecameActive() async {
+        let dropped = kerb.validate()
+        if !dropped.isEmpty { speech = Voice.kerbTidied(dropped.count) }
+        await kerb.refreshRestorable()
+    }
+
+    // MARK: Emptying the skip
+
+    /// Deletes for good everything the last scan found in the Trash. Only after the user has
+    /// confirmed this specific action.
+    func emptyTrash() async {
+        guard let trash = trashResult, !trash.items.isEmpty, !isBinning else { return }
+        touch()
+        isEmptyingTrash = true
+        speech = Voice.emptyingSkip
+        let targets = trash.items.map { Collector.Target(item: $0, bin: trash.category) }
+        let reports = await Task.detached(priority: .userInitiated) { Collector().deleteFromTrash(targets) }.value
+        isEmptyingTrash = false
+        let freed = reports.filter(\.outcome.succeeded).reduce(0) { $0 + $1.item.bytes }
+        let failures = reports.filter { !$0.outcome.succeeded }.count
+        await kerb.refreshRestorable()
+        await scan(quietScan: true)
+        if failures > 0 {
+            speech = Voice.skipPartly(freed, failures: failures)
+            worried = true
+        } else {
+            speech = Voice.skipEmptied(freed)
+            celebrate()
+            sounds.play(.jingle)
+        }
+        if freed > 0 {
+            kerb.note(HaulEvent(kind: .skipEmptied, date: Date(), bytes: freed))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                self?.checkTrophies(celebrate: true)
+            }
+        }
+    }
+
+    // MARK: Keeping
+
+    /// What was taken off the street by the last keep, so undo can put it back.
+    private var lastKeptItems: [(binID: String, item: ScanItem)] = []
+
+    /// "Keep this": never suggested again. Comes off the kerb and out of the scan.
+    func keep(_ item: ScanItem) {
+        touch()
+        guard let entry = kerb.keep(item.url) else { return }
+        lastKeptItems = []
+        for index in results.indices {
+            let kept = results[index].items.filter { entry.covers($0.url) }
+            guard !kept.isEmpty else { continue }
+            let rest = results[index].items.filter { !entry.covers($0.url) }
+            lastKeptItems += kept.map { (results[index].id, $0) }
+            results[index].items = rest
+        }
+        speech = Voice.kept(item.name)
+        worried = false
+        scheduleSave()
+        // The undo is a moment's grace, not a fixture; the keep list itself is editable in Settings.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, self.kerb.lastKept == entry else { return }
+            self.kerb.forgetUndo()
+            self.lastKeptItems = []
+        }
+    }
+
+    /// "Add a folder…" in Settings: kept at once, off the street and the kerb. No undo toast; the
+    /// list itself is right there.
+    func keepFromSettings(_ url: URL) {
+        guard let entry = kerb.keep(url) else { return }
+        kerb.forgetUndo()
+        for index in results.indices {
+            results[index].items.removeAll { entry.covers($0.url) }
+        }
+        scheduleSave()
+    }
+
+    /// "Keep this" from somewhere other than a scan row (a proposal card): kept at once, off the
+    /// street and the kerb.
+    func keep(url: URL) {
+        touch()
+        guard let entry = kerb.keep(url) else { return }
+        kerb.forgetUndo()
+        for index in results.indices {
+            results[index].items.removeAll { entry.covers($0.url) }
+        }
+        speech = Voice.kept(url.lastPathComponent)
+        scheduleSave()
+    }
+
+    /// Taken off the keep list in Settings: a quiet rescan brings it back onto the street.
+    func removeKeepFromSettings(_ path: String) {
+        kerb.removeKeep(path: path)
+        rescanSoon()
+    }
+
+    func undoKeep() {
+        touch()
+        guard kerb.undoKeep() != nil else { return }
+        for (binID, item) in lastKeptItems {
+            guard let index = results.firstIndex(where: { $0.id == binID }) else { continue }
+            results[index].items.append(item)
+            results[index].items.sort { $0.bytes > $1.bytes }
+        }
+        lastKeptItems = []
+        speech = Voice.keepUndone
+        scheduleSave()
+    }
+
+    // MARK: Personality
+
+    func touch() {
+        lastActivity = Date()
+        if sleeping {
+            sleeping = false
+            speech = Voice.wake
+        }
+    }
+
+    /// Someone clicked the crab.
+    func poke() {
+        let wasAsleep = sleeping
+        touch()
+        worried = false
+        let now = Date()
+        recentPokes = recentPokes.filter { now.timeIntervalSince($0) < 8 } + [now]
+        sessionPokes += 1
+        sounds.play(.oi)
+        if sessionPokes == Self.pokesForSeagull, !wasAsleep {
+            seagullArrives()
+        } else if wasAsleep {
+            speech = Voice.wake
+        } else if recentPokes.count >= 6 {
+            speech = Voice.pokedTooMuch
+            recentPokes = []
+        } else if !isScanning && !isThinking && !isBinning {
+            speech = Voice.poke(moment())
+            offer(.poked)
+        }
+        poked = true
+        Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            poked = false
+        }
+    }
+
+    // MARK: Acting
+
+    /// A moment of acting; it wears off by itself.
+    func act(_ mood: CrabMood, for seconds: Double) {
+        acting = mood
+        actingUntil = Date().addingTimeInterval(seconds)
+        actingTask?.cancel()
+        actingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self else { return }
+            self.acting = nil
+            self.actingUntil = nil
+        }
+    }
+
+    /// Someone picked a bin (on the street or by its label). He lifts the lid; a bin over 5 GB
+    /// gets a wince the first time he sees it.
+    func choose(_ binID: String) {
+        touch()
+        guard selectedCategoryID != binID else { return }
+        selectedCategoryID = binID
+        sounds.play(.lid)
+        guard !isScanning, !isBinning, let result = results.first(where: { $0.id == binID }) else { return }
+        if result.totalBytes > Dialogue.bigBinBytes, !winced.contains(binID) {
+            winced.insert(binID)
+            remarked.insert(binID)
+            Task { [weak self] in
+                // Once he's over there and had a look.
+                try? await Task.sleep(for: .seconds(0.6))
+                guard let self, self.selectedCategoryID == binID else { return }
+                self.act(.wincing, for: 1.6)
+                self.speech = Voice.wince(bin: result.category.name, bytes: result.totalBytes, isXcode: binID == "xcode")
+                self.offer(.bigBin(binID))
+            }
+            return
+        }
+        // The first time each bin is opened this session: what he makes of it.
+        guard !remarked.contains(binID), find == nil, replies.isEmpty, !result.items.isEmpty else { return }
+        remarked.insert(binID)
+        let line = Self.remark(on: result)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.6))
+            guard let self, self.selectedCategoryID == binID, self.find == nil, self.replies.isEmpty else { return }
+            self.speech = line
+        }
+    }
+
+    /// An enormous file or an ancient one is worth a mention; otherwise his opinion of the bin.
+    static func remark(on result: ScanResult, now: Date = Date()) -> String {
+        if let huge = result.items.max(by: { $0.bytes < $1.bytes }), huge.bytes >= 10_000_000_000, !result.category.isTrash {
+            return Voice.enormousFile(huge.name, bytes: huge.bytes)
+        }
+        let calendar = Calendar.current
+        if let old = result.items.compactMap({ item in item.modified.map { (item, $0) } }).min(by: { $0.1 < $1.1 }),
+           let years = calendar.dateComponents([.year], from: old.1, to: now).year, years >= 5 {
+            return Voice.ancientFile(old.0.name, year: calendar.component(.year, from: old.1))
+        }
+        return Voice.binOpinion(result.id)
+    }
+
+    /// Head office sent a proposal: he holds up the clipboard.
+    func proposalArrived(count: Int) {
+        act(.clipboard, for: 3.5)
+        speech = Voice.proposalArrived(count: count)
+    }
+
+    /// A tap on the street while the lorry's out skips its little show. The collection itself
+    /// was never waiting for it.
+    func skipLorry() {
+        lorryStart = nil
+        lorryBags = [:]
+    }
+
+    // MARK: The seagull
+
+    static let pokesForSeagull = 15
+
+    /// Poked enough times in one session: a gull lands on his head for a bit. Harmless.
+    private func seagullArrives() {
+        let until = Date().addingTimeInterval(9)
+        seagullUntil = until
+        speech = Voice.seagullEasterEgg
+        sounds.play(.squawk)
+        act(.wincing, for: 1.2)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(9))
+            guard let self, self.seagullUntil == until else { return }
+            self.seagullUntil = nil
+            self.speech = Voice.seagullLeaves
+            self.sounds.play(.squawk)
+        }
+    }
+
+    // MARK: Rummage finds
+
+    /// After a look round, now and then, he holds one interesting thing up. At most once a session.
+    private func offerFindSoon() {
+        let character = settings.character
+        guard !offeredFind, !holdFirstScan,
+              Rummage.shouldOffer(settings.general.rummage, lastOffered: character.lastRummage, offeredThisSession: offeredFind)
+        else { return }
+        let seen = Set(character.rummageSeen)
+        Task { [weak self] in
+            let apps = await Task.detached(priority: .utility) { Rummage.installedApps() }.value
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, !self.isScanning, !self.isBinning, self.find == nil, !self.offeredFind, !self.holdFirstScan else { return }
+            let out = Set(self.kerb.kerb.items.map(\.path))
+            guard let pick = Rummage.pick(in: self.results, installedApps: apps, seen: seen,
+                                          isOut: { out.contains($0.path) }, turn: character.rummageCount) else { return }
+            self.show(pick)
+        }
+    }
+
+    /// Holds a find up (also used by renders).
+    func show(_ pick: RummageFind) {
+        clearReplies()
+        offeredFind = true
+        find = pick
+        var character = settings.character
+        character.lastRummage = Date()
+        character.rummageCount += 1
+        character.markSeen(pick.item.url.path)
+        settings.character = character
+        speech = Voice.rummage(pick, binName: bins.first { $0.id == pick.binID }?.name ?? "the bins")
+        sounds.play(.find)
+    }
+
+    func keepFind() {
+        guard let pick = find else { return }
+        find = nil
+        keep(url: pick.item.url)
+        kerb.note(HaulEvent(kind: .findKept, date: Date(), bytes: pick.item.bytes, name: pick.item.name))
+        speech = Voice.rummageKept(pick.item.name)
+    }
+
+    func putOutFind() {
+        guard let pick = find else { return }
+        find = nil
+        touch()
+        guard let bin = bins.first(where: { $0.id == pick.binID }) else { return }
+        let (added, refusal) = kerb.putOut([pick.item], in: bin)
+        if added > 0 {
+            sounds.play(.snip)
+            speech = Voice.rummagePutOut
+            kerb.note(HaulEvent(kind: .findPutOut, date: Date(), bytes: pick.item.bytes, name: pick.item.name))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.checkTrophies(celebrate: true)
+            }
+        } else if let refusal {
+            speech = refusal
+        }
+    }
+
+    func dismissFind() {
+        guard find != nil else { return }
+        find = nil
+        touch()
+        speech = Voice.rummageNotNow
+    }
+
+    // MARK: Replies
+
+    /// The "Offer replies" setting.
+    var offersReplies: Bool { settings.general.offerReplies }
+
+    /// What the dialogue provider needs to know, from the stores as they are now.
+    func situation(now: Date = Date()) -> Situation {
+        var s = Situation()
+        let kerbState = kerb.kerb
+        let out = Set(kerbState.items.map(\.path))
+        s.bins = results.map { r in
+            let notOut = out.isEmpty ? r.totalBytes : r.items.reduce(Int64(0)) { out.contains($1.url.path) ? $0 : $0 + $1.bytes }
+            return Situation.Bin(id: r.id, name: r.category.name, bytes: r.totalBytes, safety: r.category.safety,
+                                 isTrash: r.category.isTrash, bytesNotOut: notOut)
+        }
+        s.kerbCount = kerbState.count
+        s.kerbBytes = kerbState.totalBytes
+        s.canPutBack = kerb.canPutBackLatest
+        s.binDayOn = settings.binDay.enabled
+        if let next = settings.nextCollection {
+            let calendar = Calendar.current
+            s.daysToBinDay = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: next)).day
+        }
+        let context = replyContext()
+        s.headOfficeAvailable = context.headOfficeAvailable
+        s.headOfficeBusy = context.headOfficeBusy
+        s.busy = isScanning || isBinning || kerb.isPuttingBack
+        s.lifetimeBytes = kerb.history.lifetime.bytes
+        s.lifetimeHauls = kerb.history.lifetime.hauls
+        s.lastCollection = kerb.history.latest?.date
+        let items = results.filter { !$0.category.isTrash }.flatMap(\.items)
+        s.biggestItem = items.max { $0.bytes < $1.bytes }.map { .init(name: $0.name, bytes: $0.bytes, modified: $0.modified) }
+        s.oldestItem = items.filter { $0.modified != nil }.min { ($0.modified ?? now) < ($1.modified ?? now) }
+            .map { .init(name: $0.name, bytes: $0.bytes, modified: $0.modified) }
+        s.talkedAbout = dialogueSession.talkedAbout
+        s.dismissals = dialogueSession.dismissals
+        s.now = now
+        return s
+    }
+
+    /// Whether replies may be offered for `event` now (setting, snooze, nothing else up, not nagging).
+    func canOffer(_ event: DialogueEvent) -> Bool {
+        Dialogue.shouldOffer(event, session: dialogueSession, enabled: settings.general.offerReplies,
+                             blocked: find != nil || replyContext().blocked)
+    }
+
+    /// Offers replies to go with the line he's just said about `event`, if any make sense.
+    func offer(_ event: DialogueEvent) {
+        guard canOffer(event) else { return }
+        let options = Dialogue.replies(for: event, in: situation())
+        guard !options.isEmpty else { return }
+        dialogueSession.offered.insert(event.kind)
+        dialogueSession.lastOffered = Date()
+        present(options, for: speech)
+    }
+
+    /// Big enough to mention, and bin day's not about to do it anyway: once a session.
+    private func offerKerbWaitingIfWorthIt() {
+        let k = kerb.kerb
+        guard k.count >= 5 || k.totalBytes >= 500_000_000 else { return }
+        let days = situation().daysToBinDay
+        guard (days ?? .max) >= 2 else { return }
+        offer(.kerbWaiting)
+    }
+
+    /// Bin day with things out, and he's been asked to wait (the scheduler's line).
+    func offerBinDay() { offer(.binDayToday) }
+
+    /// Shows `options` once `line` has finished typing (at once with Reduce Motion); they go when he
+    /// says something else, when one's picked, or after a while.
+    private func present(_ options: [Reply], for line: String) {
+        clearReplies()
+        offeredLine = line
+        replyPlan = options.map(\.label)
+        let typing = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Double(line.count) * 0.022 + 0.35
+        replyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(typing))
+            guard !Task.isCancelled, let self, self.speech == line, self.offeredLine == line else { return }
+            self.replies = options
+            self.announce(line, options)
+            try? await Task.sleep(for: .seconds(Dialogue.expiry))
+            guard !Task.isCancelled, self.replies == options else { return }
+            self.replies = []
+        }
+    }
+
+    /// Takes the replies away (the room in the bubble stays until he says something else).
+    func clearReplies() {
+        replyTask?.cancel()
+        replyTask = nil
+        if !replies.isEmpty { replies = [] }
+    }
+
+    /// Esc: the replies go, quietly.
+    func dismissReplies() {
+        guard !replies.isEmpty else { return }
+        touch()
+        clearReplies()
+    }
+
+    /// The 1/2/3 keys.
+    func pickReply(at index: Int) {
+        guard replies.indices.contains(index) else { return }
+        pick(replies[index])
+    }
+
+    /// A reply was clicked. Checked again against things as they are now; a stale one is refused.
+    func pick(_ reply: Reply) {
+        guard replies.contains(reply) else { return }
+        touch()
+        clearReplies()
+        guard Dialogue.stillValid(reply, in: situation()) else {
+            speech = Voice.replyStale
+            act(.sheepish, for: 1.2)
+            return
+        }
+        sounds.play(.snip)
+        if reply.isNotNow { dialogueSession.dismissals += 1 }
+        if let action = reply.action { perform(action) }
+        guard let next = reply.next else { return }
+        if case .smallTalk(let talk, 0) = next { dialogueSession.talkedAbout.insert(talk) }
+        let line = Dialogue.line(for: next, in: situation())
+        if case .smallTalk = next { act(.happy, for: 1.2) } else { act(.glancing, for: 0.9) }
+        speech = line.text
+        if !line.replies.isEmpty { present(line.replies, for: line.text) }
+    }
+
+    private func perform(_ action: ReplyAction) {
+        switch action {
+        case .selectBin(let id):
+            choose(id)
+        case .putOutSafe:
+            putOutEverythingSafe()
+        case .putOutBin(let id):
+            guard let result = results.first(where: { $0.id == id }) else { return }
+            setAll(true, items: result.items, in: result.category)
+        case .reviewKerb:
+            act(.clipboard, for: 1.5)
+            route = .kerb
+        case .collect:
+            // The window's usual question; nothing moves until it's answered.
+            act(.clipboard, for: 1.5)
+            collectRequested += 1
+        case .putBackLast:
+            guard let haul = kerb.latestHaul else { return }
+            Task { await putBack(haul.id) }
+        case .ask, .openSettings:
+            act(.clipboard, for: 1.2)
+            performAppAction?(action)
+        case .openShelf:
+            act(.waving, for: 1.5)
+            route = .shelf
+        case .rescan:
+            Task { await scan() }
+        case .showBiggestBin:
+            if let biggest = results.filter({ $0.totalBytes > 0 }).max(by: { $0.totalBytes < $1.totalBytes }) {
+                choose(biggest.id)
+            }
+        case .snooze:
+            dialogueSession.snoozed = true
+            replyPlan = []
+            act(.waving, for: 1.5)
+            speech = Voice.replySnoozed
+        case .dismiss:
+            act(.glancing, for: 0.9)
+            speech = Voice.replyDismissed
+        }
+    }
+
+    /// VoiceOver hears his line and what you can say back.
+    private func announce(_ line: String, _ options: [Reply]) {
+        guard let window = NSApp?.mainWindow else { return }
+        let choices = options.enumerated().map { "\($0.offset + 1), \($0.element.label)" }.joined(separator: "; ")
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(line) You can reply: \(choices).",
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// `--ui-smoke`: a fresh session for the replies checks (no snooze, no chats had, poke counts
+    /// cleared so the seagull doesn't land halfway through).
+    func resetRepliesForSmoke() {
+        dialogueSession = DialogueSession()
+        sessionPokes = 0
+        recentPokes = []
+        clearReplies()
+    }
+
+    /// Renders: a line with replies showing at once.
+    func showRepliesForRender(_ options: [Reply], line: String) {
+        speech = line
+        offeredLine = line
+        replyPlan = options.map(\.label)
+        replies = options
+    }
+
+    // MARK: Trophies
+
+    /// Everything earned so far, from the haul history.
+    var trophies: [TrophyAward] { TrophyShelf.awards(history: kerb.history) }
+
+    /// Anything new goes on the shelf with a little fuss (when `celebrate`).
+    func checkTrophies(celebrate: Bool) {
+        let awards = trophies
+        var character = settings.character
+        guard let seen = character.trophiesSeen else {
+            character.trophiesSeen = Set(awards.map(\.trophy.rawValue))
+            settings.character = character
+            return
+        }
+        let fresh = awards.filter { !seen.contains($0.trophy.rawValue) }
+        guard !fresh.isEmpty else { return }
+        character.trophiesSeen = seen.union(fresh.map(\.trophy.rawValue))
+        settings.character = character
+        guard celebrate, let best = fresh.last(where: \.trophy.isBig) ?? fresh.last else { return }
+        showTrophy(best)
+    }
+
+    func showTrophy(_ award: TrophyAward) {
+        newTrophy = award
+        speech = Voice.trophyEarned(award.trophy)
+        sounds.play(.fanfare)
+        self.celebrate()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            if self?.newTrophy == award { self?.newTrophy = nil }
+        }
+    }
+
+    private func celebrate() {
+        celebrating = true
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            celebrating = false
+        }
+    }
+}
+
+/// `--almanac season/occasion/weather` (debug and renders): pretend it's another day on the street.
+enum AlmanacOverride {
+    nonisolated(unsafe) static var value: Almanac?
+
+    static func apply(_ args: [String]) {
+        guard let i = args.firstIndex(of: "--almanac"), i + 1 < args.count else { return }
+        let parts = args[i + 1].split(separator: "/").map(String.init)
+        let season = parts.first.flatMap(Almanac.Season.init(rawValue:)) ?? .autumn
+        let occasion = parts.count > 1 ? Almanac.Occasion(rawValue: parts[1]) : nil
+        let weather = parts.count > 2 ? Almanac.Weather(rawValue: parts[2]) ?? .clear : .clear
+        value = Almanac(season: season, occasion: occasion, weather: weather)
+    }
+}
