@@ -525,7 +525,9 @@ struct StreetScene {
         if phase == .day || phase == .dawn {
             let grey = almanac.weather == .rain || almanac.weather == .snow
             let cloud = grey ? Color(hex: 0xD4D9DE).opacity(0.95) : Color.white.opacity(0.9)
-            for (i, speed) in (grey ? [1.6, 1.0, 1.3] : [1.6, 1.0]).enumerated() {
+            // Typed up front: older Swift compilers can't infer the element type through the ternary.
+            let speeds: [Double] = grey ? [1.6, 1.0, 1.3] : [1.6, 1.0]
+            for (i, speed) in speeds.enumerated() {
                 let span = Double(layout.cols + 30)
                 let x = Int((t * speed + Double(i) * span * 0.55).truncatingRemainder(dividingBy: span)) - 20
                 let y = 4 + i * 6
@@ -855,7 +857,8 @@ struct StreetScene {
             let span = Double(layout.cols + 16)
             let x = rtl ? layout.cols + 8 - Int(p * span) : Int(p * span) - 8
             let y = 9 + (round * 7) % 8 + Int((sin(p * 9) * 1.5).rounded())
-            for (i, dx) in (round % 3 == 0 ? [0, 9] : [0]).enumerated() {
+            let offsets: [Int] = round % 3 == 0 ? [0, 9] : [0]
+            for (i, dx) in offsets.enumerated() {
                 let up = (f8 / 2 + i) % 2 == 0
                 let bx = x + dx * (rtl ? 1 : -1), by = y + i * 3
                 if up {
