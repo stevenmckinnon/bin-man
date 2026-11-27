@@ -19,7 +19,7 @@ const html = readFileSync(join(dist, "index.html"), "utf8");
 
 for (const name of Object.keys(DEMO_META)) {
   if (!html.includes(`data-demo="${name}"`)) fail.push(`demo ${name} is not in the page`);
-  for (const file of [`${name}-wide.webp`, `${name}-wide@2x.webp`, `${name}-compact.webp`, `${name}-compact@2x.webp`]) {
+  for (const file of [`${name}-wide.webp`, `${name}-wide-2x.webp`, `${name}-compact.webp`, `${name}-compact-2x.webp`]) {
     if (!existsSync(join(dist, "demos", file))) fail.push(`poster demos/${file} is missing (npm run posters)`);
   }
 }

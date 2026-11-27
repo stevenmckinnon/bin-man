@@ -15,7 +15,7 @@ function Demo({ name }) {
   const m = DEMO_META[name];
   const img = (layout, [w, h]) => (
     <img className={`demo-poster demo-poster-${layout}`} src={`/demos/${name}-${layout}.webp`}
-      srcSet={`/demos/${name}-${layout}.webp 1x, /demos/${name}-${layout}@2x.webp 2x`}
+      srcSet={`/demos/${name}-${layout}.webp 1x, /demos/${name}-${layout}-2x.webp 2x`}
       width={w} height={h} alt="" loading="lazy" decoding="async" />
   );
   return (

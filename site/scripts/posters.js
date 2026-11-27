@@ -1,6 +1,6 @@
 // Photographs each app demo's poster frame (the still its <Stage poster> shows, the one reduced motion and
 // JavaScript-off visitors see) at both of its designs, wide and phone, and writes them to public/demos/ as WebP
-// at 1x and 2x with a transparent ground, so the page's own cream or navy shows around the window.
+// at 1x and 2x (-2x.webp: an @ in a URL costs a redirect on Cloudflare) with a transparent ground, so the page's own cream or navy shows around the window.
 // Run it (npm run posters) after changing a demo; the outputs are committed, so building doesn't need Chrome.
 // Like `npm run icons`, it drives the installed Google Chrome (or CHROME_PATH) with playwright-core.
 
@@ -50,7 +50,7 @@ try {
         return { one: encode(1), two: encode(2) };
       }, { data: png.toString("base64"), w, h });
       writeFileSync(join(out, `${name}-${layout}.webp`), Buffer.from(files.one, "base64"));
-      writeFileSync(join(out, `${name}-${layout}@2x.webp`), Buffer.from(files.two, "base64"));
+      writeFileSync(join(out, `${name}-${layout}-2x.webp`), Buffer.from(files.two, "base64"));
       console.log(`posters: ${name}-${layout} ${w}x${h}`);
       await page.close();
     }
