@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-11-27)
 
 The first public release, and the first that updates itself.
 
