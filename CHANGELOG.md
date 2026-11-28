@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.13.2 (unreleased)
+## 0.13.2 (2026-11-28)
 
 - Fixed: things on the kerb that belong to no bin on the street (put out from head office's card, dropped from Finder, or from a bin that's switched off) were counted and collected but never drawn. They now show as an **Extras** pile at the right-hand end of the street, with a label and size; it opens Review and is the lorry's last stop. Things of unknown size show too.
 - Fixed: a head office card went on saying "out on the kerb" after collection. It now follows its things (out, collected with a link to Hauls, or off the kerb again), and "Take them back in" only takes in what that card put out and is still out, never during a collection.

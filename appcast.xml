@@ -3,6 +3,21 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.13.2</title>
+            <pubDate>Sat, 28 Nov 2026 23:46:11 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.2</link>
+            <sparkle:version>0.13.2</sparkle:version>
+            <sparkle:shortVersionString>0.13.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Everything on the kerb now shows on the street.
+
+- **The Extras pile.** Things put out from a chat, or dropped on Bin Man, that belong to no bin on the street were on the kerb but never drawn. They now pile up at the right-hand end, with their own label and size. Click the label to review them.
+- **Chat cards keep up.** A card now says when its things have been collected, with a link to Hauls. "Take them back in" only takes in what's still out.
+- **Clearer words.** Head office shouldn't call things "accepted" any more, as if you'd agreed to them.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.13.2/Bin-Man-0.13.2.dmg" length="10681573" type="application/octet-stream" sparkle:edSignature="oyFjuXqRG3uyTHVvMytnjZnk77T8j09+FfKoS10sI4z7Ou23Bk/ZrJG+QstZsFjqdBmg+VfLQThiF23vPmW+AA=="/>
+        </item>
+        <item>
             <title>0.13.1</title>
             <pubDate>Sat, 28 Nov 2026 22:39:50 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.1</link>
