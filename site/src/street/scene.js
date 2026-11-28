@@ -147,95 +147,8 @@ export function drawStreet(surface, s) {
     return out;
   };
 
-  // Sky in four bands.
-  const bands = {
-    day: [0x6ec6f0, 0x86d0f3, 0xa3ddf6, 0xc4eaf9],
-    dawn: [0x8fb8de, 0xf2b79a, 0xf9cfa6, 0xfce6c4],
-    dusk: [0x3b2e6e, 0x7a4a8c, 0xd9737a, 0xf5a66b],
-    night: [0x0b1030, 0x111942, 0x182252, 0x212c62],
-  }[phase];
-  const horizon = layout.wallTop;
-  const bandHeight = Math.ceil(horizon / bands.length);
-  bands.forEach((c, i) => px(0, i * bandHeight, layout.cols, bandHeight, hex(c)));
-  if (dark) {
-    for (let i = 0; i < Math.floor(layout.cols / 6); i++) {
-      // The app's star positions, with a little extra scatter: on some widths its formula lines them up.
-      const x = (i * 7919 + 31 + ((i * i * 37) % 23)) % layout.cols, y = (i * 104729 + 7 + ((i * 13) % 5)) % Math.max(1, horizon - 14);
-      const twinkle = frozen ? true : (Math.floor(t * 2) + i) % 5 !== 0;
-      if (twinkle) px(x, y, 1, 1, phase === "night" ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.5)");
-    }
-  }
-  // Sun or moon, top right.
-  {
-    const ox = layout.cols - 22, oy = 3;
-    const orb = hex(phase === "night" ? 0xf3f1dc : phase === "dusk" ? 0xffc46b : 0xffe36b);
-    px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb);
-    if (phase === "night") { px(ox + 3, oy + 1, 1, 1, "#CFCDB6"); px(ox + 1, oy + 3, 2, 1, "#CFCDB6"); }
-  }
-  if (phase === "day" || phase === "dawn") {
-    const cloud = "rgba(255,255,255,0.9)";
-    [1.6, 1.0].forEach((speed, i) => {
-      const span = layout.cols + 30;
-      const x = Math.floor((t * speed + i * span * 0.55) % span) - 20;
-      const y = 4 + i * 6;
-      px(x + 2, y, 8, 1, cloud); px(x, y + 1, 14, 2, cloud); px(x + 3, y + 3, 9, 1, cloud);
-    });
-  }
-
-  // Far-off rooftops; at dusk the windows come on one by one, at night most are lit.
-  {
-    const [wall, roof, glass] = {
-      day: [0xa8c6da, 0x97b8ce, 0xb9d3e3],
-      dawn: [0xe3b79c, 0xd4a388, 0xf1cdb2],
-      dusk: [0x5f4580, 0x4f376e, 0x735893],
-      night: [0x1b2452, 0x151c44, 0x263066],
-    }[phase].map(hex);
-    const evening = phase === "dusk" ? (s.hour - 17) * 60 + (s.minute || 0) : phase === "night" ? 999 : -1;
-    const base = layout.wallTop, width = 22;
-    for (let x = -6, index = 0; x < layout.cols; x += width, index++) {
-      const height = 9 + ((index * 7) % 3) * 2;
-      const top = base - height;
-      px(x, top, width, height, wall);
-      for (let step = 0; step < 4; step++) px(x + step * 2 - 1, top - 1 - step, width + 2 - step * 4, 1, roof);
-      px(x + 15, top - 6, 2, 3, roof);
-      [4, 14].forEach((wx, slot) => {
-        const id = index * 2 + slot;
-        const comesOn = (id * 53 + 11) % 170;
-        let on = evening >= comesOn && (index * 5 + slot * 3) % 4 !== 0;
-        if (on && !frozen && evening - comesOn < 1 && Math.floor(t * 6) % 3 === 0) on = false;
-        px(x + wx, top + 3, 4, 3, on ? "#FFD76A" : glass);
-      });
-    }
-  }
-
-  // Garden wall, pavement, kerb, road.
-  {
-    const wall = layout.wallTop, pave = layout.paveTop, kerb = layout.kerbRow;
-    px(0, wall, layout.cols, pave - wall, "#E2DACB");
-    px(0, wall, layout.cols, 1, "#F3EDE1");
-    for (let row = wall + 3; row < pave; row += 3) px(0, row, layout.cols, 1, "#D8CFBF");
-    px(0, pave, layout.cols, kerb - pave, "#C9CDD1");
-    px(0, pave, layout.cols, 1, "#B4B9BE");
-    px(0, kerb - 1, layout.cols, 1, "#9198A0");
-    px(0, kerb, layout.cols, layout.rows - kerb + 1, "#4A4D56");
-    for (let x = 2; x < layout.cols; x += 14) px(x, kerb + 5, 6, 1, "#6A6E78");
-  }
-
-  // Evening falls over the street; lights and the cast stay bright.
-  const dim = { day: null, dawn: "rgba(255,179,122,0.12)", dusk: "rgba(59,46,110,0.30)", night: "rgba(11,16,48,0.50)" }[phase];
-  if (dim) px(0, layout.wallTop, layout.cols, layout.rows, dim);
-
-  // Street lamps in the gaps between bins; they glow once it's dark.
-  if (s.bins.length > 1) {
-    for (const x of lampColumns()) {
-      const top = layout.wallTop - 9;
-      const pole = dark ? "#2E3138" : "#7D858E";
-      px(x, top, 1, layout.paveTop - top + 1, pole);
-      px(x - 1, top - 1, 3, 1, pole);
-      px(x - 1, top, 3, 1, dark ? "#FFE9A0" : "#E6E9EC");
-      if (dark && surface.glow) surface.glow((x + 0.5) * cell, (top + 1.5) * cell, 11.5 * cell, "255,233,160", 0.35);
-    }
-  }
+  drawBackdrop(px, s);
+  if (s.bins.length > 1) drawLamps(px, surface, s, lampColumns());
 
   const route = s.lorryElapsed != null && !frozen
     ? new LorryRoute(s.bins.map((b, i) => (b.bagsAwaitingLorry > 0 ? layout.binX(i) + 3 : null)).filter((v) => v != null), layout.cols)
@@ -260,7 +173,7 @@ export function drawStreet(surface, s) {
   }, crabCell, crabLeft, crabTop);
   if (s.seagullOnHead) drawGullOnHead();
 
-  if (lorry && !lorry.finished) drawLorry(lorry);
+  if (lorry && !lorry.finished) drawLorry(px, layout, f8, lorry);
   if (s.life) drawBirds();
 
   return { lorryFinished: lorry ? lorry.finished : true };
@@ -358,37 +271,6 @@ export function drawStreet(surface, s) {
         }
       } else drawBags(bin.bags, x);
     });
-  }
-
-  function drawLorry(state) {
-    const x = Math.round(state.x);
-    const moving = state.parkedAt == null;
-    const bounce = moving ? f8 % 2 : 0;
-    const top = layout.rows - 22 + bounce;
-    const panel = "#E9EDF0", darkc = "#2E3138", green = "#2F7D5B";
-    const lift = state.parkedAt != null ? Math.round(Math.sin(Math.PI * Math.min(1, state.stopProgress * 1.2)) * 3) : 0;
-    px(x, top + 6, 6, 10, "#5C616B");
-    px(x + 1, top + 8, 4, 5, darkc);
-    px(x - 1, top + 5 - lift, 7, 1, "#7D838D");
-    px(x + 6, top + 2, 24, 14, panel);
-    px(x + 6, top + 2, 24, 1, "#C9CED3");
-    px(x + 6, top + 11, 24, 2, "#CDED33");
-    for (let stripe = x + 7; stripe < x + 29; stripe += 5) px(stripe, top + 11, 2, 2, "#F08A24");
-    px(x + 15, top + 5, 6, 3, "#E36140"); px(x + 14, top + 4, 1, 2, "#E36140"); px(x + 21, top + 4, 1, 2, "#E36140");
-    px(x + 31, top + 5, 13, 11, green);
-    px(x + 37, top + 7, 6, 4, "#A9DDF2");
-    px(x + 39, top + 8, 2, 2, "#6B4A3A"); px(x + 39, top + 10, 2, 1, "#CDED33");
-    px(x + 43, top + 13, 1, 1, "#FFE36B");
-    px(x + 34, top + 3, 2, 2, f8 % 2 === 0 ? "#FFB02E" : "#9A6A1C");
-    px(x, top + 16, 44, 1, darkc);
-    for (const wx of [x + 4, x + 11, x + 35]) {
-      px(wx + 1, top + 15, 3, 1, darkc); px(wx, top + 16, 5, 3, darkc); px(wx + 1, top + 19, 3, 1, darkc);
-      px(wx + 2, top + 17, 1, 1, "#9AA0A8");
-    }
-    if (moving && (state.done > 0 || state.x > -LORRY_LENGTH + 4)) {
-      const puff = f8 % 4;
-      px(x - 3 - puff, top + 14 - Math.floor(puff / 2), 2, 2, `rgba(255,255,255,${0.5 - puff * 0.1})`);
-    }
   }
 
   function drawCat() {
@@ -518,5 +400,146 @@ export function drawBinSprite(surface, { safety, level = 1, open = false, bags =
     const top = bottom - 6;
     px(bx + 1, top, 1, 1, bag); px(bx + 4, top, 1, 1, bag); px(bx + 2, top + 1, 2, 1, "#F2C14E");
     px(bx + 1, top + 2, 4, 1, bag); px(bx, top + 3, 6, 3, bag); px(bx + 1, top + 6, 4, 1, bag); px(bx + 1, top + 3, 1, 2, "#50535F");
+  }
+}
+
+/**
+ * Sky, rooftops, wall, pavement and road, and evening falling over them: everything behind the bins. Shared with
+ * Bin Run, which scrolls it (`scroll`: the ground, in cells; `skylineScroll`: the far rooftops, slower).
+ * @param px fill(x, y, w, h, colour) in grid cells
+ */
+export function drawBackdrop(px, s) {
+  const { layout, t, frozen } = s;
+  const phase = phaseFor(s.hour);
+  const dark = phase === "night" || phase === "dusk";
+  // Sky in four bands.
+  const bands = {
+    day: [0x6ec6f0, 0x86d0f3, 0xa3ddf6, 0xc4eaf9],
+    dawn: [0x8fb8de, 0xf2b79a, 0xf9cfa6, 0xfce6c4],
+    dusk: [0x3b2e6e, 0x7a4a8c, 0xd9737a, 0xf5a66b],
+    night: [0x0b1030, 0x111942, 0x182252, 0x212c62],
+  }[phase];
+  const horizon = layout.wallTop;
+  const bandHeight = Math.ceil(horizon / bands.length);
+  bands.forEach((c, i) => px(0, i * bandHeight, layout.cols, bandHeight, hex(c)));
+  if (dark) {
+    for (let i = 0; i < Math.floor(layout.cols / 6); i++) {
+      // The app's star positions, with a little extra scatter: on some widths its formula lines them up.
+      const x = (i * 7919 + 31 + ((i * i * 37) % 23)) % layout.cols, y = (i * 104729 + 7 + ((i * 13) % 5)) % Math.max(1, horizon - 14);
+      const twinkle = frozen ? true : (Math.floor(t * 2) + i) % 5 !== 0;
+      if (twinkle) px(x, y, 1, 1, phase === "night" ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.5)");
+    }
+  }
+  // Sun or moon, top right.
+  {
+    const ox = layout.cols - 22, oy = 3;
+    const orb = hex(phase === "night" ? 0xf3f1dc : phase === "dusk" ? 0xffc46b : 0xffe36b);
+    px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb);
+    if (phase === "night") { px(ox + 3, oy + 1, 1, 1, "#CFCDB6"); px(ox + 1, oy + 3, 2, 1, "#CFCDB6"); }
+  }
+  if (phase === "day" || phase === "dawn") {
+    const cloud = "rgba(255,255,255,0.9)";
+    [1.6, 1.0].forEach((speed, i) => {
+      const span = layout.cols + 30;
+      const x = Math.floor((t * speed + i * span * 0.55) % span) - 20;
+      const y = 4 + i * 6;
+      px(x + 2, y, 8, 1, cloud); px(x, y + 1, 14, 2, cloud); px(x + 3, y + 3, 9, 1, cloud);
+    });
+  }
+
+  // Far-off rooftops; at dusk the windows come on one by one, at night most are lit.
+  {
+    const [wall, roof, glass] = {
+      day: [0xa8c6da, 0x97b8ce, 0xb9d3e3],
+      dawn: [0xe3b79c, 0xd4a388, 0xf1cdb2],
+      dusk: [0x5f4580, 0x4f376e, 0x735893],
+      night: [0x1b2452, 0x151c44, 0x263066],
+    }[phase].map(hex);
+    const evening = phase === "dusk" ? (s.hour - 17) * 60 + (s.minute || 0) : phase === "night" ? 999 : -1;
+    const base = layout.wallTop, width = 22;
+    // Scrolled (Bin Run): start from whichever house is at the left edge now.
+    const scrolled = Math.floor(Math.max(0, s.skylineScroll || 0));
+    for (let x = -6 - (scrolled % width), index = Math.floor(scrolled / width); x < layout.cols; x += width, index++) {
+      const height = 9 + ((index * 7) % 3) * 2;
+      const top = base - height;
+      px(x, top, width, height, wall);
+      for (let step = 0; step < 4; step++) px(x + step * 2 - 1, top - 1 - step, width + 2 - step * 4, 1, roof);
+      px(x + 15, top - 6, 2, 3, roof);
+      [4, 14].forEach((wx, slot) => {
+        const id = index * 2 + slot;
+        const comesOn = (id * 53 + 11) % 170;
+        let on = evening >= comesOn && (index * 5 + slot * 3) % 4 !== 0;
+        if (on && !frozen && evening - comesOn < 1 && Math.floor(t * 6) % 3 === 0) on = false;
+        px(x + wx, top + 3, 4, 3, on ? "#FFD76A" : glass);
+      });
+    }
+  }
+
+  // Garden wall, pavement, kerb, road. `scroll` (Bin Run) moves the road's dashes; `onWall` adds to the wall.
+  {
+    const wall = layout.wallTop, pave = layout.paveTop, kerb = layout.kerbRow;
+    const sx = Math.floor(s.scroll || 0);
+    px(0, wall, layout.cols, pave - wall, "#E2DACB");
+    px(0, wall, layout.cols, 1, "#F3EDE1");
+    for (let row = wall + 3; row < pave; row += 3) px(0, row, layout.cols, 1, "#D8CFBF");
+    s.onWall?.(px, wall, pave);
+    px(0, pave, layout.cols, kerb - pave, "#C9CDD1");
+    px(0, pave, layout.cols, 1, "#B4B9BE");
+    px(0, kerb - 1, layout.cols, 1, "#9198A0");
+    px(0, kerb, layout.cols, layout.rows - kerb + 1, "#4A4D56");
+    for (let x = 2 - (sx % 14); x < layout.cols; x += 14) px(x, kerb + 5, 6, 1, "#6A6E78");
+  }
+
+  // Evening falls over the street; lights and the cast stay bright.
+  const dim = { day: null, dawn: "rgba(255,179,122,0.12)", dusk: "rgba(59,46,110,0.30)", night: "rgba(11,16,48,0.50)" }[phase];
+  if (dim) px(0, layout.wallTop, layout.cols, layout.rows, dim);
+}
+
+/** Street lamps at these columns; they glow once it's dark. */
+export function drawLamps(px, surface, s, columns) {
+  const { layout, cell } = s;
+  const dark = ["night", "dusk"].includes(phaseFor(s.hour));
+  for (const x of columns) {
+    const top = layout.wallTop - 9;
+    const pole = dark ? "#2E3138" : "#7D858E";
+    px(x, top, 1, layout.paveTop - top + 1, pole);
+    px(x - 1, top - 1, 3, 1, pole);
+    px(x - 1, top, 3, 1, dark ? "#FFE9A0" : "#E6E9EC");
+    if (dark && surface.glow) surface.glow((x + 0.5) * cell, (top + 1.5) * cell, 11.5 * cell, "255,233,160", 0.35);
+  }
+}
+
+/**
+ * The council lorry. `top` pins its top row (Bin Run drives it along the far side of the road); `beacon` is how
+ * many times a second its amber light changes (the street's 8; the game keeps it under three flashes a second).
+ */
+export function drawLorry(px, layout, f8, state, top0 = layout.rows - 22, beacon = f8) {
+  const x = Math.round(state.x);
+  const moving = state.parkedAt == null;
+  const bounce = moving ? f8 % 2 : 0;
+  const top = top0 + bounce;
+  const panel = "#E9EDF0", darkc = "#2E3138", green = "#2F7D5B";
+  const lift = state.parkedAt != null ? Math.round(Math.sin(Math.PI * Math.min(1, state.stopProgress * 1.2)) * 3) : 0;
+  px(x, top + 6, 6, 10, "#5C616B");
+  px(x + 1, top + 8, 4, 5, darkc);
+  px(x - 1, top + 5 - lift, 7, 1, "#7D838D");
+  px(x + 6, top + 2, 24, 14, panel);
+  px(x + 6, top + 2, 24, 1, "#C9CED3");
+  px(x + 6, top + 11, 24, 2, "#CDED33");
+  for (let stripe = x + 7; stripe < x + 29; stripe += 5) px(stripe, top + 11, 2, 2, "#F08A24");
+  px(x + 15, top + 5, 6, 3, "#E36140"); px(x + 14, top + 4, 1, 2, "#E36140"); px(x + 21, top + 4, 1, 2, "#E36140");
+  px(x + 31, top + 5, 13, 11, green);
+  px(x + 37, top + 7, 6, 4, "#A9DDF2");
+  px(x + 39, top + 8, 2, 2, "#6B4A3A"); px(x + 39, top + 10, 2, 1, "#CDED33");
+  px(x + 43, top + 13, 1, 1, "#FFE36B");
+  px(x + 34, top + 3, 2, 2, beacon % 2 === 0 ? "#FFB02E" : "#9A6A1C");
+  px(x, top + 16, 44, 1, darkc);
+  for (const wx of [x + 4, x + 11, x + 35]) {
+    px(wx + 1, top + 15, 3, 1, darkc); px(wx, top + 16, 5, 3, darkc); px(wx + 1, top + 19, 3, 1, darkc);
+    px(wx + 2, top + 17, 1, 1, "#9AA0A8");
+  }
+  if (moving && (state.done > 0 || state.x > -LORRY_LENGTH + 4)) {
+    const puff = f8 % 4;
+    px(x - 3 - puff, top + 14 - Math.floor(puff / 2), 2, 2, `rgba(255,255,255,${0.5 - puff * 0.1})`);
   }
 }

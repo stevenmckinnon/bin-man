@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "icons": "node scripts/render-assets.js",
     "posters": "node scripts/posters.js",
-    "check": "node scripts/check.js",
+    "test": "node --test \"test/*.test.js\"",
+    "check": "node --test \"test/*.test.js\" && node scripts/check.js",
     "deploy": "npm run build && wrangler deploy && wrangler deploy -c www/wrangler.jsonc",
     "deploy:dry": "npm run build && wrangler deploy --dry-run --outdir .wrangler-dry && wrangler deploy -c www/wrangler.jsonc --dry-run --outdir .wrangler-dry/www"
   },

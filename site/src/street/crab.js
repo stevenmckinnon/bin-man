@@ -50,11 +50,12 @@ const mod = (a, n) => ((a % n) + n) % n;
  * @param {number} [o.facing] -1 left, 1 right, 0 ahead
  * @param {number} [o.reach] reaching up with the claw on this side to hold a bin
  * @param {{x:number,y:number}|null} [o.look] where his eyes go, overriding the mood (the website's scroll glance)
+ * @param {object} [o.pose] a Bin Run pose (src/game/poses.js): overrides the mood's body language through these hooks
  */
 export function drawCrab(surface, o, cell, ox, oy) {
   const t = o.t, mood = o.mood, frozen = !!o.frozen;
   const f8 = Math.floor(t * 8), f4 = Math.floor(t * 4);
-  const facing = o.facing || 0, reach = o.reach || 0;
+  const facing = o.facing || 0, reach = o.reach || 0, P = o.pose;
 
   let dx = 0;
   if (mood === "scanning") dx = o.fixedX ? 0 : Math.round(Math.sin(t * 2.4) * 3);
@@ -62,7 +63,8 @@ export function drawCrab(surface, o, cell, ox, oy) {
   else if (mood === "wincing") dx = -1;
 
   let dy = 0;
-  if (!frozen) {
+  if (P) dy = P.dy;
+  else if (!frozen) {
     switch (mood) {
       case "happy": dy = [0, -1, -3, -4, -3, -1, 0, 0][Math.floor(t * 10) % 8]; break;
       case "poked": dy = -2; break;
@@ -77,17 +79,18 @@ export function drawCrab(surface, o, cell, ox, oy) {
   const blocks = {};
   const px = (x, y, w, h, tone) => {
     if (w <= 0 || h <= 0) return;
-    (blocks[tone] ||= []).push([x, y, w, h]);
+    (blocks[tone] ||= []).push([x, P?.flipped && tone !== "shadow" ? CRAB_ROWS - 1 - y - (h - 1) : y, w, h]);
   };
 
   // Shadow, shrinking while he's in the air.
   const shrink = dy < -1 ? 2 : 0;
-  px(6 + dx + shrink, 15, 12 - shrink * 2, 1, "shadow");
+  if (!P) px(6 + dx + shrink, 15, 12 - shrink * 2, 1, "shadow");
 
   // Legs: three a side, alternating while he scuttles.
   const bodyBottom = 12 + dy;
-  const airborne = dy < -1;
+  const airborne = dy < -1 || P?.airborne;
   [6, 8, 10, 13, 15, 17].forEach((x, i) => {
+    if (P?.leg?.(px, x, i, dx, bodyBottom, f8)) return;
     let length = airborne ? 2 : 14 - bodyBottom;
     if ((mood === "scanning" || o.walking) && (i + f8) % 2 === 0) length -= 1;
     px(x + dx, bodyBottom + 1, 1, length, "shade");
@@ -108,9 +111,10 @@ export function drawCrab(surface, o, cell, ox, oy) {
   px(5 + dx, 10 + dy, 14, 1, "reflector");
   px(11 + dx, 9 + dy, 2, 1, "shell"); // V-neck
 
-  drawMouth();
+  if (P) P.mouth(px, dx, 7 + dy), P.extra?.(px, f4);
+  else drawMouth();
 
-  switch (mood) {
+  switch (P ? "" : mood) {
     case "thinking":
       for (let i = 0; i < Math.floor(t * 3) % 4; i++) px(19 + i * 2, 1 + dy, 1, 1, "dots");
       break;
@@ -208,7 +212,8 @@ export function drawCrab(surface, o, cell, ox, oy) {
       case "clipboard": top = side === 0 ? 6 : 5; open = false; break;
       case "holdingUp": top = side === 1 ? 0 : 4; open = side === 0; break;
     }
-    const reaching = reach !== 0 && (reach < 0 ? side === 0 : side === 1);
+    if (P) [top, open, shift] = P.claw(side);
+    const reaching = !P && reach !== 0 && (reach < 0 ? side === 0 : side === 1);
     if (reaching) { top = -3; open = false; shift = -1; }
 
     // Left-hand coordinates; the right side is mirrored across the grid.
@@ -226,6 +231,7 @@ export function drawCrab(surface, o, cell, ox, oy) {
   }
 
   function drawStalksAndEyes() {
+    if (P) return P.eyes(px, dx, dy);
     const droop = mood === "worried" || mood === "sleeping" || mood === "sheepish" ? 1 : 0;
     const sway = mood === "idle" && !frozen ? [0, 0, 1, 0, 0, -1][Math.floor(t * 1.2) % 6] : 0;
     const eyeY = 1 + dy + droop;

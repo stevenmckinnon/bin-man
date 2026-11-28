@@ -26,7 +26,7 @@ export default function Privacy({ release }) {
             <li><strong>One outside request.</strong> To show the latest version, your browser fetches Bin Man's public update feed (<code>appcast.xml</code>) from GitHub's <code>raw.githubusercontent.com</code>, without cookies and without telling GitHub which page you came from. GitHub sees your IP address, as any website you visit does. If that request fails, the page shows the version it was built with.</li>
             <li><strong>Downloads come from GitHub.</strong> The download button and the source links go to GitHub, under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</li>
             <li><strong>Hosting.</strong> The site is served by Cloudflare. Like any web host, Cloudflare handles your IP address and browser details to deliver pages and keep the site safe from attacks. No analytics or visitor logging is switched on for this site.</li>
-            <li><strong>Nothing is stored in your browser.</strong> The demo street forgets everything when you leave the page. "Send this to your Mac" uses your phone's own share sheet or clipboard; the site never sees where it goes.</li>
+            <li><strong>One thing is kept in your browser, and only if you play the game.</strong> Bin Run, the little game on this site, keeps your best score in your browser's local storage, under <code>binrun.best</code>. It's just a number, and it never leaves your browser. Everything else, the demo street included, is forgotten when you leave the page. "Send this to your Mac" and the game's Share button use your own share sheet or clipboard; the site never sees where it goes.</li>
           </ul>
 
           <h2>The Bin Man app</h2>

@@ -1,0 +1,2 @@
+/* Without JavaScript there's no Bin Run on the 404 page: no hint for it, no box for it. */
+.run-hint, .run-slot { display: none !important; }

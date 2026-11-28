@@ -1,0 +1,10 @@
+/* The 404 page only: the hint for Bin Run and the box it plays in (its exact size, src/game/game.css), reserved
+   before the game loads so nothing moves. Without JavaScript, /nojs.css hides both. */
+.run-hint { margin: -8px auto 18px; max-width: 46ch; font: 500 15px/1.4 var(--mono); color: var(--ink-2); }
+.run-hint-touch { display: none; }
+@media (hover: none) and (pointer: coarse) { .run-hint-touch { display: inline; } .run-hint-keys { display: none; } }
+/* The game's box (src/game/game.css: .binrun-stage and .binrun-bar), reserved before it loads. */
+.run-slot { margin: 0 0 40px; border-top: 4px solid #24252b; border-bottom: 4px solid #24252b; text-align: left; }
+.run-slot-stage { height: 240px; background: linear-gradient(#6ec6f0 0 62%, #e2dacb 62% 73%, #c9cdd1 73% 81%, #4a4d56 81%); }
+.run-slot-bar { height: 44px; background: #fff8e7; border-top: 4px solid #24252b; }
+@media (max-width: 519.98px) { .run-slot { margin-inline: -16px; } .run-slot-stage { height: 216px; } }

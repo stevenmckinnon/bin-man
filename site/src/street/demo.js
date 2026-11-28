@@ -201,6 +201,8 @@ export class Demo {
       this.later(9, () => { if (this.seagullUntil === until) { this.seagullUntil = 0; this.say(L.seagullLeaves()); } });
     } else if (wasAsleep) {
       this.say(L.wake());
+    } else if (this.sessionPokes === 10) {
+      this.say(L.runClue);
     } else if (this.recentPokes.length >= 6) {
       this.say(L.pokedTooMuch());
       this.recentPokes = [];
@@ -226,6 +228,7 @@ export class Demo {
   /** Per-frame housekeeping; returns whether something is moving (so the canvas runs at 30 fps). */
   tick() {
     const t = now();
+    if (this.suspendedAt) return false; // Bin Run is up (src/game/play.js: heroRun)
     if (!this.sleeping && this.mood === "idle" && this.lorryStart == null && t - this.lastActivity > SLEEP_AFTER) {
       this.sleeping = true;
       this.say(L.asleep());

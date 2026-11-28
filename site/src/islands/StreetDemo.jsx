@@ -34,7 +34,7 @@ function clock() {
 
 export default function StreetDemo() {
   const stage = useRef(null), canvas = useRef(null), bubble = useRef(null), typedRef = useRef(null), sizeRef = useRef(null), poke = useRef(null), labels = useRef([]);
-  const demoRef = useRef(null);
+  const demoRef = useRef(null), swiped = useRef(0);
   const [snap, setSnap] = useState(null);
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export default function StreetDemo() {
     demoRef.current = demo;
     const el = stage.current, cv = canvas.current, ctx = cv.getContext("2d", { alpha: false });
     const surface = canvasSurface(ctx);
-    let ecell = 4, cellDev = 4, visible = true, raf = 0, timer = 0, lastTyped = -1, bubbleW = 0, bubbleSpeech = null;
+    let ecell = 4, cellDev = 4, visible = true, raf = 0, timer = 0, lastTyped = -1, bubbleW = 0, bubbleSpeech = null, gameUp = false;
 
     const fit = () => {
       const width = el.clientWidth;
@@ -107,7 +107,7 @@ export default function StreetDemo() {
 
     const loop = () => {
       raf = 0;
-      if (!visible || document.hidden) return;
+      if (!visible || document.hidden || gameUp) return;
       const busy = demo.tick();
       draw();
       if (demo.reduced) return;
@@ -137,7 +137,7 @@ export default function StreetDemo() {
     let lastScroll = 0;
     const onScroll = () => {
       const t = performance.now();
-      if (t - lastScroll < 250) return;
+      if (t - lastScroll < 250 || gameUp) return;
       lastScroll = t;
       if (visible && window.scrollY > 120) { demo.scrolled(); kick(); }
     };
@@ -171,6 +171,50 @@ export default function StreetDemo() {
     };
     const onLeave = () => { hoverId = null; clearTimeout(hoverTimer); };
     cv.addEventListener("click", onClick);
+
+    // Bin Run, hidden in the street: with the street focused, type "run" or press up three times; on a touch screen,
+    // flick him up twice; or come in on /#run. The game's code loads only then (src/game/play.js: heroRun).
+    const streetEl = el.closest(".street");
+    const startGame = (entry) => {
+      if (gameUp) return;
+      gameUp = true;
+      import("../game/play.js").then((m) => m.heroRun(streetEl, demo, entry, () => { gameUp = false; kick(); }))
+        .catch(() => { gameUp = false; });
+    };
+    let typed = "", ups = 0, lastKey = 0;
+    const onKey = (e) => {
+      if (gameUp || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = performance.now();
+      if (t - lastKey > 1500) { typed = ""; ups = 0; }
+      lastKey = t;
+      if (e.key === "ArrowUp") { typed = ""; if (++ups > 2) { ups = 0; e.preventDefault(); startGame(); } return; }
+      ups = 0;
+      typed = (typed + e.key.toLowerCase()).slice(-3);
+      if (typed === "run") { typed = ""; startGame(); }
+    };
+    streetEl.addEventListener("keydown", onKey);
+    let swipeFrom = null, swipes = [];
+    const onSwipeStart = (e) => {
+      if (e.pointerType === "mouse") return;
+      swipeFrom = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      poke.current.setPointerCapture?.(e.pointerId);
+    };
+    const onSwipeEnd = (e) => {
+      const from = swipeFrom;
+      swipeFrom = null;
+      if (!from || from.id !== e.pointerId) return;
+      const dy = e.clientY - from.y, dx = e.clientX - from.x;
+      if (dy > -24 || Math.abs(dy) < Math.abs(dx)) return;
+      const t = (swiped.current = performance.now());
+      swipes = swipes.filter((s) => t - s < 900).concat(t);
+      if (swipes.length > 1) { swipes = []; startGame(); }
+    };
+    const pk = poke.current;
+    pk.addEventListener("pointerdown", onSwipeStart);
+    pk.addEventListener("pointerup", onSwipeEnd);
+    const onHash = () => { if (location.hash === "#run") startGame("link"); };
+    window.addEventListener("hashchange", onHash);
+    onHash();
     cv.addEventListener("pointermove", onMove);
     cv.addEventListener("pointerleave", onLeave);
 
@@ -185,6 +229,10 @@ export default function StreetDemo() {
       cv.removeEventListener("click", onClick);
       cv.removeEventListener("pointermove", onMove);
       cv.removeEventListener("pointerleave", onLeave);
+      streetEl.removeEventListener("keydown", onKey);
+      pk.removeEventListener("pointerdown", onSwipeStart);
+      pk.removeEventListener("pointerup", onSwipeEnd);
+      window.removeEventListener("hashchange", onHash);
     };
   }, []);
 
@@ -215,7 +263,7 @@ export default function StreetDemo() {
           <span className="bubble-size" ref={sizeRef} aria-hidden="true" />
           <span className="bubble-typed" ref={typedRef} aria-hidden="true" />
         </div>
-        <button type="button" ref={poke} className="poke" onClick={() => demo?.poke()} aria-label="Poke Bin Man" />
+        <button type="button" ref={poke} className="poke" onClick={() => { if (performance.now() - swiped.current > 400) demo?.poke(); }} aria-label="Poke Bin Man" />
         <p className="sr-only" aria-live="polite">{snap?.speech}</p>
       </div>
       <div className="street-labels" role="group" aria-label="Bins">

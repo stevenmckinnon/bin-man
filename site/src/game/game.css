@@ -1,0 +1,92 @@
+/* Bin Run: the cards in the game's own style (cream paper, an ink outline with nipped corners, monospaced), the bar
+   of controls under the picture, and the hand-off from the hero street. Loaded with the game. The boxes match the
+   street's (styles.css: .street-stage, .street-labels, .run-slot), so starting a run moves nothing on the page. */
+
+.binrun { display: flex; flex-direction: column; color: #24252b; }
+.binrun [hidden] { display: none !important; }
+.binrun-hero { position: absolute; left: 0; right: 0; top: 0; z-index: 3; background: var(--paper-2); }
+.street.is-game { position: relative; }
+
+.binrun-stage {
+  position: relative; overflow: hidden; flex: none;
+  height: 240px;
+  background: #4a4d56;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+@media (max-width: 519.98px) { .binrun-stage { height: 216px; } }
+@media (min-width: 1600px) { .binrun-hero .binrun-stage { height: 300px; } }
+.binrun-stage:focus { outline: none; }
+.binrun-stage:focus-visible { outline: 3px dashed #fff8e7; outline-offset: -6px; box-shadow: inset 0 0 0 3px #1d5fbf; }
+.binrun-stage canvas { position: absolute; left: 0; bottom: 0; image-rendering: pixelated; max-width: none; }
+
+.binrun-card {
+  position: absolute; left: 50%; top: 50%; z-index: 3;
+  transform: translate(-50%, -50%);
+  width: max-content; max-width: min(380px, calc(100% - 24px));
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  padding: 11px 18px;
+  background: #fff8e7; color: #24252b; text-align: center;
+  font: 500 12px/1.35 var(--mono);
+  box-shadow: 0 -2px 0 0 #24252b, 0 2px 0 0 #24252b, -2px 0 0 0 #24252b, 2px 0 0 0 #24252b;
+  cursor: default;
+}
+.binrun-card-title { font-size: 15px; font-weight: 700; }
+.binrun-card-detail { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; }
+.binrun-card-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; padding-top: 2px; }
+
+.binrun-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; min-width: 32px; padding: 0 10px;
+  border: 0; border-radius: 0; background: #fff8e7; color: #24252b; cursor: pointer;
+  font: 600 12px/1 var(--mono);
+  box-shadow: 0 -2px 0 0 #24252b, 0 2px 0 0 #24252b, -2px 0 0 0 #24252b, 2px 0 0 0 #24252b;
+  margin: 2px;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.binrun-btn:hover { background: #f6ead0; }
+.binrun-btn:active { background: #e9dcbd; }
+.binrun-btn:focus-visible { outline: 3px solid #1d5fbf; outline-offset: 3px; }
+.binrun-btn svg { flex: none; }
+.binrun-card-btn { min-height: 28px; padding: 0 8px; font-weight: 500; font-size: 11px; white-space: nowrap; }
+.binrun-key { font: 700 9px/13px var(--mono); padding: 0 3px; background: #24252b; color: #fff8e7; }
+
+.binrun-bar {
+  flex: none; height: 44px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 8px;
+  background: #fff8e7; border-top: 4px solid #24252b;
+}
+.binrun-bar-start, .binrun-bar-end { display: flex; align-items: center; gap: 6px; }
+.binrun-sound[aria-pressed="true"] { background: #cded33; }
+.binrun-start { background: #cded33; }
+.binrun-start:hover { background: #b9d61f; }
+.binrun-duck { min-width: 96px; min-height: 34px; background: #cded33; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.binrun-duck:active { background: #b9d61f; }
+/* The Duck button is for touch screens; keyboards have the down arrow. */
+@media (hover: hover) and (pointer: fine) { .binrun-duck { display: none; } }
+
+.binrun-info {
+  flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px;
+  padding: 12px max(24px, calc((100% - var(--wrap)) / 2 + 24px));
+  background: var(--paper-2); color: var(--ink);
+  border-top: 4px solid #24252b; border-bottom: 4px solid #24252b;
+}
+@media (max-width: 520px) { .binrun-info { padding: 10px 16px; } }
+.binrun-title { font: 400 16px/1.2 var(--display); }
+.binrun-how { font-size: 15px; color: var(--ink-2); }
+.binrun-how-touch { display: none; }
+@media (hover: none) and (pointer: coarse) { .binrun-how-touch { display: block; } .binrun-how-keys { display: none; } }
+
+@media (max-width: 420px) {
+  .binrun-card { padding: 9px 12px; gap: 5px; }
+  .binrun-card-title { font-size: 14px; }
+  .binrun-card-line { font-size: 11.5px; }
+  .binrun-btn { padding: 0 8px; }
+}
+@media (pointer: coarse) { .binrun-key { display: none; } .binrun-card-btn { min-height: 32px; padding: 0 12px; } }
+
+/* While a run is up: no pull-to-refresh or bounce, no stray text selection. All back the moment it ends. */
+html.binrun-on, html.binrun-on body { overscroll-behavior: none; }
+html.binrun-on body { user-select: none; -webkit-user-select: none; }

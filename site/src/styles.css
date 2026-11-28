@@ -219,6 +219,7 @@ h2.display { font-size: 32px; }
 .poke {
   position: absolute; left: 0; top: 0; z-index: 1;
   background: transparent; border: 0; padding: 0; cursor: pointer;
+  touch-action: pinch-zoom;
 }
 .poke:focus-visible { outline: 3px dashed #fff8e7; outline-offset: 2px; box-shadow: 0 0 0 6px #1d5fbf; }
 

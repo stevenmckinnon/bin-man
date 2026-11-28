@@ -130,3 +130,6 @@ export const downloaded = () => say("downloaded", [
   "Lovely! See you on the round.", "Right then. I'll get my vest on.", "New street! I'll learn where everything is. Won't take long.",
 ]);
 export const shared = () => say("shared", ["Lovely. See you on the Mac, then.", "Sent. I'll be waiting by the bins."]);
+
+// Demo-only: the one clue to Bin Run, said once, on the tenth poke.
+export const runClue = "Bored? Between you and me: type run. On a phone, flick me up twice.";
