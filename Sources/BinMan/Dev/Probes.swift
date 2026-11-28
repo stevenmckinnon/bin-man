@@ -65,23 +65,25 @@ enum Probes {
         let started = Date()
         let apps = AppBundlePolicy(roots: AppBundlePolicy.liveRoots, keep: keep)
         print("\n== \(raw)")
-        switch apps.check(URL(fileURLWithPath: raw)) {
+        switch apps.inspect(URL(fileURLWithPath: raw)) {
         case .failure(let refusal):
             print("Refused: \(refusal.reason)")
             print("He'd say: \(refusal.line)")
-        case .success(let info):
+        case .success(let (info, movable)):
+            if !movable { print("Needs an administrator to move: LEFTOVERS-ONLY tidy (the app stays; never on the kerb)") }
             print("\(info.name) \(info.version ?? "") · \(info.bundleID) · team \(info.teamID ?? "none") · groups \(info.signing.appGroups)")
             print("Inner bundle ids: \(info.innerBundleIDs)")
             let planner = UninstallPlanner(policy: PathPolicy(home: AppPaths.home, keep: keep),
                                            appFolders: UninstallPlanner.appFolders(roots: AppBundlePolicy.liveRoots))
             let plan = planner.plan(for: info)
+            let ticks = plan.defaultTicks(appStays: !movable)
             print("App: \(plan.appBytes.bytesString) · last opened \(plan.lastOpened.map { ProjectActivity.ago($0) } ?? "unknown")")
             for kind in LeftoverKind.allCases {
                 let items = plan.items.filter { $0.kind == kind }
                 guard !items.isEmpty else { continue }
                 print("  \(kind.title):")
                 for item in items {
-                    print("    [\(item.confidence == .confident ? "x" : " ")] \(display(item.path))  \(item.bytes.bytesString)  — \(item.evidence)")
+                    print("    [\(ticks.contains(item.path) ? "x" : " ")] \(display(item.path))  \(item.bytes.sizeLabel)  — \(item.confidence.rawValue): \(item.evidence)\(item.kind.isData ? "  (its data)" : "")")
                 }
             }
             if plan.items.isEmpty { print("  Nothing besides the app.") }

@@ -65,7 +65,8 @@ enum KerbRender {
             KerbItem(path: home + "/Library/Caches/com.figma.Desktop", bytes: 210_000_000, binID: KerbStore.uninstallBinID,
                      sourceID: KerbStore.uninstallLeftoverSource, added: Date(), origin: .uninstall(tag(.leftover, .caches))),
         ]
-        let u = Haul.Uninstall(group: "render-haul", app: "Slack", bundleID: "com.tinyspeck.slackmacgap", role: .app)
+        let u = Haul.Uninstall(group: "render-haul", app: "Slack", bundleID: "com.tinyspeck.slackmacgap", role: .app,
+                               leftBehind: [home + "/Library/Application Support/Slack"], leftBehindBytes: 1_400_000_000)
         let l = Haul.Uninstall(group: "render-haul", app: "Slack", bundleID: "com.tinyspeck.slackmacgap", role: .leftover)
         let haul = [
             Haul.Item(originalPath: "/Applications/Slack.app", bytes: 520_000_000, trashPath: "/x", binID: KerbStore.uninstallBinID, uninstall: u),

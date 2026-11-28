@@ -87,6 +87,11 @@ public struct Lorry: Sendable {
                 failed.append(Failure(item: item, reason: "Waiting for \(tag.app) to go first."))
                 continue
             }
+            // A leftovers-only tidy: the app is still installed, so its files only go while it's closed.
+            if tag.isLeftoversOnly, let appPath = tag.appPath, !collector.running.processes(inside: appPath).isEmpty {
+                failed.append(Failure(item: item, reason: "\(tag.app) is open. Quit it, then collect again."))
+                continue
+            }
             switch collector.trashLeftover(item.url, owners: tag.owners) {
             case .trashed(let to):
                 collected.append(item)

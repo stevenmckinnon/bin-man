@@ -189,10 +189,40 @@ extension UninstallPlan {
         let locked = try mac.app("Locked.app", id: "com.locked")
         chmod(locked.path, 0o555)
         #expect(refusal(locked) == .needsAdmin)
+        // inspect: everything else passes, so the leftovers-only tidy can be offered (never the app).
+        let found = try mac.appPolicy().inspect(locked).get()
+        #expect(!found.movable && found.info.bundleID == "com.locked")
         chmod(locked.path, 0o755)
         chmod(mac.root.path, 0o555)
         #expect(refusal(locked) == .needsAdmin)
         chmod(mac.root.path, 0o755)
+    }
+
+    /// Disks, faked: the app on another device from its root, a vendor folder on another device,
+    /// and a read-only volume.
+    struct FakeVolumes: VolumeFacts {
+        var otherDevice: Set<String> = []
+        var readOnly: Set<String> = []
+        func device(of path: String) -> Int64? {
+            otherDevice.contains { path.hasSuffix($0) } ? 99 : SystemVolumeFacts().device(of: path)
+        }
+        func isReadOnly(_ path: String) -> Bool { readOnly.contains { path.hasSuffix($0) } }
+        func isWritable(_ path: String) -> Bool { SystemVolumeFacts().isWritable(path) }
+    }
+
+    @Test func anotherDiskOrAReadOnlyOneIsRefused() throws {
+        let app = try mac.app("Mounted.app", id: "com.mounted")
+        let vendored = try mac.app("Vendor Suite/Suite.app", id: "com.vendor.suite")
+        func policy(_ volumes: FakeVolumes) -> AppBundlePolicy { AppBundlePolicy(roots: [mac.root], signing: mac.signing, volumes: volumes) }
+        #expect(refusal(app, policy: policy(FakeVolumes(otherDevice: ["/Mounted.app"]))) == .otherVolume)
+        #expect(refusal(app, policy: policy(FakeVolumes(readOnly: ["/Mounted.app"]))) == .readOnly)
+        #expect(refusal(vendored, policy: policy(FakeVolumes(otherDevice: ["/Vendor Suite"]))) == .otherVolume)
+        #expect(refusal(vendored, policy: policy(FakeVolumes(otherDevice: ["/Suite.app"]))) == .otherVolume)
+        #expect(refusal(vendored, policy: policy(FakeVolumes())) == nil)
+        // And neither gets the leftovers-only tidy: only "needs an administrator" does.
+        guard case .failure(.otherVolume) = policy(FakeVolumes(otherDevice: ["/Mounted.app"])).inspect(app) else {
+            Issue.record("inspect let another disk through"); return
+        }
     }
 
     @Test func aSwapBetweenApprovalAndCollectionIsCaught() throws {
@@ -427,8 +457,34 @@ extension UninstallPlan {
         #expect(plan.leftAlone.first?.why == PathPolicy.keptReason)
     }
 
-    @Test func keepItsSettingsMeansSupportPreferencesAndContainers() {
-        #expect(LeftoverKind.allCases.filter(\.isSettings) == [.applicationSupport, .preferences, .containers, .groupContainers])
+    /// What's ticked when the card opens, per kind: an uninstall, and the leftovers-only tidy of
+    /// an app that stays installed. Name-only matches are never ticked.
+    @Test(arguments: [
+        (LeftoverKind.caches, true, true), (.logs, true, true), (.savedState, true, true), (.crashReports, true, true),
+        (.webData, true, true), (.preferences, true, false), (.launchAgents, true, false),
+        (.applicationSupport, false, false), (.containers, false, false), (.groupContainers, false, false), (.scripts, false, false),
+    ] as [(LeftoverKind, Bool, Bool)])
+    func defaultTicksPerKind(kind: LeftoverKind, onUninstall: Bool, whenAppStays: Bool) {
+        let confident = Leftover(path: "/h/Library/x/\(kind.rawValue)", kind: kind, confidence: .confident, evidence: "", bytes: 1)
+        let possible = Leftover(path: "/h/Library/y/\(kind.rawValue)", kind: kind, confidence: .possible, evidence: "", bytes: 1)
+        let app = AppBundleInfo(path: "/A/X.app", bundleID: "com.x", name: "X", version: nil, executable: nil, signing: AppSigning(),
+                                device: 1, inode: 1, innerBundleIDs: [], names: ["X"])
+        let plan = UninstallPlan(app: app, appBytes: 1, lastOpened: nil, items: [confident, possible], leftAlone: [])
+        #expect(plan.defaultTicks(appStays: false) == (onUninstall ? [confident.path] : []))
+        #expect(plan.defaultTicks(appStays: true) == (whenAppStays ? [confident.path] : []))
+        #expect(kind.isData == !onUninstall)
+        #expect(plan.data.count == (kind.isData ? 2 : 0))
+    }
+
+    @Test func docker5GBContainerIsDataAndUnticked() throws {
+        try mac.app("Docker.app", id: "com.docker.docker")
+        try mac.libraryDir("Containers/com.docker.docker")
+        try mac.libraryDir("Caches/com.docker.docker")
+        let plan = try mac.plan("Docker.app")
+        let ticks = plan.defaultTicks(appStays: false)
+        #expect(plan.data.map(\.name) == ["com.docker.docker"] && plan.data.first?.kind == .containers)
+        #expect(ticks.count == 1 && ticks.first?.hasSuffix("Caches/com.docker.docker") == true)
+        #expect(plan.dataBytes > 0)
     }
 
     @Test func leftoverPolicyOnlyOpensContainersForTheirOwnApp() throws {
@@ -570,6 +626,59 @@ extension UninstallPlan {
         #expect(kerb.isEmpty)
     }
 
+    @Test func whatsLeftBehindIsRecordedAndSaid() throws {
+        let plan = try setUp()
+        var kerb = KerbStore(directory: nil)
+        let data = plan.data
+        #expect(data.map(\.name) == ["com.figma.Desktop"]) // the container
+        _ = kerb.putOutUninstall(app: ApprovedApp(plan.app), name: plan.app.name, appBytes: plan.appBytes,
+                                 leftovers: plan.items.filter { plan.defaultTicks(appStays: false).contains($0.path) },
+                                 owners: plan.owners, leftBehind: data, apps: mac.appPolicy(), policy: mac.policy)
+        var history = HaulHistory(directory: nil)
+        let summary = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(summary.collected.count == 3)
+        #expect(mac.home.exists("Library/Containers/com.figma.Desktop")) // its data stayed
+        let haul = try #require(history.latest)
+        let left = haul.leftBehind(group: haul.uninstalls[0].group)
+        #expect(left.paths == data.map(\.path) && left.bytes == data[0].bytes)
+        #expect(Voice.Uninstall.uninstalled("Figma", leftBehind: left.bytes).contains("data"))
+    }
+
+    @Test func theLeftoversOnlyTidyOfAnAppHeCantMove() throws {
+        let plan = try setUp()
+        chmod(plan.app.path, 0o555)
+        defer { chmod(plan.app.path, 0o755) }
+        var kerb = KerbStore(directory: nil)
+        let ticks = plan.defaultTicks(appStays: true)
+        #expect(ticks.count == 1 && ticks.first?.hasSuffix("Caches/com.figma.Desktop") == true) // not prefs, not data
+        let leftovers = plan.items.filter { ticks.contains($0.path) }
+        let out = kerb.putOutLeftovers(app: plan.app, leftovers: leftovers, owners: plan.owners, apps: mac.appPolicy(), policy: mac.policy)
+        #expect(out.outcome == .added)
+        #expect(kerb.uninstallGroups.map(\.title) == ["Leftovers of Figma"])
+        #expect(kerb.uninstallGroups.first?.appItem == nil && !kerb.contains(path: plan.app.path))
+        // The app itself can never be put out this way, nor by the uninstall route.
+        let sneak = kerb.putOutUninstall(app: ApprovedApp(plan.app), name: "Figma", appBytes: 1, leftovers: [], owners: [],
+                                         apps: mac.appPolicy(), policy: mac.policy)
+        #expect(sneak.outcome == .refused(UninstallRefusal.needsAdmin.reason))
+        // Open: nothing goes.
+        let running = Running()
+        running.paths = [plan.app.path]
+        var history = HaulHistory(directory: nil)
+        var blocked = lorry(running).collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(blocked.collected.isEmpty && blocked.failed.first?.reason.contains("open") == true)
+        running.paths = []
+        blocked = lorry(running).collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(blocked.collected.count == 1)
+        #expect(FileManager.default.fileExists(atPath: plan.app.path))
+        let haul = try #require(history.latest)
+        #expect(haul.uninstalls.first.map { UninstallTag.title(app: $0.app, leftoversOnly: $0.items.first?.uninstall?.isLeftoversOnly == true) } == "Leftovers of Figma")
+        #expect(!TrophyShelf.awards(history: history).map(\.trophy).contains(.screwdriver))
+        // An app Bin Man can move gets uninstalled properly, not tidied.
+        chmod(plan.app.path, 0o755)
+        var other = KerbStore(directory: nil)
+        #expect(other.putOutLeftovers(app: plan.app, leftovers: leftovers, owners: plan.owners, apps: mac.appPolicy(), policy: mac.policy).outcome != .added)
+    }
+
     @Test func theTrophiesComeFromHistoryAndPutBackDoesntCount() {
         var h = HaulHistory(directory: nil)
         let u = Haul.Uninstall(group: "g", app: "Big", bundleID: "com.big", role: .app)
@@ -645,13 +754,29 @@ extension UninstallPlan {
             let u = Voice.Uninstall.self
             _ = u.foundLot(name, count: 14, bytes: 12_300_000_000); _ = u.appOnly(name); _ = u.running(name)
             _ = u.quitAsked(name); _ = u.stillRunning(name); _ = u.quit(name); _ = u.sharedLeftAlone(3)
-            _ = u.keptSettings; _ = u.putOut(name, count: 12); _ = u.uninstalled(name); _ = u.putBack(name)
+            _ = u.putOut(name, count: 12); _ = u.uninstalled(name); _ = u.putBack(name)
             _ = u.notNow; _ = u.oneAtATime; _ = u.apple; _ = u.itsMe; _ = u.kept(name); _ = u.notABundle
+            _ = u.summary(name, ticked: 310_000_000, data: 5_500_000_000, dataTicked: false)
+            _ = u.summary(name, ticked: 5_810_000_000, data: 0, dataTicked: true)
+            _ = u.summary(name, ticked: 5_810_000_000, data: 1_200_000_000, dataTicked: true)
+            _ = u.summary(name, ticked: 310_000_000, data: 0, dataTicked: false)
+            _ = u.cantMove(name); _ = u.leftoversOut(name, count: 12); _ = u.leftoversCleared(name)
+            _ = u.uninstalled(name, leftBehind: 5_500_000_000)
             _ = u.otherVolume; _ = u.readOnly; _ = u.link(to: nil); _ = u.link(to: "/Applications/Figma.app")
             _ = u.needsAdmin; _ = u.notInApplications; _ = u.nested(in: "Xcode"); _ = u.gone; _ = u.changed; _ = u.sensitive
         }
         let all = captured.flatMap(\.options)
-        #expect(all.count > 60)
+        #expect(all.count > 80)
+        // Honest about the data: "stays" exactly when it isn't ticked.
+        for line in Lines.capturing({ _ = Voice.Uninstall.summary("X", ticked: 1, data: 5_000_000_000, dataTicked: false) }).flatMap(\.options) {
+            #expect(line.contains("stay"), "\(line)")
+        }
+        for line in Lines.capturing({ _ = Voice.Uninstall.summary("X", ticked: 1, data: 0, dataTicked: true) }).flatMap(\.options) {
+            #expect(line.contains("data") && !line.contains("stay"), "\(line)")
+        }
+        for line in Lines.capturing({ _ = Voice.Uninstall.leftoversOut("X", count: 2); _ = Voice.Uninstall.leftoversCleared("X") }).flatMap(\.options) {
+            #expect(!line.lowercased().contains("uninstall"), "\(line)")
+        }
         for line in all { #expect(line.count <= Voice.bubbleLimit, "\(line.count): \(line)") }
         #expect(Voice.Quip.projects.count <= 120)
     }

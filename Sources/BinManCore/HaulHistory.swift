@@ -13,19 +13,30 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
         public let app: String
         public let bundleID: String
         public let role: UninstallTag.Role
+        /// A leftovers-only tidy (the app stayed installed). Absent for an uninstall.
+        public let leftoversOnly: Bool?
+        /// On the app's item: its data the user didn't tick, still in their Library.
+        public let leftBehind: [String]?
+        public let leftBehindBytes: Int64?
 
-        public init(group: String, app: String, bundleID: String, role: UninstallTag.Role) {
+        public init(group: String, app: String, bundleID: String, role: UninstallTag.Role, leftoversOnly: Bool? = nil,
+                    leftBehind: [String]? = nil, leftBehindBytes: Int64? = nil) {
             self.group = group
             self.app = app
             self.bundleID = bundleID
             self.role = role
+            self.leftoversOnly = leftoversOnly
+            self.leftBehind = leftBehind
+            self.leftBehindBytes = leftBehindBytes
         }
 
         public init(_ tag: UninstallTag) {
-            self.init(group: tag.group, app: tag.app, bundleID: tag.bundleID, role: tag.role)
+            self.init(group: tag.group, app: tag.app, bundleID: tag.bundleID, role: tag.role, leftoversOnly: tag.leftoversOnly,
+                      leftBehind: tag.leftBehind, leftBehindBytes: tag.leftBehindBytes)
         }
 
-        public var title: String { "Uninstall \(app)" }
+        public var isLeftoversOnly: Bool { leftoversOnly == true }
+        public var title: String { UninstallTag.title(app: app, leftoversOnly: isLeftoversOnly) }
     }
 
     public struct Item: Codable, Sendable, Equatable {
@@ -74,6 +85,12 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
     public var itemCount: Int { items.count }
 
     /// The uninstalls in this haul: (group id, app name, its items), in the order they appear.
+    /// The data an uninstall left behind on purpose (recorded on its app's item).
+    public func leftBehind(group: String) -> (paths: [String], bytes: Int64) {
+        let app = items.first { $0.uninstall?.group == group && $0.uninstall?.role == .app }?.uninstall
+        return (app?.leftBehind ?? [], app?.leftBehindBytes ?? 0)
+    }
+
     public var uninstalls: [(group: String, app: String, items: [Item])] {
         var order: [String] = []
         var byGroup: [String: [Item]] = [:]

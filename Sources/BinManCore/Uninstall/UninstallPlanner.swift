@@ -30,9 +30,21 @@ public enum LeftoverKind: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// "Keep its settings" leaves these: where an app keeps what you'd want back on reinstalling
-    /// (a sandboxed app keeps its settings inside its container).
-    public var isSettings: Bool { [.applicationSupport, .preferences, .containers, .groupContainers].contains(self) }
+    /// What the user made or set up in the app: documents, databases, libraries, scripts. Never
+    /// ticked without a deliberate act ("Also remove its data", or a tick by hand), however
+    /// confidently it matched: Docker's container is the user's images and volumes.
+    public var isData: Bool { [.applicationSupport, .containers, .groupContainers, .scripts].contains(self) }
+
+    /// Ticked by default when confidently matched, for an uninstall: what the app makes for itself
+    /// and remakes (caches, logs, saved windows, crash reports, web data), its preferences (small,
+    /// and an uninstalled app doesn't need them), and its own launch agents (they'd start a missing
+    /// program).
+    public var tickedOnUninstall: Bool { !isData }
+
+    /// Ticked by default in a leftovers-only tidy (the app stays installed and in use): only what
+    /// it remakes by itself. Its preferences and launch agents stay unticked: clearing them resets
+    /// or breaks an app that's still there.
+    public var tickedWhenAppStays: Bool { [.caches, .logs, .savedState, .crashReports, .webData].contains(self) }
 
     init(_ place: AppLeftovers.Place) {
         switch place {
@@ -113,6 +125,16 @@ public struct UninstallPlan: Sendable {
     }
 
     public var confident: [Leftover] { items.filter { $0.confidence == .confident } }
+
+    /// What's ticked when the card opens: confident matches of the kinds that default on.
+    /// `appStays`: the leftovers-only tidy of an app Bin Man can't move.
+    public func defaultTicks(appStays: Bool) -> Set<String> {
+        Set(items.filter { $0.confidence == .confident && (appStays ? $0.kind.tickedWhenAppStays : $0.kind.tickedOnUninstall) }.map(\.path))
+    }
+
+    /// "Its data": what "Also remove its data" ticks (the confident ones) and what stays otherwise.
+    public var data: [Leftover] { items.filter(\.kind.isData) }
+    public var dataBytes: Int64 { data.reduce(0) { $0 + $1.bytes } }
     public var sensitiveLeftAlone: [LeftAlone] { leftAlone.filter { !$0.shared } }
 
     /// The ids and group names whose containers belong to this app, recorded with each kerb item
@@ -187,7 +209,9 @@ public struct UninstallPlanner: Sendable {
     public func plan(for app: AppBundleInfo, measure: Bool = true, now: Date = Date()) -> UninstallPlan {
         let installed = AppLeftovers.installed(appFolders: appFolders, commandFolders: [])
         // Everyone else: other bundles, by canonical path. Another copy of the same app counts.
-        let others = installed.apps.filter { !PathPolicy.samePath($0.path, app.path) }
+        // (A vendor folder is seen from its root and on its own, so the same app can be indexed twice.)
+        var seenPaths = Set<String>()
+        let others = installed.apps.filter { !PathPolicy.samePath($0.path, app.path) && seenPaths.insert($0.path.lowercased()).inserted }
         let ownIDs = Self.ownIDs(app, others: others)
         let otherIDs = others.compactMap { $0.bundleID?.lowercased() }
         let sameAppElsewhere = others.filter { $0.bundleID?.lowercased() == app.bundleID.lowercased() }
@@ -206,7 +230,9 @@ public struct UninstallPlanner: Sendable {
         if !app.signing.appGroups.isEmpty {
             for other in others {
                 for group in signing.signing(ofBundleAt: other.path).appGroups {
-                    groupUsers[group.lowercased(), default: []].append(Self.name(other))
+                    if groupUsers[group.lowercased()]?.contains(Self.name(other)) != true {
+                        groupUsers[group.lowercased(), default: []].append(Self.name(other))
+                    }
                 }
             }
         }

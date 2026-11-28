@@ -127,7 +127,7 @@ enum SmokeFixture {
         try app("binman-e2e-Gadget Pro.app", id: "com.example.gadget.pro", display: "Gadget Pro")
         try app("binman-e2e-Fake Apple.app", id: "com.apple.e2e-fake")
         try app("binman-e2e-Me.app", id: "uk.co.stevenmckinnon.binman.e2e")
-        try app("binman-e2e-Locked.app", id: "com.example.locked")
+        try app("binman-e2e-Locked.app", id: "com.example.locked", display: "Locked")
         try app("binman-e2e-Kept.app", id: "com.example.kept")
         // A folder with an app's name, full of someone's documents.
         try fm.createDirectory(at: apps.appendingPathComponent("binman-e2e-Docs.app"), withIntermediateDirectories: true)
@@ -149,5 +149,9 @@ enum SmokeFixture {
         try library("Application Support/Gadget/notes.db", kb: 200)               // name only: possible
         try library("Application Support/com.example/shared.db", kb: 50)          // the maker's: shared with Gadget Pro
         try library("Caches/com.example.gadget.pro/cache.db", kb: 300)            // Gadget Pro's, not Gadget's
+        // Locked's (made unwritable by the run: the leftovers-only tidy).
+        try library("Caches/com.example.locked/cache.db", kb: 400)
+        try library("Preferences/com.example.locked.plist", kb: 4)
+        try library("Application Support/com.example.locked/library.db", kb: 120)
     }
 }

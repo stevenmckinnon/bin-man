@@ -1580,12 +1580,6 @@ extension Voice {
                  "Shared stuff stays put. Other apps still use it."])
         }
 
-        public static var keptSettings: String {
-            say(["Keeping its settings. Handy if you put it back on later.",
-                 "Settings stay. Reinstall and it'll be just as you left it.",
-                 "Leaving its settings and support files. Safe as houses."])
-        }
-
         public static func putOut(_ app: String, count: Int) -> String {
             say(["\(app)'s on the kerb with \(count) of its bits. Goes when the lorry comes.",
                  "Out it goes: \(app), boxed up in its crate. Nothing's moved yet.",
@@ -1607,6 +1601,55 @@ extension Voice {
         public static var notNow: String {
             say(["Righto, it stays.", "Fair enough. Another day.", "No bother. It's going nowhere."])
         }
+
+        /// What's ticked, honestly: the app and its crumbs, and its data only if it's ticked too.
+        /// `data`: its data that stays (unticked). `dataTicked`: some of its data is ticked.
+        public static func summary(_ app: String, ticked: Int64, data: Int64, dataTicked: Bool) -> String {
+            if data > 0, dataTicked {
+                return say(["\(ticked.bytesString) of \(app), some of its data too. The rest, \(data.bytesString), stays.",
+                            "\(app), its crumbs and part of its data: \(ticked.bytesString). \(data.bytesString) of it stays."])
+            }
+            if dataTicked {
+                return say(["\(app) and all of it, its data too: \(ticked.bytesString).",
+                            "Everything of \(app), data and all. \(ticked.bytesString).",
+                            "The lot: \(app), its crumbs and its data. \(ticked.bytesString)."])
+            }
+            if data > 0 {
+                return say(["That's \(app) and its crumbs, \(ticked.bytesString). Its data, \(data.bytesString), stays unless you say.",
+                            "\(app) and its crumbs: \(ticked.bytesString). Its data (\(data.bytesString)) stays put unless you tick it.",
+                            "\(ticked.bytesString) of \(app) and its crumbs. What you made in it, \(data.bytesString), stays."])
+            }
+            return say(["That's \(app) and its crumbs, \(ticked.bytesString).",
+                        "\(app) and its bits: \(ticked.bytesString).",
+                        "\(ticked.bytesString), \(app) and what it left lying about."])
+        }
+
+        /// The leftovers-only tidy: an app he can't move himself.
+        public static func cantMove(_ app: String) -> String {
+            say(["I can't move \(app) myself: macOS wants an admin. I can clear what it's left in your Library.",
+                 "\(app) needs an admin to move, so that's Finder's job. I can tidy what it's left about.",
+                 "Can't shift \(app) myself. Its crumbs in your Library, though, I can do."])
+        }
+
+        public static func leftoversOut(_ app: String, count: Int) -> String {
+            say(["\(count) bit\(count == 1 ? "" : "s") of \(app) on the kerb. The app stays; Finder can bin that.",
+                 "\(app)'s crumbs are out. The app itself stays installed.",
+                 "Out they go: \(app)'s leftovers. The app's not going anywhere."])
+        }
+
+        public static func leftoversCleared(_ app: String) -> String {
+            say(["Cleared what \(app) left lying about. The app's still installed.",
+                 "\(app)'s crumbs, gone to the skip. The app's where it was.",
+                 "Tidied up after \(app). It'll start fresh next time."])
+        }
+
+        public static func uninstalled(_ app: String, leftBehind: Int64) -> String {
+            guard leftBehind > 0 else { return uninstalled(app) }
+            return say(["\(app)'s gone to the skip. Its data, \(leftBehind.bytesString), is still in your Library.",
+                        "That's \(app) uninstalled. You kept its data (\(leftBehind.bytesString)); it's where it was.",
+                        "\(app)'s off the round. Its data stayed behind, \(leftBehind.bytesString), safe and sound."])
+        }
+
 
         public static var oneAtATime: String {
             say(["One app at a time, please. Let's do this one first.",

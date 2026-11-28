@@ -82,10 +82,21 @@ final class KerbModel {
 
     /// An app and the leftovers the user ticked, as one group. Returns the outcome.
     @discardableResult
-    func putOutUninstall(_ plan: UninstallPlan, leftovers: [Leftover]) -> KerbAddOutcome {
+    func putOutUninstall(_ plan: UninstallPlan, leftovers: [Leftover], leftBehind: [Leftover] = []) -> KerbAddOutcome {
         guard !isCollecting else { return .refused("The lorry's already loading.") }
         let outcome = kerb.putOutUninstall(app: ApprovedApp(plan.app), name: plan.app.name, appBytes: plan.appBytes,
-                                           leftovers: leftovers, owners: plan.owners, apps: appPolicy, policy: policy).outcome
+                                           leftovers: leftovers, owners: plan.owners, leftBehind: leftBehind,
+                                           apps: appPolicy, policy: policy).outcome
+        if outcome.added { save() }
+        return outcome
+    }
+
+    /// The leftovers-only tidy of an app Bin Man can't move: only its ticked leftovers.
+    @discardableResult
+    func putOutLeftovers(_ plan: UninstallPlan, leftovers: [Leftover]) -> KerbAddOutcome {
+        guard !isCollecting else { return .refused("The lorry's already loading.") }
+        let outcome = kerb.putOutLeftovers(app: plan.app, leftovers: leftovers, owners: plan.owners,
+                                           apps: appPolicy, policy: policy).outcome
         if outcome.added { save() }
         return outcome
     }

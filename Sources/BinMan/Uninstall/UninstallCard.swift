@@ -28,6 +28,7 @@ struct UninstallCard: View {
                 case .refused(let refusal):
                     refusedBox(refusal)
                 case .ready:
+                    if session.appStays { appStaysBox }
                     if session.isRunning { runningBanner }
                     contents
                 }
@@ -40,7 +41,7 @@ struct UninstallCard: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onExitCommand { model.dismissUninstall() }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Uninstall \(session.appName)")
+        .accessibilityLabel(session.appStays ? "Leftovers of \(session.appName)" : "Uninstall \(session.appName)")
     }
 
     // MARK: Header: him and his line
@@ -127,10 +128,38 @@ struct UninstallCard: View {
         .accessibilityLabel("Not uninstalled: \(refusal.reason)")
     }
 
+    /// The leftovers-only tidy: why the app stays, what clearing does, and Finder for the app.
+    private var appStaysBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text("I can't move this one myself: macOS wants an administrator for that. I can clear what it's left in your Library, and you can drag the app to the Trash in Finder.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "lock.shield")
+            }
+            HStack {
+                Text("The app stays installed. Clearing these resets it to fresh.")
+                    .font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Show in Finder") {
+                    if let path = session.plan?.app.path { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                }
+                .help("Show the app in Finder, to drag it to the Trash yourself")
+                .accessibilityLabel("Show \(session.appName) in Finder")
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+    }
+
     private var runningBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
             Text(session.quitting == .asking ? "Asked \(session.appName) to quit…"
+                 : session.appStays ? "\(session.appName) is open. It has to quit before its files can go."
                  : "\(session.appName) is open. It has to quit before it can go on the kerb.")
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -147,40 +176,89 @@ struct UninstallCard: View {
     @ViewBuilder
     private var contents: some View {
         let groups = session.groups
+        let data = session.dataGroups
         let leftAlone = session.plan?.leftAlone ?? []
-        if groups.isEmpty && leftAlone.isEmpty {
-            Text("Nothing of it anywhere else in your Library. Just the app.")
+        if groups.isEmpty && data.isEmpty && leftAlone.isEmpty {
+            Text(session.appStays ? "It's left nothing in your Library. Just the app, which Finder can bin."
+                 : "Nothing of it anywhere else in your Library. Just the app.")
                 .foregroundStyle(.secondary)
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(groups, id: \.kind) { group in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(group.kind.title).font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(group.items.reduce(Int64(0)) { $0 + $1.bytes }.sizeLabel)
-                                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
-                            ForEach(group.items) { item in row(item) }
-                        }
-                    }
+                    ForEach(groups, id: \.kind) { group in kindSection(group) }
+                    if !data.isEmpty { dataSection(data) }
                     if !leftAlone.isEmpty { leftAloneSection(leftAlone) }
                 }
                 .padding(.trailing, 6)
             }
             // A sheet sizes itself to its content, and a scroll view has no height of its own:
             // ask for what the rows need, up to a limit, then scroll.
-            .frame(height: min(330, estimatedHeight(groups: groups, leftAlone: leftAlone)))
+            .frame(height: min(300, estimatedHeight(groups: groups, data: data, leftAlone: leftAlone)))
+            // The data switch never scrolls out of sight: whether the data goes is the big decision.
+            if !data.isEmpty { dataControl }
         }
     }
 
-    private func estimatedHeight(groups: [(kind: LeftoverKind, items: [Leftover])], leftAlone: [LeftAlone]) -> Double {
+    private var dataControl: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Its data: \(session.dataBytes.sizeLabel)").font(.callout.weight(.semibold))
+                Text(session.removesData ? "Going too. It can still be put back from the Trash."
+                     : "Stays where it is unless you say: what you made or set up in it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            if session.dataItems.contains(where: { $0.confidence == .confident }) {
+                Toggle("Also remove its data", isOn: Binding(get: { session.removesData }, set: { session.setRemovesData($0) }))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Tick the data that's clearly this app's. Name-only matches stay as they are.")
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func kindSection(_ group: (kind: LeftoverKind, items: [Leftover])) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(group.kind.title).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(group.items.reduce(Int64(0)) { $0 + $1.bytes }.sizeLabel)
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(group.items) { item in row(item) }
+        }
+    }
+
+    /// What the user made or set up in the app: its own heading, its total, and the one switch.
+    private func dataSection(_ data: [(kind: LeftoverKind, items: [Leftover])]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Its data: what you made or set up in it").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(session.dataBytes.sizeLabel).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(data, id: \.kind) { group in
+                Text(group.kind.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 2)
+                ForEach(group.items) { item in row(item) }
+            }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func estimatedHeight(groups: [(kind: LeftoverKind, items: [Leftover])], data: [(kind: LeftoverKind, items: [Leftover])],
+                                 leftAlone: [LeftAlone]) -> Double {
         let rows = groups.reduce(0.0) { $0 + 24 + Double($1.items.count) * 38 } + Double(max(0, groups.count - 1)) * 10
+        let dataHeight = data.isEmpty ? 0 : 44 + data.reduce(0.0) { $0 + 20 + Double($1.items.count) * 38 }
         let left = leftAlone.isEmpty ? 0 : 30 + Double(leftAlone.count) * 40 + (leftAlone.contains { !$0.shared } ? 18 : 0)
-        return rows + left + 8
+        return rows + dataHeight + left + 8
     }
 
     private func row(_ item: Leftover) -> some View {
@@ -252,26 +330,27 @@ struct UninstallCard: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            if session.phase == .ready, session.plan?.items.contains(where: \.kind.isSettings) == true {
-                Toggle("Keep its settings", isOn: Binding(get: { session.keptSettings }, set: { _ in session.toggleKeepSettings() }))
-                    .toggleStyle(.checkbox)
-                    .help("Leave its preferences, Application Support and containers, for if you put it back on later")
+            if session.phase == .ready, !session.dataLeftBehind.isEmpty, !session.dataItems.isEmpty {
+                Text("Its data stays: \(session.dataLeftBehind.reduce(Int64(0)) { $0 + $1.bytes }.sizeLabel)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel("Its data stays: \(session.dataLeftBehind.reduce(Int64(0)) { $0 + $1.bytes }.sizeLabel)")
             }
             Spacer()
             if session.phase == .ready {
-                Text("Total \(session.total.sizeLabel)")
+                Text("\(session.appStays ? "Clearing" : "Total") \(session.total.sizeLabel)")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Total: \(session.total.sizeLabel)")
+                    .accessibilityLabel("\(session.appStays ? "Clearing" : "Total"): \(session.total.sizeLabel)")
             }
             if case .ready = session.phase {
                 Button("Not now") { model.dismissUninstall() }
                     .keyboardShortcut(.cancelAction)
-                Button("Put it all on the kerb") { model.putOutUninstall() }
+                Button(session.appStays ? "Put its leftovers on the kerb" : "Put it on the kerb") { model.putOutUninstall() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(session.isRunning || model.isBinning)
-                    .help("The app and what's ticked go on the kerb as one group. Nothing moves until collection, and it can all be put back.")
+                    .disabled(session.isRunning || model.isBinning || (session.appStays && session.ticked.isEmpty))
+                    .help(session.appStays ? "What's ticked goes on the kerb as one group. The app stays installed."
+                          : "The app and what's ticked go on the kerb as one group. Nothing moves until collection, and it can all be put back.")
             } else {
                 Button(isRefused ? "OK" : "Cancel") { model.dismissUninstall() }
                     .keyboardShortcut(isRefused ? .defaultAction : .cancelAction)

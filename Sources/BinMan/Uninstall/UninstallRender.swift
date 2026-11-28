@@ -18,9 +18,9 @@ enum UninstallRender {
         return false
     }
 
-    static func samplePlan(items: Bool = true) -> UninstallPlan {
+    static func samplePlan(items: Bool = true, name: String = "Figma") -> UninstallPlan {
         let home = AppPaths.home.path
-        let app = AppBundleInfo(path: "/Applications/Figma.app", bundleID: "com.figma.Desktop", name: "Figma", version: "125.4.9",
+        let app = AppBundleInfo(path: "/Applications/\(name).app", bundleID: "com.figma.Desktop", name: name, version: "125.4.9",
                                 executable: "Figma", signing: AppSigning(teamID: "T8RA8NE3B7"), device: 1, inode: 1,
                                 innerBundleIDs: [], names: ["Figma"])
         func l(_ p: String, _ k: LeftoverKind, _ c: Leftover.Confidence, _ e: String, _ b: Int64) -> Leftover {
@@ -29,6 +29,7 @@ enum UninstallRender {
         let list: [Leftover] = items ? [
             l("Application Support/Figma", .applicationSupport, .possible, "it has the app's name", 1_200_000_000),
             l("Application Support/com.figma.Desktop", .applicationSupport, .confident, "named after its bundle id (com.figma.Desktop)", 84_000_000),
+            l("Containers/com.figma.Desktop", .containers, .confident, "named after its bundle id (com.figma.Desktop)", 5_500_000_000),
             l("Caches/com.figma.Desktop", .caches, .confident, "named after its bundle id (com.figma.Desktop)", 210_000_000),
             l("Caches/com.figma.Desktop.ShipIt", .caches, .confident, "named after its bundle id (com.figma.Desktop)", 96_000_000),
             l("Preferences/com.figma.Desktop.plist", .preferences, .confident, "named after its bundle id (com.figma.Desktop)", 8_192),
@@ -52,7 +53,8 @@ enum UninstallRender {
             return s
         }
         let found = ready()
-        let kept = ready(); kept.toggleKeepSettings()
+        let kept = ready(); kept.setRemovesData(true)
+        let stays = UninstallSession(url: URL(fileURLWithPath: "/Applications/Keka.app")); stays.show(samplePlan(name: "Keka"), appStays: true)
         let running = ready(); running.setRunning([501]); running.setQuitting(.asking)
         let open = ready(); open.setRunning([501])
         let only = UninstallSession(url: URL(fileURLWithPath: "/Applications/Calculator Pro.app")); only.show(samplePlan(items: false))
@@ -62,14 +64,14 @@ enum UninstallRender {
         }
         let refusals: [UninstallSession] = [
             refused("Safari", .apple), refused("Bin Man", .binMan), refused("Kept", .kept("Kept")),
-            refused("Folder", .notABundle), refused("Installer", .otherVolume), refused("Locked", .needsAdmin),
+            refused("Folder", .notABundle), refused("Installer", .otherVolume), refused("Disk Image", .readOnly),
             refused("Link", .link("/Users/me/Apps/Real.app")), refused("Simulator", .nested("Xcode")),
             refused("Elsewhere", .notInApplications), refused("Gone", .gone),
         ]
         func card(_ s: UninstallSession) -> some View { UninstallCard(session: s).environment(model).fixedSize() }
         for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
             let sheet = HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 16) { card(found); card(kept) }
+                VStack(alignment: .leading, spacing: 16) { card(found); card(kept); card(stays) }
                 VStack(alignment: .leading, spacing: 16) { card(open); card(running); card(only); card(looking) }
                 VStack(alignment: .leading, spacing: 16) { ForEach(refusals.prefix(5)) { card($0) } }
                 VStack(alignment: .leading, spacing: 16) { ForEach(refusals.dropFirst(5)) { card($0) } }

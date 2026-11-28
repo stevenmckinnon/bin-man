@@ -27,14 +27,15 @@ final class UninstallSession: Identifiable {
     let url: URL
     private(set) var phase: Phase = .looking
     private(set) var plan: UninstallPlan?
+    /// The app needs an administrator to move, so this is a leftovers-only tidy: the app stays.
+    private(set) var appStays = false
     /// Paths of the leftovers ticked.
-    var ticked: Set<String> = []
+    private(set) var ticked: Set<String> = []
     /// Processes running from inside the app (the app's own first).
     private(set) var running: [Int32] = []
     private(set) var quitting: Quitting = .idle
     /// His line at the top of the card.
     var line: String = ""
-    private(set) var keptSettings = false
 
     init(url: URL) {
         self.url = url
@@ -45,13 +46,27 @@ final class UninstallSession: Identifiable {
 
     var tickedLeftovers: [Leftover] { plan?.items.filter { ticked.contains($0.path) } ?? [] }
 
-    /// The app and everything ticked.
-    var total: Int64 { (plan?.appBytes ?? 0) + tickedLeftovers.reduce(0) { $0 + $1.bytes } }
+    /// What's going: the app (unless it stays) and everything ticked.
+    var total: Int64 { (appStays ? 0 : plan?.appBytes ?? 0) + tickedLeftovers.reduce(0) { $0 + $1.bytes } }
 
-    /// Offered leftovers grouped by kind, in the card's order.
-    var groups: [(kind: LeftoverKind, items: [Leftover])] {
+    /// Its data, and how much of it stays (unticked).
+    var dataItems: [Leftover] { plan?.data ?? [] }
+    var dataBytes: Int64 { plan?.dataBytes ?? 0 }
+    var dataLeftBehind: [Leftover] { dataItems.filter { !ticked.contains($0.path) } }
+    /// "Also remove its data": every confident data item ticked.
+    var removesData: Bool {
+        let confident = dataItems.filter { $0.confidence == .confident }
+        return !confident.isEmpty && confident.allSatisfy { ticked.contains($0.path) }
+    }
+
+    /// Everything but its data, grouped by kind, in the card's order.
+    var groups: [(kind: LeftoverKind, items: [Leftover])] { grouped { !$0.isData } }
+    /// Its data, grouped by kind, under its own heading.
+    var dataGroups: [(kind: LeftoverKind, items: [Leftover])] { grouped(\.isData) }
+
+    private func grouped(_ include: (LeftoverKind) -> Bool) -> [(kind: LeftoverKind, items: [Leftover])] {
         guard let plan else { return [] }
-        return LeftoverKind.allCases.compactMap { kind in
+        return LeftoverKind.allCases.filter(include).compactMap { kind in
             let mine = plan.items.filter { $0.kind == kind }
             return mine.isEmpty ? nil : (kind, mine)
         }
@@ -64,16 +79,26 @@ final class UninstallSession: Identifiable {
         line = refusal.line
     }
 
-    func show(_ plan: UninstallPlan) {
+    func show(_ plan: UninstallPlan, appStays: Bool = false) {
         self.plan = plan
-        ticked = Set(plan.confident.map(\.path))
+        self.appStays = appStays
+        ticked = plan.defaultTicks(appStays: appStays)
         phase = .ready
-        let count = plan.items.count
-        if count == 0 {
+        if appStays {
+            line = Voice.Uninstall.cantMove(plan.app.name)
+        } else if plan.items.isEmpty {
             line = Voice.Uninstall.appOnly(plan.app.name)
         } else {
-            line = Voice.Uninstall.foundLot(plan.app.name, count: count, bytes: plan.appBytes + plan.items.reduce(0) { $0 + $1.bytes })
+            sayWhatsTicked()
         }
+    }
+
+    /// His line always matches what's ticked: never implies the data goes when it doesn't.
+    private func sayWhatsTicked() {
+        guard let plan, !appStays, !plan.items.isEmpty else { return }
+        let left = dataLeftBehind.reduce(Int64(0)) { $0 + $1.bytes }
+        line = Voice.Uninstall.summary(plan.app.name, ticked: total, data: left,
+                                       dataTicked: dataItems.contains { ticked.contains($0.path) })
     }
 
     func setRunning(_ pids: [Int32]) {
@@ -98,21 +123,17 @@ final class UninstallSession: Identifiable {
         }
     }
 
-    /// "Keep its settings": untick (or tick again) everything that holds settings.
-    func toggleKeepSettings() {
-        guard let plan else { return }
-        keptSettings.toggle()
-        let settings = plan.items.filter(\.kind.isSettings)
-        if keptSettings {
-            ticked.subtract(settings.map(\.path))
-            line = Voice.Uninstall.keptSettings
-        } else {
-            ticked.formUnion(settings.filter { $0.confidence == .confident }.map(\.path))
-        }
+    /// "Also remove its data": ticks (or unticks) the confident data items. Name-only matches stay
+    /// as they are: those are ticked by hand or not at all.
+    func setRemovesData(_ on: Bool) {
+        let confident = dataItems.filter { $0.confidence == .confident }.map(\.path)
+        if on { ticked.formUnion(confident) } else { ticked.subtract(confident) }
+        sayWhatsTicked()
     }
 
     func toggle(_ path: String) {
         if ticked.contains(path) { ticked.remove(path) } else { ticked.insert(path) }
+        sayWhatsTicked()
     }
 }
 
@@ -142,11 +163,12 @@ extension BinManModel {
         let apps = kerb.appPolicy, policy = kerb.policy, signing = kerb.signing
         let folders = UninstallPlanner.appFolders(roots: kerb.appRoots)
         Task { [weak self] in
-            let result: Result<UninstallPlan, UninstallRefusal> = await Task.detached(priority: .userInitiated) {
-                switch apps.check(url) {
+            let result: Result<(UninstallPlan, Bool), UninstallRefusal> = await Task.detached(priority: .userInitiated) {
+                // An app that passes everything but "you may move it" gets the leftovers-only tidy.
+                switch apps.inspect(url) {
                 case .failure(let refusal): return .failure(refusal)
-                case .success(let info):
-                    return .success(UninstallPlanner(policy: policy, appFolders: folders, signing: signing).plan(for: info))
+                case .success(let found):
+                    return .success((UninstallPlanner(policy: policy, appFolders: folders, signing: signing).plan(for: found.info), !found.movable))
                 }
             }.value
             guard let self, self.uninstall?.id == session.id else { return }
@@ -154,8 +176,8 @@ extension BinManModel {
             case .failure(let refusal):
                 session.refuse(refusal)
                 self.speech = refusal.line
-            case .success(let plan):
-                session.show(plan)
+            case .success(let (plan, appStays)):
+                session.show(plan, appStays: appStays)
                 if self.kerb.isOut(plan.app.url) { session.line = "\(plan.app.name)'s already on the kerb." }
                 self.speech = session.line
                 self.watchRunning(session)
@@ -203,11 +225,15 @@ extension BinManModel {
         session.setRunning(pids)
         guard pids.isEmpty else { return }
         let leftovers = session.tickedLeftovers
-        switch kerb.putOutUninstall(plan, leftovers: leftovers) {
+        if session.appStays && leftovers.isEmpty { session.line = "Nothing ticked. Tick what you'd like cleared."; return }
+        let outcome = session.appStays ? kerb.putOutLeftovers(plan, leftovers: leftovers)
+            : kerb.putOutUninstall(plan, leftovers: leftovers, leftBehind: session.dataLeftBehind)
+        switch outcome {
         case .added:
             sounds.play(.snip)
             act(.whistling, for: 2.6)
-            speech = Voice.Uninstall.putOut(plan.app.name, count: leftovers.count)
+            speech = session.appStays ? Voice.Uninstall.leftoversOut(plan.app.name, count: leftovers.count)
+                : Voice.Uninstall.putOut(plan.app.name, count: leftovers.count)
             uninstall = nil
         case .alreadyOut:
             session.line = "\(plan.app.name)'s already on the kerb."

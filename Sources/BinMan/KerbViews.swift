@@ -345,6 +345,7 @@ private struct HaulRow: View {
     let restorable: Bool
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -360,27 +361,6 @@ private struct HaulRow: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                ForEach(haul.uninstalls, id: \.group) { group in
-                    HStack(spacing: 6) {
-                        Image(systemName: "shippingbox").foregroundStyle(.secondary)
-                        let bytes = group.items.reduce(Int64(0)) { $0 + $1.bytes }
-                        let back = group.items.allSatisfy(\.restored)
-                        Text("Uninstall \(group.app) · \(group.items.count) item\(group.items.count == 1 ? "" : "s") · \(bytes.bytesString)\(back ? " · put back" : "")")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if restorable, !back {
-                            Button("Put back") { Task { await model.putBack(haul.id, group: group.group) } }
-                                .buttonStyle(.link)
-                                .font(.caption)
-                                .disabled(model.kerb.isPuttingBack || model.isBinning)
-                                .help("Put \(group.app) back in its Applications folder, and its files where they were")
-                                .accessibilityLabel("Put \(group.app) back")
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                }
             }
             Spacer()
             if restorable {
@@ -399,6 +379,49 @@ private struct HaulRow: View {
                 }
                 .buttonStyle(.link)
             }
+        }
+        // Uninstalls and leftovers in this haul, full width under it.
+        VStack(alignment: .leading, spacing: 2) {
+                ForEach(haul.uninstalls, id: \.group) { group in
+                    HStack(spacing: 6) {
+                        Image(systemName: "shippingbox").foregroundStyle(.secondary)
+                        let bytes = group.items.reduce(Int64(0)) { $0 + $1.bytes }
+                        let back = group.items.allSatisfy(\.restored)
+                        let title = UninstallTag.title(app: group.app, leftoversOnly: group.items.first?.uninstall?.isLeftoversOnly == true)
+                        Text("\(title) · \(group.items.count) item\(group.items.count == 1 ? "" : "s") · \(bytes.bytesString)\(back ? " · put back" : "")")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if restorable, !back {
+                            Button("Put back") { Task { await model.putBack(haul.id, group: group.group) } }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(model.kerb.isPuttingBack || model.isBinning)
+                                .help("Put it back: the app (if it went) in its Applications folder, and its files where they were")
+                                .accessibilityLabel("Put \(group.app) back")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    // What the user kept: still in their Library, one click from Finder.
+                    let left = haul.leftBehind(group: group.group)
+                    if !left.paths.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Left behind: its data, \(left.bytes.bytesString), in your Library")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Button("Show in Finder") {
+                                let urls = left.paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+                                if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .help(left.paths.joined(separator: "\n"))
+                            .accessibilityLabel("Show what \(group.app) left behind in Finder")
+                        }
+                        .padding(.leading, 22)
+                    }
+                }
+        }
         }
         .padding(.vertical, 2)
     }

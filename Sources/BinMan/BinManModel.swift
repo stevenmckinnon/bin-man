@@ -482,8 +482,13 @@ final class BinManModel {
         } else if failures > 0 {
             speech = Voice.collectedPartly(freed, failures: failures)
             worried = true
-        } else if let app = summary.collected.first(where: { $0.uninstall?.role == .app })?.uninstall?.app, milestone == nil {
-            speech = Voice.Uninstall.uninstalled(app)
+        } else if let tag = summary.collected.first(where: { $0.uninstall?.role == .app })?.uninstall, milestone == nil {
+            speech = Voice.Uninstall.uninstalled(tag.app, leftBehind: tag.leftBehindBytes ?? 0)
+            celebrate()
+            if trigger == .manual { offer(.collected) }
+        } else if let tag = summary.collected.first(where: { $0.uninstall?.isLeftoversOnly == true })?.uninstall, milestone == nil,
+                  summary.collected.allSatisfy({ $0.uninstall != nil }) {
+            speech = Voice.Uninstall.leftoversCleared(tag.app)
             celebrate()
             if trigger == .manual { offer(.collected) }
         } else {

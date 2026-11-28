@@ -261,7 +261,7 @@ final class UISmoke {
         let finished = await SmokeKit.wait(30) { !self.model.isScanning && !self.model.results.isEmpty }
         check(finished, "the scan finished")
         let caches = model.results.first { $0.id == "caches" }
-        check((caches?.items.count ?? 0) == 6, "caches bin found the 6 fixture caches (got \(caches?.items.count ?? -1))")
+        check((caches?.items.count ?? 0) == 7, "caches bin found the 7 fixture caches (got \(caches?.items.count ?? -1))")
         let home = AppPaths.home.path
         let everything = model.results.flatMap(\.items)
         check(everything.allSatisfy { $0.url.path.hasPrefix(home + "/") }, "every item is inside the stand-in home")
@@ -686,10 +686,6 @@ final class UISmoke {
                            .link(PathPolicy.realPath(appsRoot.appendingPathComponent(SmokeFixture.gadget).path)), "a link to an app")
         await refusalCheck(AppPaths.home.appendingPathComponent("Desktop/e2e/binman-e2e-Stray.app"), .notInApplications, "an app outside Applications")
         await refusalCheck(appsRoot.appendingPathComponent("binman-e2e-Gone.app"), .gone, "an app that isn't there")
-        let locked = appsRoot.appendingPathComponent("binman-e2e-Locked.app")
-        chmod(locked.path, 0o555)
-        await refusalCheck(locked, .needsAdmin, "an app that needs an administrator to move")
-        chmod(locked.path, 0o755)
         let kept = appsRoot.appendingPathComponent("binman-e2e-Kept.app")
         model.keepFromSettings(kept)
         await refusalCheck(kept, .kept("binman-e2e-Kept"), "a kept app")
@@ -709,7 +705,12 @@ final class UISmoke {
         check(session.appName == "Gadget", "the card is for Gadget (\(session.appName))")
         let names = Set(plan.items.map(\.name))
         check(names.isSuperset(of: ["com.example.gadget", "com.example.gadget.plist", "com.example.gadget.savedState"]), "it found Gadget's things by bundle id (\(names.sorted()))")
-        check(plan.items.first { $0.name == "com.example.gadget" && $0.kind == .containers }?.confidence == .confident, "its container, confidently")
+        let container = plan.items.first { $0.name == "com.example.gadget" && $0.kind == .containers }
+        check(container?.confidence == .confident, "its container, confidently")
+        check(container.map { !session.ticked.contains($0.path) } == true, "but its data (the container) is unticked by default")
+        check(plan.items.filter { !$0.kind.isData && $0.confidence == .confident }.allSatisfy { session.ticked.contains($0.path) },
+              "its caches, preferences and saved state are ticked")
+        check(hasText("Its data: what you made or set up in it", in: sheet), "its data has its own heading")
         check(plan.items.first { $0.name == "Gadget" }?.confidence == .possible && !session.ticked.contains { $0.hasSuffix("/Gadget") },
               "the folder named like it is only possible, and unticked")
         check(!names.contains("com.example.gadget.pro"), "Gadget Pro's cache isn't offered")
@@ -717,8 +718,8 @@ final class UISmoke {
         check(hasText("might be this app's", in: sheet) && hasText("Shared with", in: sheet), "the card says so")
         _ = await SmokeKit.wait(3) { session.isRunning }
         check(session.isRunning, "it knows the app is open")
-        let put = node("Put it all on the kerb", role: .button, in: sheet)
-        check(put.map { !$0.isEnabled } == true, "Put it all on the kerb waits until it's quit")
+        let put = node("Put it on the kerb", role: .button, in: sheet)
+        check(put.map { !$0.isEnabled } == true, "Put it on the kerb waits until it's quit")
         snap("uninstall-running", window)
         await click("Ask it to quit", role: .button, in: sheet)
         _ = await SmokeKit.wait(4) { !session.isRunning }
@@ -727,18 +728,23 @@ final class UISmoke {
         check((app.memory.sources.terminator as? FakeTerminator)?.log.contains { $0.kind == "force" && $0.pid == 777 } == false, "no force quit")
         snap("uninstall-card", window)
 
-        step("uninstalling: Keep its settings")
-        let settingsPaths = plan.items.filter(\.kind.isSettings).map(\.path)
-        await click("Keep its settings", role: .checkBox, in: sheet)
-        check(session.keptSettings && settingsPaths.allSatisfy { !session.ticked.contains($0) }, "Keep its settings unticks preferences, support files and the container")
-        snap("uninstall-keep-settings", window)
-        await click("Keep its settings", role: .checkBox, in: sheet)
-        check(!session.keptSettings && plan.confident.allSatisfy { session.ticked.contains($0.path) }, "and again ticks what was ticked")
+        step("uninstalling: Also remove its data")
+        let confidentData = plan.data.filter { $0.confidence == .confident }.map(\.path)
+        let toggle = node("Also remove its data", role: .checkBox, in: sheet)
+        check(toggle != nil, "the data switch is on the card")
+        if let toggle { await SmokeKit.click(SmokeKit.center(of: toggle, in: sheet), in: sheet) }
+        check(session.removesData && confidentData.allSatisfy { session.ticked.contains($0) }, "the switch ticks the confident data")
+        check(!session.ticked.contains { $0.hasSuffix("/Gadget") }, "the name-only folder stays unticked")
+        check(!session.line.contains("stays put") && session.line.contains("data"), "his line says its data goes too, all but the name-only folder (\(session.line))")
+        snap("uninstall-remove-data", window)
+        if let toggle { await SmokeKit.click(SmokeKit.center(of: toggle, in: sheet), in: sheet) }
+        check(!session.removesData && confidentData.allSatisfy { !session.ticked.contains($0) }, "off again: the data stays")
+        check(session.line.contains("stay"), "and his line says so (\(session.line))")
 
         step("uninstalling: one group on the kerb")
         model.kerb.clear()
         let ticked = session.tickedLeftovers.map(\.path)
-        await click("Put it all on the kerb", role: .button, in: sheet)
+        await click("Put it on the kerb", role: .button, in: sheet)
         _ = await SmokeKit.wait(3) { self.window.attachedSheet == nil }
         check(model.uninstall == nil, "the card closes")
         let groups = model.kerb.kerb.uninstallGroups
@@ -781,13 +787,17 @@ final class UISmoke {
         check(!FileManager.default.fileExists(atPath: gadgetPath), "Gadget is gone from the fake Applications folder")
         check(ticked.allSatisfy { !somethingExists(atPath: $0) }, "and its things from the Library")
         check(somethingExists(atPath: AppPaths.home.appendingPathComponent("Library/Application Support/Gadget").path), "the unticked folder stayed")
+        check(somethingExists(atPath: AppPaths.home.appendingPathComponent("Library/Containers/com.example.gadget").path), "and its data (the container) stayed")
+        check(haul.leftBehind(group: haul.uninstalls.first?.group ?? "").paths.count == 2, "the haul records what was left behind")
         model.skipLorry()
         await SmokeKit.wait(6) { !self.model.isScanning && !self.model.speech.contains("Lorry") }
-        check(model.speech.contains("Gadget"), "he says so (\(model.speech))")
+        check(model.speech.contains("Gadget") && model.speech.contains("data"), "he says so, and that its data stayed (\(model.speech))")
         await click("Hauls", role: .button)
         if let popover = await waitForPopover() {
             snap("uninstall-hauls", popover)
             check(hasText("Uninstall Gadget", in: popover), "the hauls list names the uninstall")
+            check(hasText("Left behind", in: popover) && node("Show what Gadget left behind in Finder", in: popover) != nil,
+                  "and what was left behind, with Show in Finder")
             await click("Put Gadget back", in: popover)
             popover.close()
         } else { check(false, "Hauls opens") }
@@ -798,6 +808,8 @@ final class UISmoke {
         writeTrashRecord([])
         check(model.trophies.contains { $0.trophy == .screwdriver } == false, "put back, so no trophy for it")
 
+        await leftoversOnly()
+
         step("uninstalling: head office can't propose anything outside home")
         let tools = MCPTools(environment: ToolEnvironment(home: AppPaths.home, supportDirectory: AppPaths.dataDirectory, appFolders: [appsRoot]))
         let proposal = tools.call("propose_cleanup", arguments: [
@@ -806,6 +818,70 @@ final class UISmoke {
         ])
         let accepted = proposal?.result["items"]?.array?.filter { $0["status"]?.string == "accepted" } ?? []
         check(proposal != nil && accepted.isEmpty, "a proposal of an app (even one in the fake Applications folder) is turned down")
+    }
+
+    /// An app he can't move himself (it needs an administrator): only its leftovers, named as such.
+    private func leftoversOnly() async {
+        step("leftovers only: an app that needs an administrator to move")
+        let locked = appsRoot.appendingPathComponent("binman-e2e-Locked.app")
+        let lockedPath = PathPolicy.realPath(locked.path) ?? locked.path
+        chmod(locked.path, 0o555)
+        defer { chmod(locked.path, 0o755) }
+        app.memoryFixture?.addProcess(779, path: lockedPath + "/Contents/MacOS/Main")
+        model.beginUninstall(locked)
+        guard let sheet = await cardSheet(), let session = model.uninstall, let plan = session.plan else {
+            check(false, "the card opened in its leftovers-only state"); return
+        }
+        check(session.appStays, "it opens the leftovers-only tidy, not a refusal")
+        check(hasText("I can't move this one myself", in: sheet) && hasText("The app stays installed. Clearing these resets it to fresh.", in: sheet),
+              "and says plainly why, and what clearing does")
+        check(node("Show Locked in Finder", in: sheet) != nil, "with Show in Finder for the app")
+        let cache = plan.items.first { $0.kind == .caches }, prefs = plan.items.first { $0.kind == .preferences }
+        let data = plan.items.first { $0.kind == .applicationSupport }
+        check(cache.map { session.ticked.contains($0.path) } == true, "its cache is ticked")
+        check(prefs.map { !session.ticked.contains($0.path) } == true, "its preferences are not (the app's still in use)")
+        check(data.map { !session.ticked.contains($0.path) } == true, "nor its data")
+        _ = await SmokeKit.wait(3) { session.isRunning }
+        check(node("Put its leftovers on the kerb", role: .button, in: sheet).map { !$0.isEnabled } == true, "it's open, so nothing goes out yet")
+        snap("leftovers-only-running", window)
+        await click("Ask it to quit", role: .button, in: sheet)
+        _ = await SmokeKit.wait(4) { !session.isRunning }
+        check(!session.isRunning, "asked politely, it quit")
+        snap("leftovers-only-card", window)
+        model.kerb.clear()
+        let ticked = session.tickedLeftovers.map(\.path)
+        await click("Put its leftovers on the kerb", role: .button, in: sheet)
+        _ = await SmokeKit.wait(3) { self.window.attachedSheet == nil }
+        let groups = model.kerb.kerb.uninstallGroups
+        check(groups.map(\.title) == ["Leftovers of Locked"], "one group, named Leftovers of Locked, never an uninstall (\(groups.map(\.title)))")
+        check(groups.first?.appItem == nil && !model.kerb.kerb.contains(path: lockedPath), "the app itself isn't on the kerb")
+        check(model.kerb.kerb.count == ticked.count, "just the ticked leftovers")
+        // Open again at collection: they stay out.
+        app.memoryFixture?.addProcess(780, path: lockedPath + "/Contents/MacOS/Main")
+        let blocked = await model.collect()
+        check(blocked?.collected.isEmpty == true && model.kerb.kerb.count == ticked.count, "while it's open again, nothing of it is collected")
+        app.memoryFixture?.remove(780)
+        await SmokeKit.wait(5) { self.model.lorryStart == nil }
+        model.skipLorry()
+        let summary = await model.collect()
+        check(summary?.collected.count == ticked.count, "closed: its leftovers are collected")
+        let trashPaths = model.kerb.latestHaul?.items.compactMap(\.trashPath) ?? []
+        writeTrashRecord(trashPaths)
+        check(FileManager.default.fileExists(atPath: lockedPath), "the app is still installed")
+        check(!model.speech.lowercased().contains("uninstall"), "his line doesn't call it an uninstall (\(model.speech))")
+        check(TrophyShelf.awards(history: model.kerb.history).allSatisfy { $0.trophy != .screwdriver }, "and no uninstall trophy for it")
+        model.skipLorry()
+        await SmokeKit.wait(6) { !self.model.isScanning }
+        await click("Hauls", role: .button)
+        if let popover = await waitForPopover() {
+            snap("leftovers-only-hauls", popover)
+            check(hasText("Leftovers of Locked", in: popover) && !hasText("Uninstall Locked", in: popover), "Hauls calls it Leftovers of Locked")
+            popover.close()
+        } else { check(false, "Hauls opens") }
+        if let haul = model.kerb.latestHaul { await model.putBack(haul.id) }
+        let back = await SmokeKit.wait(8) { ticked.allSatisfy { somethingExists(atPath: $0) } }
+        check(back, "put back: its leftovers are where they were")
+        writeTrashRecord([])
     }
 
     // MARK: Chat
@@ -1484,7 +1560,7 @@ final class UISmoke {
         step("memory: Quit asks the right app, and only that one")
         await click("Quit Preview", role: .button)
         await SmokeKit.wait(4) { !memory.rows.contains { $0.pid == 504 } }
-        // (777 is the uninstall step's pretend Gadget, asked to quit there.)
+        // (777 and 779 are the uninstall steps' pretend apps, asked to quit there.)
         check(fake.log.filter { $0.pid < 700 }.map { "\($0.kind) \($0.pid)" } == ["quit 504"], "the terminator was asked to quit Preview only (\(fake.log.map { "\($0.kind) \($0.pid)" }))")
         check(!memory.rows.contains { $0.pid == 504 }, "Preview's row is gone")
         check(model.speech.contains("Preview"), "he says so (\(model.speech))")
@@ -1614,7 +1690,7 @@ final class UISmoke {
         s.memory.mentionOnStreet = true
         memory.simulate(.normal)
         model.resetRepliesForSmoke()
-        check(fake.log.allSatisfy { [504, 502, 505, 777].contains($0.pid) }, "the terminator only ever heard about the apps clicked")
+        check(fake.log.allSatisfy { [504, 502, 505, 777, 779].contains($0.pid) }, "the terminator only ever heard about the apps clicked")
     }
 
     private static func firstButton(in view: NSView) -> NSStatusBarButton? {

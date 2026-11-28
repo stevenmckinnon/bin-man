@@ -58,9 +58,18 @@ public struct UninstallTag: Codable, Sendable, Hashable {
     /// The ids and group names whose containers belong to the app (see `LeftoverPolicy`).
     public let owners: [String]
     public let kind: LeftoverKind?
+    /// A leftovers-only tidy: the app stays installed (Bin Man couldn't move it). Never called an
+    /// uninstall. Absent (false) for an uninstall.
+    public let leftoversOnly: Bool?
+    /// Where the app is, so a leftovers-only group isn't collected while it's running.
+    public let appPath: String?
+    /// The app's data the user left unticked (role `app` only): said after collection and in Hauls.
+    public let leftBehind: [String]?
+    public let leftBehindBytes: Int64?
 
     public init(group: String, app: String, bundleID: String, role: Role, approved: ApprovedApp? = nil,
-                owners: [String] = [], kind: LeftoverKind? = nil) {
+                owners: [String] = [], kind: LeftoverKind? = nil, leftoversOnly: Bool? = nil, appPath: String? = nil,
+                leftBehind: [String]? = nil, leftBehindBytes: Int64? = nil) {
         self.group = group
         self.app = app
         self.bundleID = bundleID
@@ -68,9 +77,15 @@ public struct UninstallTag: Codable, Sendable, Hashable {
         self.approved = approved
         self.owners = owners
         self.kind = kind
+        self.leftoversOnly = leftoversOnly
+        self.appPath = appPath
+        self.leftBehind = leftBehind
+        self.leftBehindBytes = leftBehindBytes
     }
 
-    public var title: String { "Uninstall \(app)" }
+    public var isLeftoversOnly: Bool { leftoversOnly == true }
+    public var title: String { Self.title(app: app, leftoversOnly: isLeftoversOnly) }
+    public static func title(app: String, leftoversOnly: Bool) -> String { leftoversOnly ? "Leftovers of \(app)" : "Uninstall \(app)" }
 }
 
 /// An uninstall on the kerb: the app and what goes with it.
@@ -79,7 +94,8 @@ public struct UninstallGroup: Sendable, Identifiable, Equatable {
     public let groupID: String
     public let app: String
     public let items: [KerbItem]
-    public var title: String { "Uninstall \(app)" }
+    public var isLeftoversOnly: Bool { items.first?.uninstall?.isLeftoversOnly == true }
+    public var title: String { UninstallTag.title(app: app, leftoversOnly: isLeftoversOnly) }
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     public var appItem: KerbItem? { items.first { $0.uninstall?.role == .app } }
 }
@@ -423,7 +439,7 @@ public struct KerbStore: Sendable {
     /// Returns the outcome and the group's id.
     @discardableResult
     public mutating func putOutUninstall(app approved: ApprovedApp, name: String, appBytes: Int64, leftovers: [Leftover],
-                                         owners: [String], apps: AppBundlePolicy, policy: PathPolicy,
+                                         owners: [String], leftBehind: [Leftover] = [], apps: AppBundlePolicy, policy: PathPolicy,
                                          group: String = UUID().uuidString, now: Date = Date()) -> (outcome: KerbAddOutcome, group: String?) {
         if paths.contains(approved.path) { return (.alreadyOut, nil) }
         switch apps.revalidate(approved) {
@@ -432,7 +448,36 @@ public struct KerbStore: Sendable {
         }
         insert(KerbItem(path: approved.path, bytes: appBytes, binID: Self.uninstallBinID, sourceID: Self.uninstallAppSource,
                         added: now, origin: .uninstall(UninstallTag(group: group, app: name, bundleID: approved.bundleID,
-                                                                    role: .app, approved: approved, owners: owners))))
+                                                                    role: .app, approved: approved, owners: owners,
+                                                                    leftBehind: leftBehind.isEmpty ? nil : leftBehind.map(\.path),
+                                                                    leftBehindBytes: leftBehind.isEmpty ? nil : leftBehind.reduce(0) { $0 + $1.bytes }))))
+        insertLeftovers(leftovers, group: group, name: name, bundleID: approved.bundleID, owners: owners, policy: policy,
+                        leftoversOnly: nil, appPath: nil, now: now)
+        return (.added, group)
+    }
+
+    /// The leftovers-only tidy of an app Bin Man can't move (it needs an administrator): only the
+    /// ticked leftovers, as a group named "Leftovers of …". The app itself never goes out. `app` is
+    /// looked at again (`AppBundlePolicy.inspect`): still there, same bundle id, and it really is
+    /// one Bin Man can't move (otherwise it should be uninstalled properly).
+    @discardableResult
+    public mutating func putOutLeftovers(app info: AppBundleInfo, leftovers: [Leftover], owners: [String],
+                                         apps: AppBundlePolicy, policy: PathPolicy, group: String = UUID().uuidString,
+                                         now: Date = Date()) -> (outcome: KerbAddOutcome, group: String?) {
+        switch apps.inspect(info.url) {
+        case .failure(let refusal): return (.refused(refusal.reason), nil)
+        case .success(let found):
+            guard found.info.bundleID == info.bundleID else { return (.refused(UninstallRefusal.changed.reason), nil) }
+            if found.movable { return (.refused("Bin Man can move this app now; uninstall it instead."), nil) }
+        }
+        let before = items.count
+        insertLeftovers(leftovers, group: group, name: info.name, bundleID: info.bundleID, owners: owners, policy: policy,
+                        leftoversOnly: true, appPath: info.path, now: now)
+        return items.count > before ? (.added, group) : (.alreadyOut, nil)
+    }
+
+    private mutating func insertLeftovers(_ leftovers: [Leftover], group: String, name: String, bundleID: String,
+                                          owners: [String], policy: PathPolicy, leftoversOnly: Bool?, appPath: String?, now: Date) {
         for leftover in leftovers {
             let url = URL(fileURLWithPath: leftover.path)
             guard !paths.contains(leftover.path), !Self.ancestors(of: leftover.path).contains(where: paths.contains),
@@ -443,10 +488,10 @@ public struct KerbStore: Sendable {
             }
             insert(KerbItem(path: leftover.path, bytes: leftover.bytes, binID: Self.uninstallBinID,
                             sourceID: Self.uninstallLeftoverSource, added: now,
-                            origin: .uninstall(UninstallTag(group: group, app: name, bundleID: approved.bundleID,
-                                                            role: .leftover, owners: owners, kind: leftover.kind))))
+                            origin: .uninstall(UninstallTag(group: group, app: name, bundleID: bundleID,
+                                                            role: .leftover, owners: owners, kind: leftover.kind,
+                                                            leftoversOnly: leftoversOnly, appPath: appPath))))
         }
-        return (.added, group)
     }
 
     public mutating func removeGroup(_ group: String) {

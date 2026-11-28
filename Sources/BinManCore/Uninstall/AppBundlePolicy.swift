@@ -108,13 +108,16 @@ public struct AppBundlePolicy: Sendable {
     public let signing: SigningReader
     /// This copy of Bin Man's bundle, when it's running from one.
     public let ownBundlePath: String?
+    /// Disks and permissions, injectable so tests can put an app on "another disk".
+    public let volumes: any VolumeFacts
 
     public init(roots: [URL], keep: KeepList = KeepList(), signing: SigningReader = SystemSigningReader(),
-                ownBundlePath: String? = nil) {
+                ownBundlePath: String? = nil, volumes: any VolumeFacts = SystemVolumeFacts()) {
         self.roots = roots.compactMap { ProjectFinder.canonicalPath($0.path) }
         self.keep = keep
         self.signing = signing
         self.ownBundlePath = ownBundlePath.flatMap { ProjectFinder.canonicalPath($0) }
+        self.volumes = volumes
     }
 
     /// The real Mac's Applications folders. An isolated run (`--data-dir`) only ever gets its
@@ -138,6 +141,16 @@ public struct AppBundlePolicy: Sendable {
 
     /// May this app be uninstalled? On success, what it says about itself.
     public func check(_ url: URL) -> Result<AppBundleInfo, UninstallRefusal> {
+        switch inspect(url) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let found): return found.movable ? .success(found.info) : .failure(.needsAdmin)
+        }
+    }
+
+    /// Everything `check` does, but an app that passes every check except "the user may move it"
+    /// comes back with `movable: false` instead of a refusal. Only for the leftovers-only tidy:
+    /// such an app never goes on the kerb (`check`, `revalidate` and the collector all refuse it).
+    public func inspect(_ url: URL) -> Result<(info: AppBundleInfo, movable: Bool), UninstallRefusal> {
         let raw = url.path
         var st = stat()
         guard lstat(raw, &st) == 0 else { return .failure(.gone) }
@@ -183,11 +196,10 @@ public struct AppBundlePolicy: Sendable {
             return .failure(canonical.hasPrefix("/Volumes/") ? .otherVolume : .notInApplications)
         }
 
-        var rst = stat()
-        guard stat(root, &rst) == 0 else { return .failure(.notInApplications) }
-        if rst.st_dev != st.st_dev { return .failure(.otherVolume) }
-        var fs = statfs()
-        if statfs(canonical, &fs) == 0, (fs.f_flags & UInt32(MNT_RDONLY)) != 0 { return .failure(.readOnly) }
+        guard let rootDevice = volumes.device(of: root) else { return .failure(.notInApplications) }
+        // The app, and a vendor folder it's in, must be on the root's own disk.
+        if volumes.device(of: canonical) != rootDevice || volumes.device(of: parent) != rootDevice { return .failure(.otherVolume) }
+        if volumes.isReadOnly(canonical) { return .failure(.readOnly) }
 
         let info: AppBundleInfo
         switch AppBundleReader.read(canonical, signing: signing) {
@@ -203,8 +215,8 @@ public struct AppBundlePolicy: Sendable {
         if keep.entry(coveringResolved: canonical) != nil { return .failure(.kept(info.name)) }
         // Moving a folder to another folder needs write access to where it is and to the folder
         // itself (its `..` changes). Without both, Finder would ask for an administrator.
-        if access(parent, W_OK) != 0 || access(canonical, W_OK) != 0 { return .failure(.needsAdmin) }
-        return .success(info)
+        let movable = volumes.isWritable(parent) && volumes.isWritable(canonical)
+        return .success((info, movable))
     }
 
     /// The same checks again, and the app must be exactly the one approved: same place, same
@@ -244,6 +256,29 @@ public struct AppBundlePolicy: Sendable {
         }
         return nil
     }
+}
+
+/// What the policy asks of the file system about disks and permissions.
+public protocol VolumeFacts: Sendable {
+    /// The device a path is on (`stat`'s `st_dev`), or nil if it can't be read.
+    func device(of path: String) -> Int64?
+    /// On a read-only volume (`statfs`'s `MNT_RDONLY`).
+    func isReadOnly(_ path: String) -> Bool
+    /// This user may write to it (`access(W_OK)`).
+    func isWritable(_ path: String) -> Bool
+}
+
+public struct SystemVolumeFacts: VolumeFacts {
+    public init() {}
+    public func device(of path: String) -> Int64? {
+        var st = stat()
+        return lstat(path, &st) == 0 ? Int64(st.st_dev) : nil
+    }
+    public func isReadOnly(_ path: String) -> Bool {
+        var fs = statfs()
+        return statfs(path, &fs) == 0 && (fs.f_flags & UInt32(MNT_RDONLY)) != 0
+    }
+    public func isWritable(_ path: String) -> Bool { access(path, W_OK) == 0 }
 }
 
 /// Which processes are running from inside an app bundle (the app, its helpers, its login item).
