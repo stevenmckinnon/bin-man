@@ -22,7 +22,9 @@ const SITE = config.SITE_URL;
 async function latestRelease() {
   if (process.env.OFFLINE !== "1") {
     try {
-      const res = await fetch(config.APPCAST_URL, { signal: AbortSignal.timeout(6000) });
+      // GitHub's CDN caches the raw feed for a few minutes, so a build straight after a release can
+      // be handed the previous version. A throwaway query string gets a fresh copy.
+      const res = await fetch(`${config.APPCAST_URL}?build=${Date.now()}`, { signal: AbortSignal.timeout(6000) });
       if (res.ok) {
         const r = parseAppcast(await res.text());
         if (r) return { release: r, source: "live feed" };
