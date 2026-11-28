@@ -3,6 +3,26 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.12.0</title>
+            <pubDate>Sat, 28 Nov 2026 13:09:47 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.12.0</link>
+            <sparkle:version>0.12.0</sparkle:version>
+            <sparkle:shortVersionString>0.12.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Memory, the honest way.
+
+- **Memory pressure in the toolbar.** Beside free space, a word and a colour: normal, tight or critical. That's the same signal macOS and Activity Monitor use. Memory that looks full is normal: your Mac keeps spare memory busy with cached files and hands it back the moment it's needed.
+- **See what's using memory.** Click the gauge for the Memory panel: your open apps, biggest first, with each app's helper processes counted in its total. When memory is tight, he points out the ones worth a look and says why.
+- **Quit, politely.** Quit asks an app to close the normal way, so it can ask you about saving. Force Quit is only there for an app that was asked and didn't go, and it asks you first.
+- **Quiet when it's fine.** When pressure is normal he has nothing to say. When it turns tight with the window open, he mentions it once. A notification for critical pressure is in Settings › Memory, off unless you turn it on.
+
+Also fixed: the secret on the street could freeze after a pause, or after pressing Again. It now carries on properly.
+
+What it doesn't do: there's no "free up RAM" button, and there won't be. Clearing memory macOS is using as cache makes your Mac slower, not faster. Bin Man never quits anything by himself, and head office can't quit anything at all.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.12.0/Bin-Man-0.12.0.dmg" length="9141137" type="application/octet-stream" sparkle:edSignature="pGCkXIplnitJFi/Xknltnyg/UjKYCE9ncPYWlgofmYczU3Dv3YFmBWakkSZ2zRzf0o/j0vTtCX3EO2mNdpUVAg=="/>
+        </item>
+        <item>
             <title>0.11.0</title>
             <pubDate>Sat, 28 Nov 2026 10:08:13 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.11.0</link>

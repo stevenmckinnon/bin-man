@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.12.0 (unreleased)
+## 0.12.0 (2026-11-28)
 
 - Fixed: the secret on the street could freeze. After a pause (including switching to another app, which pauses it) or Again, the picture often stopped moving while the game went on underneath; only leaving and starting again got it going. Carrying on and Again now always pick up where they should.
 - New: memory, honestly. A second gauge in the toolbar shows memory pressure (normal, tight, critical: the signal macOS and Activity Monitor use) as a word and a colour, never a percentage. Click it for the Memory panel: what pressure means, where the memory is (app memory, wired, compressed, cached files, free, swap), and your open apps biggest first, each app with all its helper processes counted in one total. Quit asks an app to close normally, so it can ask about saving; Force Quit is only offered, behind a plain-words confirmation, for an app that was asked and didn't go. There's no "free up RAM" button and never will be: macOS uses spare memory as cache on purpose. When pressure is normal he has nothing to say about it.
