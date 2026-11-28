@@ -1,5 +1,6 @@
 import BinManCore
 import Foundation
+import ServiceManagement
 
 /// The real entry point. Command-line modes are dealt with here, before SwiftUI or AppKit is
 /// touched: `BinMan --mcp` is started by the Claude CLI as head office's tool server, and must
@@ -15,6 +16,12 @@ enum Launcher {
         } catch {
             FileHandle.standardError.write(Data("BinMan: \(error)\n".utf8))
             exit(64)
+        }
+        // `BinMan --login-item-status`: read-only; prints what macOS says about "open at login" for
+        // this copy (0 not registered, 1 enabled, 2 requires approval, 3 not found). Changes nothing.
+        if args.contains("--login-item-status") {
+            print("SMAppService.mainApp.status = \(SMAppService.mainApp.status.rawValue) · bundle \(Bundle.main.bundleURL.path)")
+            exit(0)
         }
         if args.contains("--mcp") {
             MCPServer(tools: MCPTools(environment: .live())).serveStandardIO()

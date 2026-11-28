@@ -2,6 +2,10 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.13.1 (unreleased)
+
+- Fixed: "Open Bin Man at login" was greyed out in the released app, with a note meant only for developers ("Only available in the built app"). macOS reports a never-registered app as "not found", and Bin Man took that to mean it couldn't be done. The switch now works, and if macOS refuses, the real reason is shown with a button to Login Items. Present since 0.10.0.
+
 ## 0.13.0 (2026-11-28)
 
 - New: an **Old projects** bin, the ninth on the street (amber: have a look first). It finds build and dependency folders that a tool can make again (`node_modules`, `.build`, `target`, `Pods`, Xcode's `DerivedData`/`build`, `.next`, `.gradle`, `.venv`, `__pycache__`, Composer's `vendor` and more), only when the file that rebuilds it sits right beside it (`package.json`, `Package.swift`, `Cargo.toml`, `Podfile`…), inside projects with no changes for 90 days (30, 90, 180 days or a year in Settings › Scanning). "Not worked on" is the newest change to the project's own files, leaving out those folders, version-control internals and Finder's junk; a recent commit or checkout counts as work, and a project too big to judge counts as active. A folder named `build`, `dist`, `out` or `target` with no manifest beside it is never listed, and release output (`dist`, `out`) never is.

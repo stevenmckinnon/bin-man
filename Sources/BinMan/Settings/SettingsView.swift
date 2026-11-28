@@ -126,7 +126,7 @@ struct BinDaySettings: View {
                 Button("Open System Settings") { notifier.openSystemSettings() }
             }
         case .unavailable:
-            Text("Only in the built app").foregroundStyle(.secondary)
+            Text("Not in this development run").foregroundStyle(.secondary)
         }
     }
 
@@ -141,12 +141,18 @@ struct BinDaySettings: View {
                 Button("Open") { loginItem.openSystemSettings() }
             }
         case .unavailable:
-            Text("Only available in the built app.")
+            Text("Not available in this development run of Bin Man.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         case .on, .off:
             if let error = loginItem.lastError {
-                Text(error).font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Label("macOS wouldn't change that: \(error)", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Open Login Items") { loginItem.openSystemSettings() }
+                }
             }
         }
     }

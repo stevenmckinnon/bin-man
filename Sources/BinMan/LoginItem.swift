@@ -13,7 +13,7 @@ final class LoginItem {
         case on
         /// Registered, but the user has to allow it in System Settings → General → Login Items.
         case needsApproval
-        /// Not running from an app bundle, so there's nothing to register.
+        /// Not running from an app bundle (a development run), so there's nothing to register.
         case unavailable
     }
 
@@ -33,7 +33,10 @@ final class LoginItem {
         case .enabled: state = .on
         case .requiresApproval: state = .needsApproval
         case .notRegistered: state = .off
-        case .notFound: state = .unavailable
+        // macOS reports "not found" for an app that has simply never been registered (seen on the
+        // released app). That isn't "can't": registering is what makes it found. Treat it as off
+        // and let `set(true)` try; if macOS really refuses, the error is shown.
+        case .notFound: state = .off
         @unknown default: state = .off
         }
     }
