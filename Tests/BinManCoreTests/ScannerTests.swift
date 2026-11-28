@@ -193,10 +193,11 @@ import Testing
         let clock = ContinuousClock()
         let start = clock.now
         let finished = await task.value
-        // The stopwatch only means something in the ordinary pass: under Thread Sanitizer (CI's
-        // second pass) everything runs ten times slower on a shared three-core runner. That the
-        // scan stops early (below) is checked either way.
-        if !underThreadSanitizer { #expect(clock.now - start < .seconds(2)) }
+        // The stopwatch is only a hang guard: on CI's shared runner, with the rest of the suite
+        // running alongside, the same stop took 2.6 s once, so a tight bound measures the runner,
+        // not the scanner. That the cancelled scan stops before finishing (below) is the real
+        // check. Under Thread Sanitizer everything runs about ten times slower, so no stopwatch there.
+        if !underThreadSanitizer { #expect(clock.now - start < .seconds(10)) }
         #expect(finished < bins.count)
     }
 }
