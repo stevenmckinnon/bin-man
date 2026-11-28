@@ -186,6 +186,32 @@ enum TrophySprite {
             "............",
             "BBBBBBBBBBBB",
             "............"]
+        case .screwdriver: [
+            "..........kk",
+            ".........kgk",
+            "........kgk.",
+            ".......kgk..",
+            "......kgk...",
+            ".....kgk....",
+            "....kRRk....",
+            "...krrRk....",
+            "..krrRk.....",
+            ".krrRk......",
+            ".kRRk.......",
+            "..kk........"]
+        case .removalVan: [
+            "............",
+            "kkkkkkkk....",
+            "kwwwwwwk....",
+            "kwbbbbwkkkk.",
+            "kwwwwwwkBBkk",
+            "kwwwwwwkBBBk",
+            "kwwwwwwkkkkk",
+            "kwwwwwwkwwwk",
+            "kkkkkkkkkkkk",
+            "..kGk...kGk.",
+            "..kgk...kgk.",
+            "............"]
         case .binRunner: [
             "............",
             "............",

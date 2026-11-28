@@ -18,6 +18,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
     case nightShift
     case skipTipper
     case treasure
+    case screwdriver
+    case removalVan
     case binRunner
     case faceplant
 
@@ -32,6 +34,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
     public static let rubbleBytes: Int64 = 5 * gb
     /// Bin days kept in consecutive weeks.
     public static let streakWeeks = 4
+    /// An uninstall (the app and what went with it) at least this big.
+    public static let bigUninstallBytes: Int64 = 1 * gb
 
     /// What it is on the shelf.
     public var name: String {
@@ -49,6 +53,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Torch"
         case .skipTipper: "Tiny skip"
         case .treasure: "Message in a bottle"
+        case .screwdriver: "Screwdriver"
+        case .removalVan: "Removal van"
         case .binRunner: "Trainers"
         case .faceplant: "Sticking plaster"
         }
@@ -70,6 +76,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Collect between midnight and 5 in the morning."
         case .skipTipper: "Empty the skip (the Trash) from Bin Man."
         case .treasure: "Put out something he found on a rummage."
+        case .screwdriver: "Uninstall an app by dropping it on him."
+        case .removalVan: "Uninstall an app that takes 1 GB or more with it."
         // He likes his secrets: these say just enough.
         case .binRunner: "Run. Properly. For a good while."
         case .faceplant: "Trip over the very first thing."
@@ -92,6 +100,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Collecting after midnight. Even the seagulls were asleep."
         case .skipTipper: "Tipped the skip. Gone for good, and the space with it."
         case .treasure: "Something I dug out on a rummage. Best find of the round."
+        case .screwdriver: "First app taken apart and off the round, bits and all. Kept the screwdriver."
+        case .removalVan: "A whole gigabyte of one app and its clutter. Needed the van for that one."
         case .binRunner: "Two gigs without stopping, bins flying past. Not bad for a crab with a bad back."
         case .faceplant: "Ran straight into the very first bin. We've all been there. Well, I have now."
         }
@@ -151,6 +161,14 @@ public enum TrophyShelf {
             let rubble = items.filter { $0.binID == "xcode" }.reduce(Int64(0)) { $0 + $1.bytes }
             if rubble >= Trophy.rubbleBytes { award(.rubble, haul.date, rubble.bytesString) }
             if haul.trigger == .binDay { award(.firstBinDay, haul.date) }
+            // Uninstalls: the app itself went (and hasn't been put back).
+            for group in haul.uninstalls {
+                let kept = group.items.filter { !$0.restored }
+                guard kept.contains(where: { $0.uninstall?.role == .app }) else { continue }
+                award(.screwdriver, haul.date, group.app)
+                let bytes = kept.reduce(Int64(0)) { $0 + $1.bytes }
+                if bytes >= Trophy.bigUninstallBytes { award(.removalVan, haul.date, "\(group.app), \(bytes.bytesString)") }
+            }
             if calendar.component(.hour, from: haul.date) < 5 { award(.nightShift, haul.date) }
         }
 

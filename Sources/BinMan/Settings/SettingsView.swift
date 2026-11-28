@@ -312,8 +312,67 @@ struct ScanningSettings: View {
                 Text("Switched-off bins leave the street and aren't scanned. Anything already on the kerb from them stays there until you take it in.")
                     .formFooter()
             }
+            Section {
+                Picker("Not worked on for", selection: $settings.scan.projectsAgeDays) {
+                    ForEach(ScanSettings.projectsAgeChoices, id: \.self) {
+                        Text(ScanSettings.ageWords($0).capitalizedFirstLetter).tag($0)
+                    }
+                }
+                ProjectFoldersList()
+            } header: {
+                Text("Old projects")
+            } footer: {
+                Text("He looks for build and dependency folders (node_modules, .build, Pods and the like) beside the file that makes them again, in projects with no changes for this long. Only in these folders, never your whole home.")
+                    .formFooter()
+            }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The folders "Old projects" searches: the usual ones that exist (found, not removable) and the
+/// user's own (removable), like the keep list.
+struct ProjectFoldersList: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        let home = AppPaths.home
+        let found = ProjectFinder.roots(home: home, extra: [], policy: PathPolicy(home: home))
+        let own = settings.scan.projectFolders
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Project folders").font(.headline)
+            if found.isEmpty && own.isEmpty {
+                Text("None yet. He didn't find any of the usual places (~/Developer, ~/Projects, ~/Code…).")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(found, id: \.path) { url in
+                HStack {
+                    Image(systemName: "folder").foregroundStyle(.secondary)
+                    Text(ContentViewText.display(url.path)).font(.callout.monospaced())
+                    Spacer()
+                    Text("Found").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            ForEach(own, id: \.self) { path in
+                HStack {
+                    Image(systemName: "folder.badge.person.crop").foregroundStyle(.secondary)
+                    Text(ContentViewText.display(path)).font(.callout.monospaced())
+                        .foregroundStyle(FileManager.default.fileExists(atPath: path) ? .primary : .secondary)
+                    Spacer()
+                    Button {
+                        settings.scan.projectFolders.removeAll { $0 == path }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop looking here")
+                    .accessibilityLabel("Remove \(ContentViewText.display(path))")
+                }
+            }
+            Button("Add a Folder…") { AppModel.shared?.addProjectFolder() }
+        }
+        .padding(.vertical, 2)
     }
 }
 

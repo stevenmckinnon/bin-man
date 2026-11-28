@@ -3,11 +3,17 @@ import Foundation
 /// Finds what removed apps left behind in ~/Library. Deliberately timid: a false "this app is gone"
 /// costs someone their settings, so anything that might still belong to something installed is
 /// left out, and what's reported carries the evidence for Claude (and the user) to weigh.
+///
+/// The places, owner names, Apple and system exclusions and the index of installed apps here are
+/// the one implementation shared with uninstalling (`UninstallPlanner`), which asks the opposite
+/// question: what in ~/Library belongs to *this* installed app.
 struct AppLeftovers {
     let environment: ToolEnvironment
 
     /// What's installed, as lowercased bundle ids and squashed names.
     struct Installed {
+        /// One per app bundle found, for the uninstall planner (which needs to know *which* app).
+        var apps: [InstalledApp] = []
         var bundleIDs: Set<String> = []
         /// `"visual studio code"` → `"visualstudiocode"`, plus executable names.
         var names: Set<String> = []
@@ -21,12 +27,20 @@ struct AppLeftovers {
         case applicationSupport = "Application Support"
         case caches = "Caches"
         case preferences = "Preferences"
+        case preferencesByHost = "Preferences/ByHost"
         case savedState = "Saved Application State"
         case logs = "Logs"
         case httpStorages = "HTTPStorages"
         case webKit = "WebKit"
         case applicationScripts = "Application Scripts"
         case containers = "Containers"
+        case groupContainers = "Group Containers"
+        case launchAgents = "LaunchAgents"
+        case crashReports = "Logs/DiagnosticReports"
+
+        /// Where `find_app_leftovers` looks for removed apps' things.
+        static let removedAppPlaces: [Place] = [.applicationSupport, .caches, .preferences, .savedState, .logs,
+                                                .httpStorages, .webKit, .applicationScripts, .containers]
     }
 
     /// Owned by macOS, or by tools that are commonly installed without an app. Lowercased.
@@ -59,7 +73,7 @@ struct AppLeftovers {
         var candidates: [Candidate] = []
         var skippedRecent = 0
 
-        for place in Place.allCases {
+        for place in Place.removedAppPlaces {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for name in names {
@@ -146,7 +160,8 @@ struct AppLeftovers {
         for suffix in [".plist", ".savedState", ".binarycookies", ".lockfile"] where owner.hasSuffix(suffix) {
             owner = String(owner.dropLast(suffix.count))
         }
-        if place == .preferences, !name.hasSuffix(".plist") { return nil } // ByHost and other folders
+        if place == .preferences || place == .preferencesByHost || place == .launchAgents,
+           !name.hasSuffix(".plist") { return nil } // ByHost and other folders
         owner = owner.trimmingCharacters(in: .whitespaces)
         return owner.isEmpty ? nil : owner
     }
@@ -214,15 +229,21 @@ struct AppLeftovers {
         func addApp(_ url: URL) {
             let name = url.deletingPathExtension().lastPathComponent
             result.names.insert(squash(name))
+            var app = InstalledApp(path: PathPolicy.realPath(url.path) ?? url.path, bundleID: nil, names: [name], executable: nil)
+            defer { result.apps.append(app) }
             let plist = url.appendingPathComponent("Contents/Info.plist")
             guard let data = try? Data(contentsOf: plist),
                   let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return }
             if let id = info["CFBundleIdentifier"] as? String {
                 result.bundleIDs.insert(id.lowercased())
                 if let vendor = vendor(of: id.lowercased()) { result.vendors.insert(vendor) }
+                app.bundleID = id
             }
             for key in ["CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"] {
-                if let value = info[key] as? String, !value.isEmpty { result.names.insert(squash(value)) }
+                if let value = info[key] as? String, !value.isEmpty {
+                    result.names.insert(squash(value))
+                    if key == "CFBundleExecutable" { app.executable = value } else if !app.names.contains(value) { app.names.append(value) }
+                }
             }
         }
         for folder in appFolders {
@@ -246,4 +267,14 @@ struct AppLeftovers {
         }
         return result
     }
+}
+
+/// An installed app, as the index of installed apps knows it.
+struct InstalledApp: Sendable, Equatable {
+    var path: String
+    var bundleID: String?
+    /// File name first, then the Info.plist names.
+    var names: [String]
+    var executable: String?
+    var displayName: String { names.last ?? names.first ?? (path as NSString).lastPathComponent }
 }

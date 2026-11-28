@@ -51,10 +51,54 @@ public struct Lorry: Sendable {
     }
 
     /// Moves each item to the Trash. Touches the disk; nothing else changes.
+    ///
+    /// Uninstall groups go first, each through its own entry: the app (`Collector.trashApp`),
+    /// then, only if the app went, its leftovers (`Collector.trashLeftover`). An app that's open
+    /// again or has changed stays on the kerb with the reason, and so does everything of its
+    /// group, so nobody is left with an installed app whose settings were binned.
     public func run(_ items: [KerbItem], trigger: Haul.Trigger, now: Date = Date()) -> Trip {
         var targets: [Collector.Target] = []
         var failed: [Failure] = []
-        for item in items {
+        var collected: [KerbItem] = []
+        var haulItems: [Haul.Item] = []
+        let uninstalls = items.filter { $0.uninstall != nil }
+        var appGone: [String: Bool] = [:]
+        for item in uninstalls where item.uninstall?.role == .app {
+            guard let tag = item.uninstall, let approved = tag.approved else { continue }
+            switch collector.trashApp(approved) {
+            case .trashed(let to):
+                appGone[tag.group] = true
+                collected.append(item)
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
+                                           uninstall: Haul.Uninstall(tag)))
+            case .deleted:
+                appGone[tag.group] = true
+                collected.append(item)
+            case .refused(let why), .failed(let why):
+                appGone[tag.group] = false
+                failed.append(Failure(item: item, reason: why))
+            }
+        }
+        for item in uninstalls where item.uninstall?.role == .leftover {
+            guard let tag = item.uninstall else { continue }
+            // A group whose app isn't on the kerb any more (taken in, or gone) still collects
+            // what's left of it; one whose app was refused just now waits for it.
+            if appGone[tag.group] == false {
+                failed.append(Failure(item: item, reason: "Waiting for \(tag.app) to go first."))
+                continue
+            }
+            switch collector.trashLeftover(item.url, owners: tag.owners) {
+            case .trashed(let to):
+                collected.append(item)
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
+                                           uninstall: Haul.Uninstall(tag)))
+            case .deleted:
+                collected.append(item)
+            case .refused(let why), .failed(let why):
+                failed.append(Failure(item: item, reason: why))
+            }
+        }
+        for item in items where item.uninstall == nil {
             guard let bin = bins.first(where: { $0.id == item.binID }) else {
                 failed.append(Failure(item: item, reason: "It doesn't belong to any bin now."))
                 continue
@@ -63,8 +107,6 @@ public struct Lorry: Sendable {
             targets.append(Collector.Target(item: scanItem, bin: bin))
         }
         let byPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        var collected: [KerbItem] = []
-        var haulItems: [Haul.Item] = []
         for report in collector.moveToTrash(targets) {
             guard let item = byPath[report.item.url.path] else { continue }
             switch report.outcome {
@@ -92,7 +134,7 @@ public struct Lorry: Sendable {
     /// Validate, collect, write up. The caller saves both stores afterwards.
     public func collect(kerb: inout KerbStore, history: inout HaulHistory, trigger: Haul.Trigger,
                         now: Date = Date()) -> Summary {
-        let dropped = kerb.validate(bins: bins, policy: collector.policy)
+        let dropped = kerb.validate(bins: bins, policy: collector.policy, apps: collector.apps)
         let trip = run(kerb.items, trigger: trigger, now: now)
         Self.apply(trip, kerb: &kerb, history: &history)
         return Summary(trip: trip, dropped: dropped)
@@ -163,11 +205,15 @@ public struct PutBack: Sendable {
     }
 
     public let policy: PathPolicy
+    /// For an uninstalled app: the mirror image of the permission that let it go (back into the
+    /// same Applications folder only). Nil: apps aren't put back.
+    public let apps: AppBundlePolicy?
     private let mover: any FileMover
 
-    public init(policy: PathPolicy = PathPolicy(), mover: any FileMover = SystemFileMover()) {
+    public init(policy: PathPolicy = PathPolicy(), mover: any FileMover = SystemFileMover(), apps: AppBundlePolicy? = nil) {
         self.policy = policy
         self.mover = mover
+        self.apps = apps
     }
 
     /// Can anything in this haul still be put back? (Something not yet restored is still in the
@@ -179,8 +225,12 @@ public struct PutBack: Sendable {
         }
     }
 
-    public func run(_ haul: Haul) -> [Report] {
-        haul.items.map { Report(item: $0, outcome: putBack($0)) }
+    /// `group`: only that uninstall's items (the Hauls list puts an uninstall back on its own).
+    /// An uninstalled app goes back before its leftovers.
+    public func run(_ haul: Haul, group: String? = nil) -> [Report] {
+        let chosen = haul.items.filter { group == nil || $0.uninstall?.group == group }
+        let ordered = chosen.filter { $0.uninstall?.role == .app } + chosen.filter { $0.uninstall?.role != .app }
+        return ordered.map { Report(item: $0, outcome: putBack($0)) }
     }
 
     /// Marks what came back in the history.
@@ -212,11 +262,20 @@ public struct PutBack: Sendable {
         guard Self.isInTrash(trashPath) else { return .refused("The record says it's somewhere other than the Trash.") }
         guard mover.itemExists(at: source) else { return .notInTrash }
         if mover.itemExists(at: destination) { return .occupied }
-        // Only ever back into the home folder, and never into somewhere Bin Man keeps out of,
-        // whatever the history file says.
         let parent = destination.deletingLastPathComponent()
         guard PathPolicy.realPath(parent.path) != nil else { return .folderGone }
-        if case .denied(let why) = policy.mayList(parent) { return .refused(why) }
+        if let uninstall = item.uninstall, uninstall.role == .app {
+            // The one way back out of home: an uninstalled app, into the Applications folder it
+            // came from, checked by the policy that let it go.
+            guard let apps else { return .refused("Bin Man can't put apps back from here.") }
+            if let why = apps.mayPutBack(original: item.originalPath, bundleID: uninstall.bundleID, from: trashPath) {
+                return .refused(why)
+            }
+        } else if case .denied(let why) = policy.mayList(parent) {
+            // Everything else: only ever back into the home folder, and never into somewhere Bin
+            // Man keeps out of, whatever the history file says.
+            return .refused(why)
+        }
         do {
             try mover.moveItem(at: source, to: destination)
             return .restored

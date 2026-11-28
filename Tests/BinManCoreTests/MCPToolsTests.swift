@@ -273,7 +273,8 @@ extension MCPTools.Outcome {
         // Recently active project: skipped and counted.
         try mac.file("Code/fresh/Package.swift")
         try mac.file("Code/fresh/.build/debug/thing", bytes: 80_000)
-        // A virtualenv proves itself from inside.
+        // A virtualenv proves itself from inside, beside a Python manifest.
+        try mac.file("Code/py/requirements.txt", modified: old)
         try mac.file("Code/py/.venv/pyvenv.cfg", modified: old)
         try mac.file("Code/py/.venv/lib/site.py", bytes: 40_000, modified: old)
         try mac.touch("Code/py/.venv", old); try mac.touch("Code/py", old)
@@ -288,7 +289,7 @@ extension MCPTools.Outcome {
         #expect(nm["evidence"] == "next to package.json")
         #expect(nm["project"] == "~/Code/old")
         #expect(nm["project_last_activity"]?.string?.hasSuffix("ago") == true)
-        #expect(out.item(path: "~/Code/py/.venv")?["evidence"] == "contains pyvenv.cfg")
+        #expect(out.item(path: "~/Code/py/.venv")?["evidence"] == "next to requirements.txt")
         #expect(out.result["skipped_recently_active"] == 1)
         #expect(out.result["complete"] == true)
 
@@ -297,7 +298,10 @@ extension MCPTools.Outcome {
         #expect(all.item(path: "~/Code/fresh/.build")?["evidence"] == "next to Package.swift")
 
         try mac.keep("Code/old/node_modules")
-        #expect(mac.call("find_dev_leftovers", [:]).item(path: "~/Code/old/node_modules")?["kept"] == true)
+        // Kept things aren't reported at all (the bin and the tool share one rule), only counted.
+        let afterKeep = mac.call("find_dev_leftovers", [:])
+        #expect(afterKeep.item(path: "~/Code/old/node_modules") == nil)
+        #expect(afterKeep.result["kept_skipped"] == 1)
     }
 
     // MARK: find_app_leftovers
@@ -501,7 +505,7 @@ extension MCPTools.Outcome {
 
     @Test func everyToolHasAnObjectSchemaAndADescription() {
         #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
-                                                    "find_dev_leftovers", "find_app_leftovers", "memory_overview",
+                                                    "find_dev_leftovers", "find_app_leftovers", "preview_uninstall", "memory_overview",
                                                     "propose_cleanup"])
         for d in MCPTools.definitions {
             #expect(d.inputSchema["type"] == "object", "\(d.name)")

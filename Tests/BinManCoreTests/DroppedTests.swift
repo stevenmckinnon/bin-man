@@ -162,10 +162,10 @@ import Testing
         let settings = ScanSettings(disabledBins: ["trash", "bigfiles"])
         let street = CleanupCategory.street(home: home, scan: settings).map(\.id)
         #expect(!street.contains("trash") && !street.contains("bigfiles"))
-        #expect(street.count == 6)
+        #expect(street.count == 7)
         let kerb = CleanupCategory.kerbBins(home: home, scan: settings).map(\.id)
         #expect(kerb.contains("bigfiles"))
-        #expect(kerb.last == CleanupCategory.droppedID)
+        #expect(kerb.suffix(2) == [CleanupCategory.droppedID, KerbStore.uninstallBinID])
         #expect(!street.contains(CleanupCategory.droppedID))
     }
 }

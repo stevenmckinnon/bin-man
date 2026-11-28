@@ -87,7 +87,13 @@ public struct DiskScanner: Sendable {
 
             var note: String?
             if items.isEmpty {
-                note = !unreadable.isEmpty ? Voice.binNoAccess : kept == bin.sources.count ? Voice.binKept : Voice.binEmpty
+                if bin.sources.isEmpty {
+                    note = Voice.Projects.noFolders
+                } else if bin.sources.contains(where: { if case .oldProjects = $0.strategy { true } else { false } }) {
+                    note = !unreadable.isEmpty ? Voice.binNoAccess : kept == bin.sources.count ? Voice.binKept : Voice.Projects.nothingOld
+                } else {
+                    note = !unreadable.isEmpty ? Voice.binNoAccess : kept == bin.sources.count ? Voice.binKept : Voice.binEmpty
+                }
             }
             let elapsed = Date().timeIntervalSince(started)
             Self.log.debug("Scanned \(bin.id, privacy: .public): \(items.count) items in \(elapsed, format: .fixed(precision: 2))s")
@@ -102,7 +108,7 @@ public struct DiskScanner: Sendable {
     /// One thing to measure.
     private enum Unit: Sendable {
         /// `threads`: one big cache gets several walkers; many small children are already parallel.
-        case measure(URL, modified: Date?, sourceID: String, threads: Int)
+        case measure(URL, modified: Date?, sourceID: String, threads: Int, project: ScanItem.ProjectDetail? = nil)
         case findLarge(root: URL, source: CleanupSource, minBytes: Int64, olderThanDays: Int)
     }
 
@@ -152,6 +158,20 @@ public struct DiskScanner: Sendable {
 
         case .handPicked:
             return .missing
+
+        case .oldProjects(let days):
+            let search = ProjectFinder(policy: policy).search(roots: [root], olderThanDays: days, now: now(), cancel: cancel)
+            var units: [Unit] = []
+            for project in search.projects {
+                for candidate in project.candidates {
+                    let url = URL(fileURLWithPath: candidate.path)
+                    let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    let detail = ScanItem.ProjectDetail(project: project.path, lastWorked: project.lastWorked,
+                                                        relative: candidate.relative, reason: candidate.rule.reason)
+                    units.append(.measure(url, modified: modified, sourceID: source.id, threads: 2, project: detail))
+                }
+            }
+            return .units(units)
 
         case .children, .childrenOlderThan:
             var cutoff: Date?
@@ -203,9 +223,9 @@ public struct DiskScanner: Sendable {
     /// Blocking.
     private func run(_ unit: Unit, cancel: CancellationFlag) -> [ScanItem] {
         switch unit {
-        case .measure(let url, let modified, let sourceID, let threads):
+        case .measure(let url, let modified, let sourceID, let threads, let project):
             guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: threads, cancel: cancel) else { return [] }
-            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID)]
+            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project)]
 
         case .findLarge(let root, let source, let minBytes, let days):
             let cutoff = now().addingTimeInterval(-Double(days) * 86_400)

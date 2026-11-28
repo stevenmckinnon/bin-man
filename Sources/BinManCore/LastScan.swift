@@ -24,7 +24,9 @@ import os
 ///                   "root": "/Users/me/Library/Caches", "totalBytes": 123456 }],
 ///     "items": [{ "path": "/Users/me/Library/Caches/foo", "bytes": 1234,
 ///                 "modified": "2026-01-01T00:00:00Z",   // key absent when unknown
-///                 "sourceID": "caches.library" }]       // biggest first
+///                 "sourceID": "caches.library",        // biggest first
+///                 "project": { "project": "/Users/me/Developer/app", "lastWorked": "…",   // "Old projects"
+///                              "relative": "node_modules", "reason": "npm packages. …" } }]  // only (0.13)
 ///   }]
 /// }
 /// ```
@@ -58,6 +60,8 @@ public struct LastScanFile: Codable, Sendable, Equatable {
         public let bytes: Int64
         public let modified: Date?
         public let sourceID: String
+        /// Items of the "Old projects" bin: the project they're in (added in 0.13; absent otherwise).
+        public var project: ScanItem.ProjectDetail?
     }
 
     public let schemaVersion: Int
@@ -82,7 +86,7 @@ public struct LastScanFile: Codable, Sendable, Equatable {
                            totalBytes: result.items.filter { $0.sourceID == source.id }.reduce(0) { $0 + $1.bytes })
                 },
                 items: result.items.map {
-                    Item(path: $0.url.path, bytes: $0.bytes, modified: $0.modified, sourceID: $0.sourceID)
+                    Item(path: $0.url.path, bytes: $0.bytes, modified: $0.modified, sourceID: $0.sourceID, project: $0.project)
                 })
         }
     }
@@ -94,7 +98,7 @@ public struct LastScanFile: Codable, Sendable, Equatable {
             let items = saved.items.compactMap { item -> ScanItem? in
                 guard bin.source(id: item.sourceID) != nil else { return nil }
                 return ScanItem(url: URL(fileURLWithPath: item.path), bytes: item.bytes,
-                                modified: item.modified, sourceID: item.sourceID)
+                                modified: item.modified, sourceID: item.sourceID, project: item.project)
             }
             return ScanResult(category: bin, items: items, note: saved.note,
                               unreadableSourceIDs: saved.unreadableSources, scannedAt: saved.scannedAt)

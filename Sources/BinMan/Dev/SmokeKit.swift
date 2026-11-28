@@ -174,6 +174,10 @@ enum SmokeKit {
             "accessibilityCustomActions": "AXCustomActions",
         ]
         var role: String { read("accessibilityRole") as? String ?? "" }
+        var isEnabled: Bool {
+            if object.responds(to: NSSelectorFromString("isAccessibilityEnabled")) { return (object.value(forKey: "accessibilityEnabled") as? Bool) ?? true }
+            return (SmokeKit.attribute(object, "AXEnabled") as? Bool) ?? true
+        }
         var label: String { read("accessibilityLabel") as? String ?? "" }
         var title: String { read("accessibilityTitle") as? String ?? "" }
         var help: String { read("accessibilityHelp") as? String ?? "" }

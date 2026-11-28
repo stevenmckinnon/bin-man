@@ -104,6 +104,8 @@ struct BinManCommands: Commands {
             Button("Scan Again") { AppModel.shared?.scanFromMenu() }
                 .keyboardShortcut("r")
             Button("Put Out Everything Safe") { AppModel.shared?.model.putOutEverythingSafe() }
+            Divider()
+            Button("Uninstall an App…") { AppModel.shared?.chooseAppToUninstall() }
         }
         CommandGroup(before: .sidebar) {
             Button("Show or Hide the Bin Man Chat") { AppModel.shared?.toggleChatFromMenu() }

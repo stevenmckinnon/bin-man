@@ -148,6 +148,8 @@ struct StreetView: View {
         let onKerb = model.kerb.kerb.bytesByBin
         let visit = arrived ? selectedIndex.map { (index: $0, side: layout.stand(forBin: $0).side) } : nil
 
+        let crateBytes = onKerb[KerbStore.uninstallBinID] ?? 0
+        let crateGroups = model.kerb.kerb.uninstallGroups.count
         let bins = categories.enumerated().map { index, category -> StreetScene.Bin in
             let result = model.results.first { $0.id == category.id }
             let bytes = result?.totalBytes ?? 0
@@ -181,7 +183,9 @@ struct StreetView: View {
             lorryElapsed: model.lorryStart.map { now.timeIntervalSince($0) },
             seagullOnHead: (model.seagullUntil ?? .distantPast) > now,
             replyLabels: replies,
-            speechAnchorX: anchor)
+            speechAnchorX: anchor,
+            crate: crateBytes > 0 ? min(2, max(1, crateGroups)) : 0,
+            crateAwaitingLorry: (model.lorryBags[KerbStore.uninstallBinID] ?? 0) > 0 ? 1 : 0)
     }
 
     // MARK: Walking
@@ -399,6 +403,14 @@ struct StreetScene {
     /// rooftops (they move slower: parallax).
     var scroll: Double = 0
     var skylineScroll: Double = 0
+    /// Uninstalls on the kerb: they belong to no bin, so they wait in a crate of their own at the
+    /// left end of the pavement (0 none, 1 one app, 2 more).
+    var crate: Int = 0
+    /// Crates the lorry is on its way to collect.
+    var crateAwaitingLorry: Int = 0
+
+    /// Where the crate sits, left of the first bin, against the kerb.
+    static let crateX = 2
 
     static func level(for bytes: Int64) -> Int {
         switch bytes {
@@ -427,8 +439,9 @@ struct StreetScene {
 
     /// The lorry's round, from the bins that had bags out when it set off.
     var lorryRoute: LorryRoute {
-        LorryRoute(stopColumns: bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }.map(lorryStop(forBin:)),
-                   streetCols: layout.cols, lorryLength: Self.lorryLength)
+        let binStops = bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }.map(lorryStop(forBin:))
+        return LorryRoute(stopColumns: (crateAwaitingLorry > 0 ? [Self.crateX + 2] : []) + binStops,
+                          streetCols: layout.cols, lorryLength: Self.lorryLength)
     }
 
     enum Phase { case dawn, day, dusk, night }
@@ -793,12 +806,23 @@ struct StreetScene {
     private func drawKerbBags(_ lorry: LorryRoute.State?, _ px: Px) {
         let route = lorry != nil ? lorryRoute : nil
         let stops = bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }
+        // The crate is the first stop when it's going.
+        let offset = crateAwaitingLorry > 0 ? 1 : 0
+        if let lorry, crateAwaitingLorry > 0 {
+            // Still there until the lorry has been and gone from it.
+            if lorry.done == 0 && lorry.parkedAt == nil { drawCrate(crateAwaitingLorry, px) }
+            else if lorry.parkedAt == 0, lorry.stopProgress < 0.5 { drawCrate(crateAwaitingLorry, px, lift: Int(lorry.stopProgress * 16)) }
+            else if crate > 0 { drawCrate(crate, px) }
+        } else if crate > 0 {
+            drawCrate(crate, px)
+        }
         for (index, bin) in bins.enumerated() {
             let x = layout.binX(index)
-            guard let lorry, let route, let stop = stops.firstIndex(of: index) else {
+            guard let lorry, let route, let found = stops.firstIndex(of: index) else {
                 drawBags(bin.bags, x: x, px)
                 continue
             }
+            let stop = found + offset
             let count = max(bin.bags, bin.bagsAwaitingLorry)
             if stop > lorry.done || (stop == lorry.done && lorry.parkedAt == nil) {
                 drawBags(count, x: x, px) // not reached yet
@@ -823,6 +847,33 @@ struct StreetScene {
     }
 
     static let bagSpots: [(dx: Int, dy: Int)] = [(0, 0), (6, 0), (3, -4)]
+
+    /// A wooden crate with an app's icon peeking out: an uninstall waiting for the lorry. Two
+    /// stacked when there's more than one. `lift` raises it as it goes up into the hopper.
+    private func drawCrate(_ count: Int, _ px: Px, lift: Int = 0) {
+        guard count > 0 else { return }
+        let x = Self.crateX, ground = layout.kerbRow - 2 - lift
+        let wood = Color(hex: 0xB07A43), dark = Color(hex: 0x7A4E25), light = Color(hex: 0xD6A56B), ink = Color(hex: 0x3A2414)
+        func box(_ bx: Int, _ bottom: Int, _ w: Int, _ h: Int) {
+            let top = bottom - h + 1
+            px(bx, top, w, h, ink)                                    // outline
+            px(bx + 1, top + 1, w - 2, h - 2, wood)
+            px(bx + 1, top + 1, w - 2, 1, light)                      // top edge catching the light
+            var slat = top + 3
+            while slat < bottom - 1 { px(bx + 1, slat, w - 2, 1, dark); slat += 3 }
+            px(bx + 1, top + 1, 1, h - 2, dark); px(bx + w - 2, top + 1, 1, h - 2, dark) // corner posts
+        }
+        if lift == 0 { px(x, ground + 1, 10, 1, .black.opacity(0.2)) } // shadow on the kerb
+        box(x, ground, 10, 7)
+        if count > 1 { box(x + 1, ground - 7, 8, 5) }
+        // The app's icon, a rounded tile, peeking out of the top crate.
+        let top = count > 1 ? ground - 11 : ground - 6
+        let tileTop = top - 3
+        px(x + 3, tileTop, 4, 4, Color(hex: 0x3A6FD8))
+        px(x + 2, tileTop + 1, 1, 2, Color(hex: 0x2A55AE)); px(x + 7, tileTop + 1, 1, 2, Color(hex: 0x2A55AE))
+        px(x + 4, tileTop + 1, 2, 2, Color(hex: 0xF4F4F0))
+        px(x + 1, top, 8, 1, ink) // the crate's rim in front of it
+    }
 
     /// Tied bin bags at the kerb edge in front of a bin: what's going out on collection.
     private func drawBags(_ count: Int, x: Int, _ px: Px) {

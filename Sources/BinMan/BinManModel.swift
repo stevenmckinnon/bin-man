@@ -115,6 +115,13 @@ final class BinManModel {
     /// A notification asked for the kerb review or the hauls list; the kerb bar opens it.
     var route: KerbRoute?
 
+    /// The uninstall card, while one is up.
+    var uninstall: UninstallSession?
+    /// The Memory panel's quit desk, for "Ask it to quit" (polite only).
+    @ObservationIgnored var quitDesk: QuitDesk?
+    /// Brings the main window forward (an app dropped on the menu bar).
+    @ObservationIgnored var showWindowForUninstall: (() -> Void)?
+
     /// Debug mode: collection is refused, whatever's on the kerb.
     var dryRun = false
 
@@ -475,6 +482,10 @@ final class BinManModel {
         } else if failures > 0 {
             speech = Voice.collectedPartly(freed, failures: failures)
             worried = true
+        } else if let app = summary.collected.first(where: { $0.uninstall?.role == .app })?.uninstall?.app, milestone == nil {
+            speech = Voice.Uninstall.uninstalled(app)
+            celebrate()
+            if trigger == .manual { offer(.collected) }
         } else {
             speech = milestone ?? Voice.collected(freed, count: summary.collected.count)
             celebrate()
@@ -509,6 +520,16 @@ final class BinManModel {
     /// that looks there, or the dropped-on-me bin.
     func drop(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
+        // An app means "uninstall this": its own card, one app at a time. Anything else dropped
+        // with it is put out as usual.
+        let apps = urls.filter(Self.looksLikeApp)
+        if let first = apps.first {
+            beginUninstall(first)
+            if apps.count > 1 { uninstall?.line = Voice.Uninstall.oneAtATime }
+            let rest = urls.filter { !Self.looksLikeApp($0) }
+            if !rest.isEmpty { await drop(rest) }
+            return
+        }
         // Only the menu bar can drop while the game's up (the street refuses): the street takes over.
         suspendGame()
         touch()
@@ -580,17 +601,18 @@ final class BinManModel {
     @ObservationIgnored private var pendingRescan: Task<Void, Never>?
 
     /// Undoes a haul as far as the Trash allows.
-    func putBack(_ haulID: UUID) async {
+    func putBack(_ haulID: UUID, group: String? = nil) async {
         guard !isBinning, !kerb.isPuttingBack else { return }
         suspendGame()
         touch()
-        let reports = await kerb.putBack(haulID)
+        let reports = await kerb.putBack(haulID, group: group)
         guard !reports.isEmpty else { return }
         let restored = reports.filter(\.outcome.succeeded).count
         let skipped = reports.filter { !$0.outcome.succeeded && $0.outcome != .alreadyBack }.count
+        let app = reports.first { $0.item.uninstall?.role == .app && $0.outcome.succeeded }?.item.uninstall?.app
         switch PutBack.result(of: reports) {
         case .all:
-            speech = Voice.putBack(count: restored)
+            speech = app.map(Voice.Uninstall.putBack) ?? Voice.putBack(count: restored)
             worried = false
             act(.sheepish, for: 3)
             offer(.putBack)
@@ -697,6 +719,17 @@ final class BinManModel {
             results[index].items.removeAll { entry.covers($0.url) }
         }
         speech = Voice.kept(url.lastPathComponent)
+        scheduleSave()
+    }
+
+    /// "Keep this project": nothing inside it is suggested again.
+    func keepProject(_ path: String) {
+        guard !game.isUp else { return }
+        touch()
+        let url = URL(fileURLWithPath: path)
+        guard let entry = kerb.keep(url) else { return }
+        for index in results.indices { results[index].items.removeAll { entry.covers($0.url) } }
+        speech = Voice.Projects.keptProject(url.lastPathComponent)
         scheduleSave()
     }
 

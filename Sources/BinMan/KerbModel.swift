@@ -22,6 +22,12 @@ final class KerbModel {
 
     /// Every bin a kerb item can belong to (the whole catalog and the dropped-on-me bin).
     var bins: [CleanupCategory]
+    /// The Applications folders apps may be uninstalled from (a fake one in the smoke run; none
+    /// in an isolated run without a stand-in home).
+    @ObservationIgnored var appRoots: [URL] = AppBundlePolicy.liveRoots
+    /// What's running, checked again when an uninstalled app is collected.
+    @ObservationIgnored var running: any RunningAppProbe = ProcessTableProbe()
+    @ObservationIgnored var signing: any SigningReader = SystemSigningReader()
     private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "kerb")
 
     /// `directory` nil keeps everything in memory (renders, previews).
@@ -36,6 +42,11 @@ final class KerbModel {
 
     var keep: KeepList { keepStore.list }
     var policy: PathPolicy { PathPolicy(keep: keep) }
+    /// The one permission outside home, for uninstalling (see `AppBundlePolicy`).
+    var appPolicy: AppBundlePolicy {
+        let own = Bundle.main.bundlePath.lowercased().hasSuffix(".app") ? Bundle.main.bundlePath : nil
+        return AppBundlePolicy(roots: appRoots, keep: keep, signing: signing, ownBundlePath: own)
+    }
     var latestHaul: Haul? { history.latest }
     var canPutBackLatest: Bool { latestHaul.map { restorable.contains($0.id) } ?? false }
 
@@ -69,6 +80,22 @@ final class KerbModel {
         return outcome
     }
 
+    /// An app and the leftovers the user ticked, as one group. Returns the outcome.
+    @discardableResult
+    func putOutUninstall(_ plan: UninstallPlan, leftovers: [Leftover]) -> KerbAddOutcome {
+        guard !isCollecting else { return .refused("The lorry's already loading.") }
+        let outcome = kerb.putOutUninstall(app: ApprovedApp(plan.app), name: plan.app.name, appBytes: plan.appBytes,
+                                           leftovers: leftovers, owners: plan.owners, apps: appPolicy, policy: policy).outcome
+        if outcome.added { save() }
+        return outcome
+    }
+
+    func takeInGroup(_ group: String) {
+        guard !isCollecting else { return }
+        kerb.removeGroup(group)
+        save()
+    }
+
     func takeIn(_ paths: [String]) {
         guard !isCollecting, !paths.isEmpty else { return }
         kerb.remove(paths: paths)
@@ -85,7 +112,7 @@ final class KerbModel {
     @discardableResult
     func validate() -> [KerbDrop] {
         guard !isCollecting else { return [] }
-        let drops = kerb.validate(bins: bins, policy: policy)
+        let drops = kerb.validate(bins: bins, policy: policy, apps: appPolicy)
         if !drops.isEmpty {
             log.info("Validation took \(drops.count) items off the kerb")
             save()
@@ -103,7 +130,7 @@ final class KerbModel {
         guard !kerb.isEmpty else { return Lorry.Summary(trip: .init(haul: nil, collected: [], failed: []), dropped: dropped) }
         isCollecting = true
         defer { isCollecting = false }
-        let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher), bins: bins)
+        let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher, apps: appPolicy, running: running), bins: bins)
         let items = kerb.items
         let trip = await Task.detached(priority: .userInitiated) { lorry.run(items, trigger: trigger) }.value
         Lorry.apply(trip, kerb: &kerb, history: &history)
@@ -120,12 +147,13 @@ final class KerbModel {
 
     // MARK: Put back
 
-    func putBack(_ haulID: UUID) async -> [PutBack.Report] {
+    /// `group`: just that uninstall from the haul.
+    func putBack(_ haulID: UUID, group: String? = nil) async -> [PutBack.Report] {
         guard !isPuttingBack, let haul = history.haul(id: haulID) else { return [] }
         isPuttingBack = true
         defer { isPuttingBack = false }
-        let putBack = PutBack()
-        let reports = await Task.detached(priority: .userInitiated) { putBack.run(haul) }.value
+        let putBack = PutBack(policy: policy, apps: appPolicy)
+        let reports = await Task.detached(priority: .userInitiated) { putBack.run(haul, group: group) }.value
         PutBack.apply(reports, haulID: haulID, history: &history)
         save(.history)
         await refreshRestorable()

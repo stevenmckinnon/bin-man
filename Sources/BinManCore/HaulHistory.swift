@@ -7,6 +7,27 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
         case binDay
     }
 
+    /// Part of an uninstall (0.13): which one, and whether this is the app or a leftover.
+    public struct Uninstall: Codable, Sendable, Equatable {
+        public let group: String
+        public let app: String
+        public let bundleID: String
+        public let role: UninstallTag.Role
+
+        public init(group: String, app: String, bundleID: String, role: UninstallTag.Role) {
+            self.group = group
+            self.app = app
+            self.bundleID = bundleID
+            self.role = role
+        }
+
+        public init(_ tag: UninstallTag) {
+            self.init(group: tag.group, app: tag.app, bundleID: tag.bundleID, role: tag.role)
+        }
+
+        public var title: String { "Uninstall \(app)" }
+    }
+
     public struct Item: Codable, Sendable, Equatable {
         public let originalPath: String
         public let bytes: Int64
@@ -15,13 +36,17 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
         public let binID: String
         /// Moved back to `originalPath` by put-back.
         public var restored: Bool
+        /// Absent unless it was part of an uninstall.
+        public let uninstall: Uninstall?
 
-        public init(originalPath: String, bytes: Int64, trashPath: String?, binID: String, restored: Bool = false) {
+        public init(originalPath: String, bytes: Int64, trashPath: String?, binID: String, restored: Bool = false,
+                    uninstall: Uninstall? = nil) {
             self.originalPath = originalPath
             self.bytes = bytes
             self.trashPath = trashPath
             self.binID = binID
             self.restored = restored
+            self.uninstall = uninstall
         }
 
         public var name: String { URL(fileURLWithPath: originalPath).lastPathComponent }
@@ -47,6 +72,18 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
 
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     public var itemCount: Int { items.count }
+
+    /// The uninstalls in this haul: (group id, app name, its items), in the order they appear.
+    public var uninstalls: [(group: String, app: String, items: [Item])] {
+        var order: [String] = []
+        var byGroup: [String: [Item]] = [:]
+        for item in items {
+            guard let u = item.uninstall else { continue }
+            if byGroup[u.group] == nil { order.append(u.group) }
+            byGroup[u.group, default: []].append(item)
+        }
+        return order.compactMap { id in byGroup[id].flatMap { list in list.first?.uninstall.map { (id, $0.app, list) } } }
+    }
 
     public var restoration: Restoration {
         let restored = items.filter(\.restored).count
@@ -108,7 +145,9 @@ public struct HaulEvent: Codable, Sendable, Equatable {
 ///   "hauls": [{ "id": "UUID", "date": "…", "trigger": "manual",      // or "binDay"
 ///               "items": [{ "originalPath": "/Users/me/Library/Caches/foo", "bytes": 123,
 ///                           "trashPath": "/Users/me/.Trash/foo",     // absent when unknown
-///                           "binID": "caches", "restored": false }] }],
+///                           "binID": "caches", "restored": false,
+///                           "uninstall": { "group": "UUID", "app": "Figma",             // 0.13, only for
+///                                          "bundleID": "…", "role": "app" } }] }],  // an uninstall
 ///   "events": [{ "kind": "skipEmptied", "date": "…", "bytes": 123 }] }   // optional; added in 0.2
 /// ```
 public struct HaulHistory: Sendable {

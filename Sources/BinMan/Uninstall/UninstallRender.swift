@@ -1,0 +1,133 @@
+import BinManCore
+import SwiftUI
+
+/// Offscreen renders for 0.13's screens, from made-up contents (nothing on disk is read or touched
+/// except the PNGs written):
+/// - `--render-uninstall out.png`: the uninstall card in each state, light and dark.
+/// - `--render-projects out.png`: the "Old projects" bin's grouped list and its empty state, at
+///   the narrowest detail column and a wide one.
+@MainActor
+enum UninstallRender {
+    static func handle(_ args: [String]) -> Bool {
+        func path(_ flag: String) -> URL? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return URL(fileURLWithPath: args[i + 1])
+        }
+        if let url = path("--render-uninstall") { card(to: url); return true }
+        if let url = path("--render-projects") { projects(to: url); return true }
+        return false
+    }
+
+    static func samplePlan(items: Bool = true) -> UninstallPlan {
+        let home = AppPaths.home.path
+        let app = AppBundleInfo(path: "/Applications/Figma.app", bundleID: "com.figma.Desktop", name: "Figma", version: "125.4.9",
+                                executable: "Figma", signing: AppSigning(teamID: "T8RA8NE3B7"), device: 1, inode: 1,
+                                innerBundleIDs: [], names: ["Figma"])
+        func l(_ p: String, _ k: LeftoverKind, _ c: Leftover.Confidence, _ e: String, _ b: Int64) -> Leftover {
+            Leftover(path: home + "/Library/" + p, kind: k, confidence: c, evidence: e, bytes: b)
+        }
+        let list: [Leftover] = items ? [
+            l("Application Support/Figma", .applicationSupport, .possible, "it has the app's name", 1_200_000_000),
+            l("Application Support/com.figma.Desktop", .applicationSupport, .confident, "named after its bundle id (com.figma.Desktop)", 84_000_000),
+            l("Caches/com.figma.Desktop", .caches, .confident, "named after its bundle id (com.figma.Desktop)", 210_000_000),
+            l("Caches/com.figma.Desktop.ShipIt", .caches, .confident, "named after its bundle id (com.figma.Desktop)", 96_000_000),
+            l("Preferences/com.figma.Desktop.plist", .preferences, .confident, "named after its bundle id (com.figma.Desktop)", 8_192),
+            l("Saved Application State/com.figma.Desktop.savedState", .savedState, .confident, "named after its bundle id (com.figma.Desktop)", 40_960),
+            l("HTTPStorages/com.figma.Desktop", .webData, .confident, "named after its bundle id (com.figma.Desktop)", 1_100_000),
+            l("Logs/DiagnosticReports/Figma-2026-10-02-101010.ips", .crashReports, .confident, "a crash report filed under Figma, the app's program", 52_000),
+        ] : []
+        let left: [LeftAlone] = items ? [
+            LeftAlone(path: home + "/Library/Group Containers/T8RA8NE3B7.com.figma.shared", kind: .groupContainers,
+                      why: "Shared with FigJam.", shared: true),
+        ] : []
+        return UninstallPlan(app: app, appBytes: 480_000_000, lastOpened: Date().addingTimeInterval(-86_400 * 40),
+                             items: list, leftAlone: left)
+    }
+
+    static func card(to url: URL) {
+        let model = BinManModel(persist: false)
+        func ready() -> UninstallSession {
+            let s = UninstallSession(url: URL(fileURLWithPath: "/Applications/Figma.app"))
+            s.show(samplePlan())
+            return s
+        }
+        let found = ready()
+        let kept = ready(); kept.toggleKeepSettings()
+        let running = ready(); running.setRunning([501]); running.setQuitting(.asking)
+        let open = ready(); open.setRunning([501])
+        let only = UninstallSession(url: URL(fileURLWithPath: "/Applications/Calculator Pro.app")); only.show(samplePlan(items: false))
+        let looking = UninstallSession(url: URL(fileURLWithPath: "/Applications/Figma.app")); looking.line = "Right, let's see what's yours…"
+        func refused(_ name: String, _ r: UninstallRefusal) -> UninstallSession {
+            let s = UninstallSession(url: URL(fileURLWithPath: "/Applications/\(name).app")); s.refuse(r); return s
+        }
+        let refusals: [UninstallSession] = [
+            refused("Safari", .apple), refused("Bin Man", .binMan), refused("Kept", .kept("Kept")),
+            refused("Folder", .notABundle), refused("Installer", .otherVolume), refused("Locked", .needsAdmin),
+            refused("Link", .link("/Users/me/Apps/Real.app")), refused("Simulator", .nested("Xcode")),
+            refused("Elsewhere", .notInApplications), refused("Gone", .gone),
+        ]
+        func card(_ s: UninstallSession) -> some View { UninstallCard(session: s).environment(model).fixedSize() }
+        for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+            let sheet = HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 16) { card(found); card(kept) }
+                VStack(alignment: .leading, spacing: 16) { card(open); card(running); card(only); card(looking) }
+                VStack(alignment: .leading, spacing: 16) { ForEach(refusals.prefix(5)) { card($0) } }
+                VStack(alignment: .leading, spacing: 16) { ForEach(refusals.dropFirst(5)) { card($0) } }
+            }
+            .padding(16)
+            .background(Color(nsColor: .underPageBackgroundColor))
+            .environment(\.colorScheme, scheme)
+            let target = suffix.isEmpty ? url : URL(fileURLWithPath: url.deletingPathExtension().path + suffix + ".png")
+            Snapshot.write(sheet.preferredColorScheme(scheme), to: target, appearance: scheme == .dark ? .darkAqua : .aqua)
+        }
+    }
+
+    static func projects(to url: URL) {
+        let home = AppPaths.home
+        let scan = ScanSettings()
+        var bin = CleanupCategory.catalog(home: home, scan: scan).first { $0.id == CleanupCategory.projectsID }!
+        let root = home.appendingPathComponent("Developer")
+        let source = CleanupSource(id: "projects:" + root.path, name: "~/Developer", root: root, strategy: .oldProjects(olderThanDays: 90))
+        bin = CleanupCategory(id: bin.id, name: bin.name, shortName: bin.shortName, detail: bin.detail, quip: bin.quip,
+                              symbol: bin.symbol, safety: bin.safety, sources: [source])
+        func item(_ project: String, _ relative: String, _ bytes: Int64, _ months: Double, _ rule: Int) -> ScanItem {
+            let p = root.appendingPathComponent(project).path
+            let r = ProjectRules.all[rule]
+            return ScanItem(url: URL(fileURLWithPath: p + "/" + relative), bytes: bytes, modified: nil, sourceID: source.id,
+                            project: .init(project: p, lastWorked: Date().addingTimeInterval(-months * 30 * 86_400),
+                                           relative: relative, reason: r.reason))
+        }
+        let items = [
+            item("shop-frontend", "node_modules", 1_840_000_000, 7, 0),
+            item("shop-frontend", ".next", 420_000_000, 7, 6),
+            item("shop-frontend", "packages/admin/node_modules", 610_000_000, 7, 0),
+            item("RustToy", "target", 2_900_000_000, 14, 2),
+            item("OldiOSApp", "Pods", 380_000_000, 26, 3),
+            item("OldiOSApp", "DerivedData", 1_100_000_000, 26, 4),
+            item("ml-notebook", ".venv", 2_200_000_000, 4, 15),
+        ]
+        func detail(_ result: ScanResult, width: Double) -> some View {
+            let app = AppModel(persist: false)
+            app.model.skipLaunch()
+            app.model.results = [result]
+            app.model.selectedCategoryID = CleanupCategory.projectsID
+            return DetailView(confirmEmptyTrash: .constant(false))
+                .environment(app.model).environment(app).environment(app.chat)
+                .frame(width: width, height: 520)
+        }
+        let full = ScanResult(category: bin, items: items.sorted { $0.bytes > $1.bytes })
+        let noFolders = ScanResult(category: CleanupCategory(id: bin.id, name: bin.name, shortName: bin.shortName, detail: bin.detail,
+                                                             quip: bin.quip, symbol: bin.symbol, safety: bin.safety, sources: []),
+                                   items: [], note: Voice.Projects.noFolders)
+        let sheet = VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 16) {
+                detail(full, width: 560)
+                detail(full, width: 900)
+            }
+            detail(noFolders, width: 560)
+        }
+        .padding(16)
+        .background(Color(nsColor: .windowBackgroundColor))
+        Snapshot.write(sheet, to: url)
+    }
+}

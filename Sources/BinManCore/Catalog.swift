@@ -21,6 +21,17 @@ extension CleanupCategory {
             sources: [CleanupSource(id: droppedSourceID, name: "Dropped on Bin Man", root: home, strategy: .handPicked)])
     }
 
+    /// Where an uninstall's things sit on the kerb. Never scanned, never on the street (its
+    /// bags go in a crate of their own). Its items are checked by `AppBundlePolicy` and
+    /// `LeftoverPolicy`, never by this bin's folder.
+    public static func uninstall(home: URL) -> CleanupCategory {
+        CleanupCategory(
+            id: KerbStore.uninstallBinID, name: "Uninstalled apps", shortName: "Uninstall",
+            detail: "Apps you dropped on Bin Man to uninstall, and what went with them.",
+            quip: Voice.Quip.dropped, symbol: "shippingbox", safety: .review,
+            sources: [CleanupSource(id: KerbStore.uninstallLeftoverSource, name: "Uninstalled apps", root: home, strategy: .handPicked)])
+    }
+
     /// The bins on the street and in scans: the catalog without the ones switched off.
     public static func street(home: URL, scan: ScanSettings = ScanSettings()) -> [CleanupCategory] {
         catalog(home: home, scan: scan).filter { scan.isEnabled($0.id) }
@@ -29,10 +40,23 @@ extension CleanupCategory {
     /// Every bin a kerb item can belong to: the whole catalog (switched off or not, so turning a bin
     /// off never quietly drops what was already put out) and the dropped-on-me bin.
     public static func kerbBins(home: URL, scan: ScanSettings = ScanSettings()) -> [CleanupCategory] {
-        catalog(home: home, scan: scan) + [dropped(home: home)]
+        catalog(home: home, scan: scan) + [dropped(home: home), uninstall(home: home)]
     }
 
-    /// The eight bins on the street. Every path is relative to `home` so tests can point it at a fake one.
+    public static let projectsID = "projects"
+
+    /// The "Old projects" bin's sources: one per project folder searched (see `ProjectFinder.roots`).
+    /// Ids are the folder's path, so a kerb item stays tied to its folder across launches.
+    public static func projectSources(home: URL, scan: ScanSettings) -> [CleanupSource] {
+        let homePath = PathPolicy.realPath(home.path) ?? home.path
+        return ProjectFinder.roots(home: home, extra: scan.projectFolders, policy: PathPolicy(home: home)).map { root in
+            let shown = root.path.hasPrefix(homePath + "/") ? "~/" + root.path.dropFirst(homePath.count + 1) : root.path
+            return CleanupSource(id: "projects:" + root.path, name: shown, root: root,
+                                 strategy: .oldProjects(olderThanDays: scan.projectsAgeDays))
+        }
+    }
+
+    /// The nine bins on the street. Every path is relative to `home` so tests can point it at a fake one.
     ///
     /// Package cache locations are the tools' own macOS defaults (checked against each tool's docs);
     /// anyone who has moved theirs simply gets an empty source, never a wrong one.
@@ -93,6 +117,12 @@ extension CleanupCategory {
                     source("packages.cocoapods", "CocoaPods", "Library/Caches/CocoaPods", .wholeFolder),
                     source("packages.homebrew", "Homebrew", "Library/Caches/Homebrew", .wholeFolder),
                 ]
+            ),
+            CleanupCategory(
+                id: projectsID, name: "Old projects", shortName: "Projects",
+                detail: "Build and dependency folders in projects you haven't worked on for \(ScanSettings.ageWords(scan.projectsAgeDays)). Each one sits beside the file that makes it again.",
+                quip: Voice.Quip.projects, symbol: "folder.badge.gearshape", safety: .review,
+                sources: projectSources(home: home, scan: scan)
             ),
             CleanupCategory(
                 id: "downloads", name: "Old downloads", shortName: "Downloads",

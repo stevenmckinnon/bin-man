@@ -140,14 +140,14 @@ enum CharacterRender {
     // MARK: Sample street
 
     nonisolated static let safeties = CleanupCategory.all.map(\.safety)
-    nonisolated static let levels = [4, 2, 4, 1, 3, 0, 2, 1]
-    nonisolated static let kerbBags = [3, 1, 2, 0, 2, 1, 1, 0]
+    nonisolated static let levels = [4, 2, 4, 1, 3, 3, 0, 2, 1]
+    nonisolated static let kerbBags = [3, 1, 2, 0, 2, 2, 1, 1, 0]
 
     /// The street with sample bins, as the scene would draw it with him at `selected`.
     static func scene(width: Double, selected: Int?, hour: Int = 11, minute: Int = 0, mood: CrabMood = .idle,
                       almanac: Almanac = Almanac(season: .autumn, occasion: nil, weather: .clear), life: Bool = false,
                       t: Double = 12.3, speech: String = "", bags: [Int] = kerbBags, awaiting: [Int] = [],
-                      lorry: Double? = nil, seagull: Bool = false, crabX: Int? = nil) -> some View {
+                      lorry: Double? = nil, seagull: Bool = false, crabX: Int? = nil, crate: Int = 1) -> some View {
         let layout = StreetLayout(width: width, binCount: safeties.count)
         let stand = selected.map { layout.stand(forBin: $0) }
         let bins = levels.indices.map {
@@ -158,7 +158,7 @@ enum CharacterRender {
         let s = StreetScene(layout: layout, t: t, frozen: false, hour: hour, minute: minute, almanac: almanac, life: life,
                             bins: bins, crabX: crabX ?? stand?.x ?? (layout.cols - layout.crabCols) / 2, crabMood: mood,
                             crabWalking: false, crabSide: crabX == nil ? stand?.side ?? 0 : 0, speech: speech, typed: 999,
-                            lorryElapsed: lorry, seagullOnHead: seagull)
+                            lorryElapsed: lorry, seagullOnHead: seagull, crate: crate)
         return Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
     }
 
@@ -172,10 +172,10 @@ enum CharacterRender {
     /// and at a wide one.
     static func staging(to url: URL) {
         let sheet = HStack(alignment: .top, spacing: 12) {
-            ForEach([560.0, 1400.0], id: \.self) { width in
+            ForEach([560.0, 940.0, 1400.0], id: \.self) { width in
                 VStack(alignment: .leading, spacing: 6) {
                     label("\(Int(width)) pt")
-                    ForEach(0..<8, id: \.self) { i in
+                    ForEach(0..<safeties.count, id: \.self) { i in
                         scene(width: width, selected: i)
                     }
                 }
@@ -273,11 +273,11 @@ enum CharacterRender {
             ForEach(Array(times.enumerated()), id: \.offset) { _, frame in
                 label(frame.0)
                 scene(width: width, selected: 4, mood: .scanning, t: frame.1 * 3, speech: Voice.collecting,
-                      bags: Array(repeating: 0, count: 8), awaiting: kerbBags, lorry: frame.1)
+                      bags: Array(repeating: 0, count: safeties.count), awaiting: kerbBags, lorry: frame.1)
             }
             label("after: waving it off")
             scene(width: width, selected: 4, mood: .waving, t: 2, speech: "Lovely. 14 things, 6.1 GB, off to the Trash. Changed your mind? Put it back.",
-                  bags: Array(repeating: 0, count: 8))
+                  bags: Array(repeating: 0, count: safeties.count))
         }
         .padding(10).background(Color.black)
         Snapshot.write(sheet, to: url)

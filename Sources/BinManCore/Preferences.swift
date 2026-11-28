@@ -10,20 +10,30 @@ public struct ScanSettings: Codable, Equatable, Sendable {
     public var bigFileAgeDays: Int
     /// Bins left off the street and out of scans. Things already on the kerb from them stay out.
     public var disabledBins: Set<String>
+    /// "Old projects": a project counts as old after this long without a change.
+    public var projectsAgeDays: Int
+    /// Folders the user added for "Old projects" to search, besides the usual ones. Absolute paths.
+    public var projectFolders: [String]
 
     public static let downloadsAgeChoices = [30, 60, 90, 180, 365]
     public static let bigFileSizeChoices: [Int64] = [100_000_000, 250_000_000, 500_000_000, 1_000_000_000, 5_000_000_000]
     public static let bigFileAgeChoices = [90, 180, 365, 730]
+    public static let projectsAgeChoices = [30, 90, 180, 365]
 
     public init(downloadsAgeDays: Int = 90, bigFileMinBytes: Int64 = 500_000_000, bigFileAgeDays: Int = 365,
-                disabledBins: Set<String> = []) {
+                disabledBins: Set<String> = [], projectsAgeDays: Int = 90, projectFolders: [String] = []) {
         self.downloadsAgeDays = max(1, downloadsAgeDays)
         self.bigFileMinBytes = max(1_000_000, bigFileMinBytes)
         self.bigFileAgeDays = max(1, bigFileAgeDays)
         self.disabledBins = disabledBins
+        self.projectsAgeDays = max(1, projectsAgeDays)
+        var seen = Set<String>()
+        self.projectFolders = projectFolders.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
-    private enum Keys: String, CodingKey { case downloadsAgeDays, bigFileMinBytes, bigFileAgeDays, disabledBins }
+    private enum Keys: String, CodingKey {
+        case downloadsAgeDays, bigFileMinBytes, bigFileAgeDays, disabledBins, projectsAgeDays, projectFolders
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -31,7 +41,9 @@ public struct ScanSettings: Codable, Equatable, Sendable {
         self.init(downloadsAgeDays: try c.decodeIfPresent(Int.self, forKey: .downloadsAgeDays) ?? d.downloadsAgeDays,
                   bigFileMinBytes: try c.decodeIfPresent(Int64.self, forKey: .bigFileMinBytes) ?? d.bigFileMinBytes,
                   bigFileAgeDays: try c.decodeIfPresent(Int.self, forKey: .bigFileAgeDays) ?? d.bigFileAgeDays,
-                  disabledBins: try c.decodeIfPresent(Set<String>.self, forKey: .disabledBins) ?? d.disabledBins)
+                  disabledBins: try c.decodeIfPresent(Set<String>.self, forKey: .disabledBins) ?? d.disabledBins,
+                  projectsAgeDays: (try? c.decodeIfPresent(Int.self, forKey: .projectsAgeDays)).flatMap { $0 } ?? d.projectsAgeDays,
+                  projectFolders: (try? c.decodeIfPresent([String].self, forKey: .projectFolders)).flatMap { $0 } ?? d.projectFolders)
     }
 
     public func isEnabled(_ binID: String) -> Bool { !disabledBins.contains(binID) }

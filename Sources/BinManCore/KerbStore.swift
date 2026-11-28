@@ -9,6 +9,9 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
         case proposal(title: String)
         /// Dragged onto Bin Man from Finder.
         case dropped
+        /// Part of uninstalling an app: the app itself or one of its leftovers, put out as one
+        /// named group ("Uninstall Figma").
+        case uninstall(UninstallTag)
     }
 
     public var id: String { path }
@@ -31,16 +34,65 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
 
     public var url: URL { URL(fileURLWithPath: path) }
     public var name: String { url.lastPathComponent }
+
+    public var uninstall: UninstallTag? {
+        if case .uninstall(let tag) = origin { tag } else { nil }
+    }
+}
+
+/// What makes a kerb item part of an uninstall, and what collection checks it against again.
+public struct UninstallTag: Codable, Sendable, Hashable {
+    public enum Role: String, Codable, Sendable {
+        case app
+        case leftover
+    }
+
+    /// The group: one per uninstall (a UUID string).
+    public let group: String
+    /// The app's name, for "Uninstall Figma".
+    public let app: String
+    public let bundleID: String
+    public let role: Role
+    /// The app as approved (role `app` only): collection refuses it if any of it has changed.
+    public let approved: ApprovedApp?
+    /// The ids and group names whose containers belong to the app (see `LeftoverPolicy`).
+    public let owners: [String]
+    public let kind: LeftoverKind?
+
+    public init(group: String, app: String, bundleID: String, role: Role, approved: ApprovedApp? = nil,
+                owners: [String] = [], kind: LeftoverKind? = nil) {
+        self.group = group
+        self.app = app
+        self.bundleID = bundleID
+        self.role = role
+        self.approved = approved
+        self.owners = owners
+        self.kind = kind
+    }
+
+    public var title: String { "Uninstall \(app)" }
+}
+
+/// An uninstall on the kerb: the app and what goes with it.
+public struct UninstallGroup: Sendable, Identifiable, Equatable {
+    public var id: String { groupID }
+    public let groupID: String
+    public let app: String
+    public let items: [KerbItem]
+    public var title: String { "Uninstall \(app)" }
+    public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+    public var appItem: KerbItem? { items.first { $0.uninstall?.role == .app } }
 }
 
 extension KerbItem.Origin: Codable {
-    private enum Keys: String, CodingKey { case kind, title }
+    private enum Keys: String, CodingKey { case kind, title, uninstall }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .kind) {
         case "proposal": self = .proposal(title: try c.decode(String.self, forKey: .title))
         case "dropped": self = .dropped
+        case "uninstall": self = .uninstall(try c.decode(UninstallTag.self, forKey: .uninstall))
         default: self = .scan
         }
     }
@@ -55,6 +107,9 @@ extension KerbItem.Origin: Codable {
             try c.encode(title, forKey: .title)
         case .dropped:
             try c.encode("dropped", forKey: .kind)
+        case .uninstall(let tag):
+            try c.encode("uninstall", forKey: .kind)
+            try c.encode(tag, forKey: .uninstall)
         }
     }
 }
@@ -105,6 +160,12 @@ public enum KerbAddOutcome: Sendable, Equatable {
 ///               "added": "2026-11-27T12:00:00Z",
 ///               "origin": { "kind": "scan" } }] }     // or { "kind": "proposal", "title": "…" }
 ///                                                     // or { "kind": "dropped" } (binID "dropped" unless a bin looks there)
+///                                                     // or { "kind": "uninstall", "uninstall": { "group": "UUID",
+///                                                     //      "app": "Figma", "bundleID": "com.figma.Desktop",
+///                                                     //      "role": "app" | "leftover", "approved": {…}, "owners": […],
+///                                                     //      "kind": "caches" } }  (binID "uninstall"; 0.13)
+/// An older Bin Man reads an uninstall item as a scan item of a bin it doesn't have, and its
+/// validation takes it off the kerb untouched.
 /// ```
 public struct KerbStore: Sendable {
     public static let fileName = "kerb.json"
@@ -213,6 +274,10 @@ public struct KerbStore: Sendable {
         if case .proposal = origin, !PathPolicy.samePath(resolved, url.standardizedFileURL.path) {
             return (.refused("It's changed since head office looked at it."), nil)
         }
+        // An app goes through uninstalling (its own card and checks), never as a file.
+        if Self.isInsideApp(resolved) {
+            return (.refused("That's an app. Drop it on Bin Man to uninstall it properly."), nil)
+        }
         func inside(_ root: String) -> Bool {
             resolved == root || resolved.hasPrefix(root.hasSuffix("/") ? root : root + "/")
         }
@@ -230,6 +295,8 @@ public struct KerbStore: Sendable {
                 // "Big old files" looks in whole folders (Desktop, Documents) for a narrow kind of
                 // thing; a small new file dropped from the Desktop isn't one, so it isn't filed there.
                 if case .largeOldFiles = source.strategy { continue }
+                // Nor is "Old projects", which only takes rebuildable folders it found itself.
+                if case .oldProjects = source.strategy { continue }
                 guard let root = PathPolicy.realPath(source.root.path) else { continue }
                 let matches = resolved == root ? source.strategy == .wholeFolder : inside(root)
                 if matches, root.count > (best?.rootLength ?? -1) { best = (bin, source, root.count) }
@@ -278,13 +345,17 @@ public struct KerbStore: Sendable {
 
     /// Takes off anything that no longer exists, whose bin is gone (or is the Trash), that's on
     /// the keep list, or that `PathPolicy` now refuses. Touches nothing on disk. Returns what came off.
+    /// Uninstall items are checked by their own rules: the app by `apps` (refused when nil), its
+    /// leftovers by `LeftoverPolicy`.
     @discardableResult
-    public mutating func validate(bins: [CleanupCategory], policy: PathPolicy) -> [KerbDrop] {
+    public mutating func validate(bins: [CleanupCategory], policy: PathPolicy, apps: AppBundlePolicy? = nil) -> [KerbDrop] {
         var drops: [KerbDrop] = []
         for item in items {
             let reason: KerbDrop.Reason?
             if !somethingExists(atPath: item.path) {
                 reason = .gone
+            } else if let tag = item.uninstall {
+                reason = Self.uninstallProblem(item, tag, policy: policy, apps: apps)
             } else if let bin = bins.first(where: { $0.id == item.binID }), !bin.isTrash, bin.source(id: item.sourceID) != nil {
                 if policy.keptEntry(for: item.url) != nil {
                     reason = .kept
@@ -300,6 +371,86 @@ public struct KerbStore: Sendable {
         }
         remove(paths: drops.map(\.item.path))
         return drops
+    }
+
+    static func uninstallProblem(_ item: KerbItem, _ tag: UninstallTag, policy: PathPolicy,
+                                 apps: AppBundlePolicy?) -> KerbDrop.Reason? {
+        switch tag.role {
+        case .app:
+            guard let apps, let approved = tag.approved else { return .refused("Bin Man can't check that app just now.") }
+            switch apps.revalidate(approved) {
+            case .success: return nil
+            case .failure(.gone): return .gone
+            case .failure(.kept): return .kept
+            case .failure(let refusal): return .refused(refusal.reason)
+            }
+        case .leftover:
+            if policy.keptEntry(for: item.url) != nil { return .kept }
+            if case .denied(let why) = LeftoverPolicy.mayBin(item.url, owners: tag.owners, policy: policy) { return .refused(why) }
+            return nil
+        }
+    }
+
+    // MARK: Uninstalling
+
+    /// Uninstall groups on the kerb, in the order they went out.
+    public var uninstallGroups: [UninstallGroup] {
+        var order: [String] = []
+        var byGroup: [String: [KerbItem]] = [:]
+        for item in items {
+            guard let tag = item.uninstall else { continue }
+            if byGroup[tag.group] == nil { order.append(tag.group) }
+            byGroup[tag.group, default: []].append(item)
+        }
+        return order.compactMap { id in
+            guard let mine = byGroup[id], let app = mine.first?.uninstall?.app else { return nil }
+            // The app first, then its leftovers biggest first.
+            let sorted = mine.sorted { a, b in
+                if (a.uninstall?.role == .app) != (b.uninstall?.role == .app) { return a.uninstall?.role == .app }
+                return a.bytes > b.bytes
+            }
+            return UninstallGroup(groupID: id, app: app, items: sorted)
+        }
+    }
+
+    public static let uninstallBinID = "uninstall"
+    public static let uninstallAppSource = "uninstall.app"
+    public static let uninstallLeftoverSource = "uninstall.leftovers"
+
+    /// Puts an app and the leftovers the user ticked out as one group. The app is checked again
+    /// (it must be the same app that was approved); each leftover must pass `LeftoverPolicy` for
+    /// this app. Leftovers already on the kerb (or inside something that is) are left as they are.
+    /// Returns the outcome and the group's id.
+    @discardableResult
+    public mutating func putOutUninstall(app approved: ApprovedApp, name: String, appBytes: Int64, leftovers: [Leftover],
+                                         owners: [String], apps: AppBundlePolicy, policy: PathPolicy,
+                                         group: String = UUID().uuidString, now: Date = Date()) -> (outcome: KerbAddOutcome, group: String?) {
+        if paths.contains(approved.path) { return (.alreadyOut, nil) }
+        switch apps.revalidate(approved) {
+        case .failure(let refusal): return (.refused(refusal.reason), nil)
+        case .success: break
+        }
+        insert(KerbItem(path: approved.path, bytes: appBytes, binID: Self.uninstallBinID, sourceID: Self.uninstallAppSource,
+                        added: now, origin: .uninstall(UninstallTag(group: group, app: name, bundleID: approved.bundleID,
+                                                                    role: .app, approved: approved, owners: owners))))
+        for leftover in leftovers {
+            let url = URL(fileURLWithPath: leftover.path)
+            guard !paths.contains(leftover.path), !Self.ancestors(of: leftover.path).contains(where: paths.contains),
+                  !KerbStore.isSymlink(leftover.path),
+                  LeftoverPolicy.mayBin(url, owners: owners, policy: policy).isAllowed else { continue }
+            if (below[leftover.path] ?? 0) > 0 {
+                remove(paths: items.filter { $0.path.hasPrefix(leftover.path + "/") }.map(\.path))
+            }
+            insert(KerbItem(path: leftover.path, bytes: leftover.bytes, binID: Self.uninstallBinID,
+                            sourceID: Self.uninstallLeftoverSource, added: now,
+                            origin: .uninstall(UninstallTag(group: group, app: name, bundleID: approved.bundleID,
+                                                            role: .leftover, owners: owners, kind: leftover.kind))))
+        }
+        return (.added, group)
+    }
+
+    public mutating func removeGroup(_ group: String) {
+        remove(paths: items.filter { $0.uninstall?.group == group }.map(\.path))
     }
 
     /// "/a/b/c" → ["/a/b", "/a"].
@@ -318,6 +469,11 @@ public struct KerbStore: Sendable {
             let n = (below[folder] ?? 0) - 1
             below[folder] = n > 0 ? n : nil
         }
+    }
+
+    /// An app bundle, or something inside one: by a path component ending in `.app`.
+    public static func isInsideApp(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.lowercased().hasSuffix(".app") }
     }
 
     static func isSymlink(_ path: String) -> Bool {

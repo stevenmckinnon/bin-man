@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import BinManCore
 import Foundation
 import Observation
@@ -58,6 +59,10 @@ final class AppModel {
         let fixture = !persist || UISmoke.requested || args.contains("--memory-fixture") ? MemoryFixtureWorld() : nil
         memoryFixture = fixture
         memory = MemoryStore(sources: fixture.map(MemorySources.fixture) ?? .live())
+        // Uninstalling: "Ask it to quit" is the Memory panel's polite quit, and "is it open?" reads
+        // the same process table (the pretend Mac's, on a pretend Mac).
+        model.quitDesk = memory.desk
+        if let fixture { model.kerb.running = ProcessTableProbe(table: fixture) }
         settings.onBinDayChange = { [weak self] in self?.scheduler?.evaluate(reason: "schedule changed") }
         settings.onScanChange = { [weak self] in self?.model.applyScanSettings() }
         notifier.onResponse = { [weak self] in self?.handle($0) }
@@ -71,6 +76,7 @@ final class AppModel {
                                 welcome: self.welcomeStep != nil)
         }
         model.performAppAction = { [weak self] in self?.perform($0) }
+        model.showWindowForUninstall = { [weak self] in self?.showMainWindow() }
         memory.lineAllowed = { [weak self] in
             guard let self else { return false }
             return self.settings.memory.mentionOnStreet && self.mainWindowOpen && self.model.streetVisible
@@ -191,6 +197,49 @@ final class AppModel {
 
     /// The menu bar icon is always there while bin day is on, so a windowless Bin Man can be found.
     var showsMenuBarIcon: Bool { settings.general.showMenuBarIcon || settings.binDay.enabled }
+
+    /// "Add a project folder…": a folder for "Old projects" to search, kept in Settings › Scanning.
+    func addProjectFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Add a Project Folder"
+        panel.message = "Bin Man checks this folder for old projects on every round."
+        panel.prompt = "Add"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = AppPaths.home
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        addProjectFolder(url)
+    }
+
+    func addProjectFolder(_ url: URL) {
+        let path = PathPolicy.realPath(url.path) ?? url.path
+        guard !settings.scan.projectFolders.contains(where: { $0.lowercased() == path.lowercased() }) else { return }
+        settings.scan.projectFolders.append(path)
+        model.speech = Voice.Projects.addedFolder(url.lastPathComponent)
+    }
+
+    func removeProjectFolder(_ path: String) {
+        settings.scan.projectFolders.removeAll { $0 == path }
+    }
+
+    /// File › Uninstall an App…: an open panel starting in the Applications folder.
+    func chooseAppToUninstall() {
+        showMainWindow()
+        let panel = NSOpenPanel()
+        panel.title = "Uninstall an App"
+        panel.message = "Pick an app. Bin Man shows what goes with it before anything moves."
+        panel.prompt = "Choose"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = model.kerb.appRoots.first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.beginUninstall(url)
+    }
 
     func showMainWindow(route: KerbRoute? = nil) {
         NSApp.setActivationPolicy(.regular)

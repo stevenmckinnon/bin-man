@@ -62,15 +62,71 @@ public struct Collector: Sendable {
     }
 
     public let policy: PathPolicy
+    /// The one permission outside home: whole apps in an Applications folder. Nil: no app is
+    /// ever moved.
+    public let apps: AppBundlePolicy?
+    /// What's running, so an app that's open again isn't pulled out from under itself.
+    public let running: any RunningAppProbe
     private let trasher: any Trasher
     private let remover: any PermanentRemover
     private static let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "collector")
 
     public init(policy: PathPolicy = PathPolicy(), trasher: any Trasher = SystemTrasher(),
-                remover: any PermanentRemover = SystemRemover()) {
+                remover: any PermanentRemover = SystemRemover(), apps: AppBundlePolicy? = nil,
+                running: any RunningAppProbe = ProcessTableProbe()) {
         self.policy = policy
         self.trasher = trasher
         self.remover = remover
+        self.apps = apps
+        self.running = running
+    }
+
+    // MARK: Uninstalling
+
+    /// Moves an approved app to the Trash: its own entry, separate from everything else here.
+    /// Immediately before the move, the app is checked again by `AppBundlePolicy.revalidate`
+    /// (the same app, in the same place, identity unchanged, still allowed) and must not be
+    /// running. Nothing is ever force-quit here.
+    public func trashApp(_ approved: ApprovedApp) -> Outcome {
+        let outcome: Outcome
+        if let apps {
+            switch apps.revalidate(approved) {
+            case .failure(let refusal):
+                outcome = .refused(refusal.reason)
+            case .success(let info):
+                if !running.processes(inside: info.path).isEmpty {
+                    outcome = .refused("It's open. Quit it, then collect again.")
+                } else {
+                    do { outcome = .trashed(to: try trasher.trash(info.url)) } catch { outcome = .failed(error.localizedDescription) }
+                }
+            }
+        } else {
+            outcome = .refused("Bin Man can't move apps from here.")
+        }
+        log(name: (approved.path as NSString).lastPathComponent, outcome)
+        return outcome
+    }
+
+    /// Moves one of an uninstalled app's leftovers to the Trash, checked by `LeftoverPolicy`
+    /// against the app's recorded owners. Not a link, and still resolving to itself.
+    public func trashLeftover(_ url: URL, owners: [String]) -> Outcome {
+        let outcome: Outcome
+        if KerbStore.isSymlink(url.path) {
+            outcome = .refused("It's a link, not the real thing.")
+        } else {
+            switch LeftoverPolicy.mayBin(url, owners: owners, policy: policy) {
+            case .denied(let why):
+                outcome = .refused(why)
+            case .allowed(let resolved):
+                if !PathPolicy.samePath(resolved.path, url.standardizedFileURL.path) {
+                    outcome = .refused("It's moved since it went on the kerb.")
+                } else {
+                    do { outcome = .trashed(to: try trasher.trash(resolved)) } catch { outcome = .failed(error.localizedDescription) }
+                }
+            }
+        }
+        log(name: url.lastPathComponent, outcome)
+        return outcome
     }
 
     /// Moves each item to the Trash. Refuses anything from the Trash bin: that has its own,
@@ -141,8 +197,9 @@ public struct Collector: Sendable {
         return verdict
     }
 
-    private func log(_ target: Target, _ outcome: Outcome) {
-        let name = target.item.name
+    private func log(_ target: Target, _ outcome: Outcome) { log(name: target.item.name, outcome) }
+
+    private func log(name: String, _ outcome: Outcome) {
         switch outcome {
         case .trashed: Self.log.info("Trashed \(name, privacy: .private)")
         case .deleted: Self.log.info("Deleted from Trash \(name, privacy: .private)")

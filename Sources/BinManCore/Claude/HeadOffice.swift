@@ -47,6 +47,21 @@ public enum HeadOffice {
          find_dev_leftovers for old project build folders, find_app_leftovers for what uninstalled apps left \
          behind, memory_overview for memory (RAM). Use as few calls as answer the question; don't tour the whole disk.
          """),
+        ("0.13: the street has an \"Old projects\" bin that finds the same rubble find_dev_leftovers does (one implementation). Proposing what the bin already shows is noise; say where it is instead.",
+         """
+         The street has an "Old projects" bin: build and dependency folders (node_modules, .build, target, Pods \
+         and the like) beside the file that rebuilds them, in projects the user hasn't worked on for a while. It \
+         uses the same rules as find_dev_leftovers. If what you'd propose is already in that bin (disk_overview \
+         shows it), point the user at the bin rather than proposing it again. It only looks in the user's project \
+         folders (Settings › Scanning lists them); find_dev_leftovers can look elsewhere.
+         """),
+        ("0.13: uninstalling. Only the user starts one, by dropping an app on him or File › Uninstall an App…; head office has no power here, by design (apps live outside home).",
+         """
+         Uninstalling apps: the user drops an app on Bin Man (or uses File › Uninstall an App…) and he shows what \
+         goes with it. You can't start an uninstall or propose an app: apps live outside the home folder and \
+         propose_cleanup will turn them down. If asked what uninstalling an app would remove, preview_uninstall \
+         shows what the card would list; then tell the user to drop the app on Bin Man.
+         """),
         ("Memory (RAM), honestly. \"Free up RAM\" is snake oil that costs trust: macOS fills spare memory with cache on purpose, and throwing it away makes the Mac slower. The real signal is pressure; the only real fix is quitting things, and only the user can.",
          """
          Memory: when asked about memory or RAM, call memory_overview and talk about memory pressure (normal, \

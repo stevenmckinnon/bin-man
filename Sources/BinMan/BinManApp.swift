@@ -21,15 +21,16 @@ struct BinManApp: App {
         }
         // `BinMan --render-street out.png` writes the street at four times of day, with sample bins.
         if let i = args.firstIndex(of: "--render-street"), i + 1 < args.count {
-            let width = 860.0
-            // Same shape as the real street: caches, logs, xcode, packages, downloads, big files, backups, trash.
+            // The real street's shape (nine bins: caches, logs, xcode, packages, projects, downloads,
+            // big files, backups, trash) at the narrowest street (a 940 pt window with the chat
+            // open), the narrowest window without it, and a wide one.
             let safeties = CleanupCategory.all.map(\.safety)
-            let layout = StreetLayout(width: width, binCount: safeties.count)
-            let levels = [4, 2, 3, 1, 3, 0, 2, 1]
-            // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, downloads, a backup.
-            let kerbBags = [3, 1, 2, 0, 2, 0, 1, 0]
-            func scene(hour: Int, selected: Int, mood: CrabMood, speech: String, lorry: Double?,
-                       bags: [Int] = kerbBags, awaiting: [Int] = []) -> some View {
+            let levels = [4, 2, 3, 1, 3, 3, 0, 2, 1]
+            // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, old projects, a backup.
+            let kerbBags = [3, 1, 2, 0, 2, 2, 0, 1, 0]
+            func scene(width: Double, hour: Int, selected: Int, mood: CrabMood, speech: String, lorry: Double?,
+                       bags: [Int] = kerbBags, awaiting: [Int] = [], crate: Int = 1, crateAwaiting: Int = 0) -> some View {
+                let layout = StreetLayout(width: width, binCount: safeties.count)
                 let stand = layout.stand(forBin: selected)
                 let bins = levels.indices.map {
                     StreetScene.Bin(safety: safeties[$0], level: levels[$0], open: $0 == selected,
@@ -39,19 +40,31 @@ struct BinManApp: App {
                 }
                 let s = StreetScene(layout: layout, t: 12.3, frozen: false, hour: hour, life: false, bins: bins,
                                     crabX: stand.x, crabMood: mood, crabWalking: false, crabSide: stand.side,
-                                    speech: speech, typed: 999, lorryElapsed: lorry)
-                return Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
+                                    speech: speech, typed: 999, lorryElapsed: lorry, crate: crate, crateAwaitingLorry: crateAwaiting)
+                return VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int(width)) pt").font(.system(size: 9, design: .monospaced)).foregroundStyle(.white)
+                    Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
+                }
             }
-            let sheet = VStack(spacing: 8) {
-                scene(hour: 11, selected: 3, mood: .idle, speech: "Morning! Bins out? Let's have a rummage.", lorry: nil)
-                scene(hour: 6, selected: 6, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
-                // Collection under way: the kerb is already empty in the model, so bags remain only
-                // in front of the bins the lorry hasn't reached yet.
-                scene(hour: 18, selected: 4, mood: .happy, speech: "Lovely. 4.2 GB hauled off. Empty the Trash to get the space back.",
-                      lorry: 1.4, bags: [0, 0, 0, 0, 0, 0, 0, 0], awaiting: kerbBags)
-                scene(hour: 23, selected: 7, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
-                // The live view, labels and all (no scan results, so every bin is empty).
+            func live(_ width: Double) -> some View {
                 StreetView().environment(BinManModel(persist: false)).frame(width: width)
+            }
+            let sheet = HStack(alignment: .top, spacing: 12) {
+                ForEach([560.0, 940.0, 1400.0], id: \.self) { width in
+                    VStack(alignment: .leading, spacing: 8) {
+                        scene(width: width, hour: 11, selected: 0, mood: .idle, speech: "Morning! Bins out? Let's have a rummage.", lorry: nil)
+                        scene(width: width, hour: 14, selected: 4, mood: .idle, speech: "Old projects, 3.1 GB. All of it comes back with one command.", lorry: nil, crate: 2)
+                        scene(width: width, hour: 6, selected: 6, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
+                        // Collection under way: the crate goes first, then the bins in order.
+                        scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
+                              lorry: 0.3, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
+                        scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
+                              lorry: 1.6, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
+                        scene(width: width, hour: 23, selected: 8, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
+                        // The live view, labels and all (no scan results, so every bin is empty).
+                        live(width)
+                    }
+                }
             }
             .padding(8)
             .background(Color.black)
@@ -112,6 +125,9 @@ struct BinManApp: App {
         }
         // The character renders: staging, seasons, the lorry, onboarding, finds, the shelf, About.
         if CharacterRender.handle(args) { exit(0) }
+        // 0.13: the uninstall card and the "Old projects" list (see `UninstallRender`).
+        if UninstallRender.handle(args) { exit(0) }
+        if Probes.handle(args) { exit(0) }
         // One Bin Man per data folder: a second copy brings the first forward and leaves.
         SingleInstance.claim()
         // `--ui-smoke`: the pretend home is built before any store looks at it.

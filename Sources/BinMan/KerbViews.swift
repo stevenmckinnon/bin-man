@@ -26,6 +26,16 @@ struct KerbBar: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize()
+                // Uninstalls are named on the bar: an app going out is worth knowing at a glance.
+                let groups = kerb.uninstallGroups
+                if !groups.isEmpty {
+                    Label(groups.count == 1 ? groups[0].title : "\(groups.count) uninstalls", systemImage: "shippingbox")
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundStyle(.secondary)
+                        .help(groups.map(\.title).joined(separator: ", "))
+                        .accessibilityLabel(groups.map(\.title).joined(separator: ", "))
+                }
                 Button("Review") { showReview.toggle() }
                     .popover(isPresented: $showReview, arrowEdge: .top) {
                         KerbReview().environment(model)
@@ -187,7 +197,27 @@ struct KerbReview: View {
                     .padding(12)
             } else {
                 List {
-                    ForEach(model.kerb.bins.filter { !kerb.items(inBin: $0.id).isEmpty }) { bin in
+                    // Each uninstall as one group: the app first, then what goes with it.
+                    ForEach(kerb.uninstallGroups) { group in
+                        Section {
+                            ForEach(group.items) { item in
+                                KerbReviewRow(item: item)
+                            }
+                        } header: {
+                            HStack {
+                                Text(group.title)
+                                Spacer()
+                                Text(group.totalBytes.sizeLabel).monospacedDigit()
+                                Button("Take back in") { model.kerb.takeInGroup(group.groupID); model.speech = Voice.takenBackIn }
+                                    .buttonStyle(.link)
+                                    .disabled(model.isBinning)
+                                    .help("Take the app and everything with it back in")
+                                    .accessibilityLabel("Take \(group.title) back in")
+                            }
+                            .accessibilityElement(children: .contain)
+                        }
+                    }
+                    ForEach(model.kerb.bins.filter { $0.id != KerbStore.uninstallBinID && !kerb.items(inBin: $0.id).isEmpty }) { bin in
                         Section {
                             ForEach(kerb.items(inBin: bin.id)) { item in
                                 KerbReviewRow(item: item)
@@ -241,6 +271,11 @@ private struct KerbReviewRow: View {
                         .lineLimit(1)
                 case .dropped:
                     Text("You dropped this on Bin Man")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                case .uninstall(let tag):
+                    Text(tag.role == .app ? "The app itself" : tag.kind?.title ?? "Goes with it")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -325,6 +360,27 @@ private struct HaulRow: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                ForEach(haul.uninstalls, id: \.group) { group in
+                    HStack(spacing: 6) {
+                        Image(systemName: "shippingbox").foregroundStyle(.secondary)
+                        let bytes = group.items.reduce(Int64(0)) { $0 + $1.bytes }
+                        let back = group.items.allSatisfy(\.restored)
+                        Text("Uninstall \(group.app) · \(group.items.count) item\(group.items.count == 1 ? "" : "s") · \(bytes.bytesString)\(back ? " · put back" : "")")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if restorable, !back {
+                            Button("Put back") { Task { await model.putBack(haul.id, group: group.group) } }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(model.kerb.isPuttingBack || model.isBinning)
+                                .help("Put \(group.app) back in its Applications folder, and its files where they were")
+                                .accessibilityLabel("Put \(group.app) back")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
             }
             Spacer()
             if restorable {

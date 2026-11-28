@@ -445,7 +445,7 @@ public enum Voice {
         say(["Wha—! I'm up. Just resting me eyes.", "Not asleep. Inspecting the floor.", "Mm? Yes. Rubbish. Where?",
              "I was listening. Something about seagulls?", "Up! Up. Where were we?",
              "Eh? Awake. Was checking the lids from the inside.",
-             "Hm? Just counting bins. Got to eight."])
+             "Hm? Just counting bins. Got to nine."])
     }
 
     // MARK: Bins
@@ -461,6 +461,7 @@ public enum Voice {
         public static let backups = "The attic. Old app builds and phone backups. Might be the only copy, so have a proper look."
         public static let trash = "Already in the skip. Empty it and it's gone for good. No take-backs."
         public static let dropped = "Things you handed me yourself. I'll take 'em, but they're your call."
+        public static let projects = "The skip round the back of the workshop. Old projects' rubble: all of it comes back with one command."
     }
 
     /// Why a bin came back empty: nothing there at all.
@@ -1489,4 +1490,207 @@ public enum Voice {
 extension String {
     /// "3 things" → "3 things", "one" → "One". Only the first letter changes.
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+
+// MARK: - Old projects (0.13)
+
+extension Voice {
+    public enum Projects {
+        /// The bin's empty state when he's got nowhere to look.
+        public static var noFolders: String {
+            say(["I don't know where you keep your projects. Show me a folder and I'll have a look.",
+                 "No project folders I can find. Point me at one and I'll check it for rubble.",
+                 "Where do you keep your code? Add a folder and I'll go round the back."])
+        }
+
+        public static var nothingOld: String {
+            say(["Every project's been worked on lately. No rubble round the back.",
+                 "Nothing gone stale. Your projects are all in use, by the look of it.",
+                 "Workshop's tidy. No old projects with rubble to clear."])
+        }
+
+        /// His opinion when the bin's opened.
+        public static func opinion(projects: Int, bytes: Int64) -> String {
+            say(["\(projects) old project\(projects == 1 ? "" : "s"), \(bytes.bytesString) of rubble. All of it comes back with one command.",
+                 "\(bytes.bytesString) in projects nobody's touched. The files that rebuild it are right beside it.",
+                 "Old projects, \(bytes.bytesString). Have a look: you'll need the internet to get any of it back."])
+        }
+
+        /// "Keep this project".
+        public static func keptProject(_ name: String) -> String {
+            say(["Right, \(name) stays as it is. I won't suggest anything in it again.",
+                 "\(name)'s off my list. Won't go round the back of that one.",
+                 "Leaving \(name) alone. Safe as houses."])
+        }
+
+        public static func addedFolder(_ name: String) -> String {
+            say(["Right, I'll check \(name) for old projects on every round.",
+                 "\(name), noted. I'll have a look in there.",
+                 "Lovely, \(name)'s on my round now."])
+        }
+    }
+}
+
+// MARK: - Uninstalling (0.13)
+
+extension Voice {
+    public enum Uninstall {
+        /// Found a fair bit to go with it.
+        public static func foundLot(_ app: String, count: Int, bytes: Int64) -> String {
+            say(["\(app) and \(count) bits of it round the house. \(bytes.bytesString) in all.",
+                 "Found \(count) things that belong to \(app). Have a look before it goes.",
+                 "\(app)'s left its stuff about: \(count) things. Tick what goes with it."])
+        }
+
+        /// Nothing beyond the app itself.
+        public static func appOnly(_ app: String) -> String {
+            say(["Just \(app) itself. It's not left anything lying about.",
+                 "Tidy one, \(app). Nothing of it anywhere else.",
+                 "Only the app. \(app) kept itself to itself."])
+        }
+
+        public static func running(_ app: String) -> String {
+            say(["\(app)'s still open. It has to quit before it goes on the kerb.",
+                 "Can't put \(app) out while it's running. Ask it to quit first.",
+                 "\(app)'s in use. Quit it and I'll take it."])
+        }
+
+        public static func quitAsked(_ app: String) -> String {
+            say(["Asked \(app) to quit. It might want to save something first.",
+                 "Knocked on \(app)'s door. Give it a moment.",
+                 "Asked nicely. \(app) should close in a tick."])
+        }
+
+        public static func stillRunning(_ app: String) -> String {
+            say(["\(app)'s still open. It may be asking about unsaved work.",
+                 "\(app) hasn't gone yet. Check it for a save dialog.",
+                 "Still running, \(app). Have a look at it."])
+        }
+
+        public static func quit(_ app: String) -> String {
+            say(["\(app)'s closed. Ready when you are.",
+                 "That's \(app) shut. Lovely.",
+                 "\(app) quit. Nothing's holding it now."])
+        }
+
+        public static func sharedLeftAlone(_ count: Int) -> String {
+            say(["\(count) thing\(count == 1 ? "" : "s") shared with other apps. Leaving those be.",
+                 "Some of it's shared with other apps, so that stays.",
+                 "Shared stuff stays put. Other apps still use it."])
+        }
+
+        public static var keptSettings: String {
+            say(["Keeping its settings. Handy if you put it back on later.",
+                 "Settings stay. Reinstall and it'll be just as you left it.",
+                 "Leaving its settings and support files. Safe as houses."])
+        }
+
+        public static func putOut(_ app: String, count: Int) -> String {
+            say(["\(app)'s on the kerb with \(count) of its bits. Goes when the lorry comes.",
+                 "Out it goes: \(app), boxed up in its crate. Nothing's moved yet.",
+                 "\(app)'s waiting in the crate. Change your mind any time before bin day."])
+        }
+
+        public static func uninstalled(_ app: String) -> String {
+            say(["\(app)'s gone to the skip. Put it back from Hauls if you miss it.",
+                 "That's \(app) uninstalled. It's in the Trash, all in one place.",
+                 "\(app), off the round. The Trash has it if you want it back."])
+        }
+
+        public static func putBack(_ app: String) -> String {
+            say(["\(app)'s back where it was, settings and all.",
+                 "Put \(app) back. Every bit where I found it.",
+                 "\(app) restored. As if it never left."])
+        }
+
+        public static var notNow: String {
+            say(["Righto, it stays.", "Fair enough. Another day.", "No bother. It's going nowhere."])
+        }
+
+        public static var oneAtATime: String {
+            say(["One app at a time, please. Let's do this one first.",
+                 "Steady on. One app at a time; this one first."])
+        }
+
+        public static var collectedMixed: String {
+            say(["Some of that app didn't go. I've left it on the kerb and said why."])
+        }
+
+        // MARK: Refusals
+
+        public static var apple: String {
+            say(["That's one of Apple's own. It comes with the Mac, so it stays.",
+                 "Apple's app, that. Part of macOS. Not mine to take.",
+                 "That one belongs to macOS. I don't touch Apple's own."])
+        }
+
+        public static var itsMe: String {
+            say(["That's me! I'm not putting myself out. Drag me to the Bin in Finder if you must.",
+                 "Uninstall myself? Not on my own round. Finder can do that bit.",
+                 "Nice try. I don't bin myself."])
+        }
+
+        public static func kept(_ app: String) -> String {
+            say(["You asked me to keep \(app). Take it off the keep list first.",
+                 "\(app)'s on your keep list, so it stays.",
+                 "Keeping \(app), like you said. Change it in Settings if you've changed your mind."])
+        }
+
+        public static var notABundle: String {
+            say(["That's not a proper app: no Info.plist inside. Looks like a folder with a funny name.",
+                 "That isn't an app I can read. It's missing what every app has inside.",
+                 "Not a real app, that. I'll not treat it as one."])
+        }
+
+        public static var otherVolume: String {
+            say(["That's on another disk. I only uninstall from your Applications folders.",
+                 "That one's not on this Mac's disk. Eject it, or drag it to the Bin in Finder.",
+                 "Other disk, that. Not my round."])
+        }
+
+        public static var readOnly: String {
+            say(["That disk's read-only. Nothing on it can move.",
+                 "Can't move anything off a read-only disk."])
+        }
+
+        public static func link(to target: String?) -> String {
+            guard let target else {
+                return say(["That's a link to an app, not the app. Drop the real one.",
+                            "Just a link, that. Drop the app itself."])
+            }
+            return say(["That's a link. The real app is \(target). Drop that one.",
+                        "Only a link to \(target). Drop the real app if that's the one."])
+        }
+
+        public static var needsAdmin: String {
+            say(["Finder would ask for an administrator for this one. I can't, so drag it to the Bin in Finder.",
+                 "This app's locked down: it needs an admin password to move. Finder can do it.",
+                 "Not allowed to move this one without an admin password. Finder will ask you."])
+        }
+
+        public static var notInApplications: String {
+            say(["I only uninstall apps in Applications. Move it there or bin it like any file.",
+                 "That app's not in an Applications folder, so it's not mine to uninstall.",
+                 "Apps from Applications only, I'm afraid."])
+        }
+
+        public static func nested(in outer: String) -> String {
+            say(["That's part of \(outer). Drop \(outer) itself.",
+                 "That one lives inside \(outer). It goes when \(outer) goes."])
+        }
+
+        public static var gone: String {
+            say(["That app's not there any more.", "Can't find it now. Gone already?"])
+        }
+
+        public static var changed: String {
+            say(["That app's changed since you put it out (updated, perhaps). Put it out again.",
+                 "It's been swapped or updated since. I'll not take it; drop it again."])
+        }
+
+        public static var sensitive: String {
+            say(["Its passwords and profiles stay put. Those are yours, not rubbish."])
+        }
+    }
 }

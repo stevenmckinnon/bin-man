@@ -103,11 +103,12 @@ public struct MCPTools: Sendable {
         Definition(
             name: "find_dev_leftovers",
             description: """
-            Hunts for rebuildable developer clutter inside projects nobody has touched for a while: \
-            node_modules, .build, target, Pods, DerivedData, .venv/venv, dist/build output, .next, .gradle, \
-            .dart_tool and similar. Each is only reported when the project marker that makes it rebuildable \
-            sits next to it (package.json, Package.swift, Cargo.toml, Podfile, pyvenv.cfg…), with that \
-            evidence, the project's last activity and the size. Skips ~/Library and hidden folders.
+            Hunts for rebuildable developer clutter inside projects nobody has worked on for a while: \
+            node_modules, .build, target, Pods, DerivedData, .venv/venv, .next, .gradle, .dart_tool, \
+            __pycache__ and similar. Each is only reported when the file that rebuilds it sits next to it \
+            (package.json, Package.swift, Cargo.toml, Podfile, a Python manifest plus pyvenv.cfg…), with that \
+            evidence, the project's last activity and the size; release output (dist, out) never is. The \
+            same rules as Bin Man's "Old projects" bin. Skips ~/Library and hidden folders.
             """,
             inputSchema: [
                 "type": "object",
@@ -129,6 +130,21 @@ public struct MCPTools: Sendable {
             confidence: check the evidence before proposing, and treat `low` as a question for the user.
             """,
             inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
+        Definition(
+            name: "preview_uninstall",
+            description: """
+            Read-only: what Bin Man's uninstall card would list for one installed app (by name, e.g. "Figma", \
+            or the path of its .app): the app, its size, and what in ~/Library belongs to it (matched by bundle \
+            id, or only possibly by name), what's left alone as shared or private, or why Bin Man wouldn't \
+            uninstall it. It changes nothing and can't start an uninstall; only the user can, by dropping the app \
+            on Bin Man. Apps are outside the home folder, so propose_cleanup turns them down.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": ["app": ["type": "string", "description": "The app's name, or the path of its .app bundle."]],
+                "required": ["app"],
+                "additionalProperties": false,
+            ]),
         Definition(
             name: "memory_overview",
             description: """
@@ -190,6 +206,7 @@ public struct MCPTools: Sendable {
         case "largest_items": return largestItems(args)
         case "find_dev_leftovers": return findDevLeftovers(args)
         case "find_app_leftovers": return AppLeftovers(environment: environment).find()
+        case "preview_uninstall": return previewUninstall(args)
         case "propose_cleanup": return proposeCleanup(args)
         case "memory_overview": return memoryOverview()
         default: return nil
@@ -421,28 +438,7 @@ public struct MCPTools: Sendable {
 
     // MARK: find_dev_leftovers
 
-    /// Rebuildable folders and the files that prove they're rebuildable (any one will do).
-    static let devLeftovers: [String: [String]] = [
-        "node_modules": ["package.json"],
-        ".build": ["Package.swift"],
-        "target": ["Cargo.toml", "pom.xml", "build.sbt"],
-        "Pods": ["Podfile"],
-        "DerivedData": [],
-        ".venv": ["@pyvenv.cfg"],
-        "venv": ["@pyvenv.cfg"],
-        "dist": ["package.json", "pyproject.toml", "setup.py"],
-        "build": ["package.json", "build.gradle", "build.gradle.kts", "setup.py", "pyproject.toml"],
-        ".next": ["package.json"],
-        ".nuxt": ["package.json"],
-        ".svelte-kit": ["package.json"],
-        ".angular": ["package.json", "angular.json"],
-        ".turbo": ["package.json"],
-        ".parcel-cache": ["package.json"],
-        ".gradle": ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"],
-        ".dart_tool": ["pubspec.yaml"],
-        ".tox": ["tox.ini", "pyproject.toml", "setup.py"],
-    ]
-
+    /// The same search as the "Old projects" bin (`ProjectFinder`), from any folder head office names.
     func findDevLeftovers(_ args: Args) -> Outcome {
         let env = environment, policy = env.policy, format = format
         let root: String
@@ -451,47 +447,48 @@ public struct MCPTools: Sendable {
         case .refused(let outcome): return outcome
         }
         let staleDays = args.int("stale_days", default: 90, in: 0...3650)
-        let now = env.now()
-        let cutoff = now.addingTimeInterval(-Double(staleDays) * 86_400)
         let deadline = Deadline(seconds: env.timeBudget)
+        var finder = ProjectFinder(policy: policy)
+        // From home, ~/Library and the Trash are no place for projects.
+        finder.limits.maxSearchDepth = 6
         let library = (policy.home.path as NSString).appendingPathComponent("Library")
-        let trash = (policy.home.path as NSString).appendingPathComponent(".Trash")
-        let maxLevel = 8, maxFinds = 400
-        struct Find { let path: String; let project: String; let evidence: String }
-        var finds: [Find] = []
-
-        let walked = FileWalker.visit(root, cancel: deadline.flag) { path, name, level, isDirectory in
-            guard isDirectory, level > 0 else { return .descend }
-            if path == library || path == trash || !policy.mayListResolved(path) { return .skip }
-            if let markers = Self.devLeftovers[name] {
-                let project = (path as NSString).deletingLastPathComponent
-                if let evidence = Self.evidence(for: name, at: path, project: project, markers: markers), finds.count < maxFinds {
-                    finds.append(Find(path: path, project: project, evidence: evidence))
-                }
-                return .skip // never into one of these, matched or not: they're huge and never hold projects
+        let searchRoots: [URL]
+        if root == policy.home.path {
+            let children = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            searchRoots = children.filter { !$0.hasPrefix(".") }.map { (root as NSString).appendingPathComponent($0) }
+                .filter { $0 != library && Entry.at($0)?.kind == .folder }.map { URL(fileURLWithPath: $0) }
+        } else {
+            searchRoots = [URL(fileURLWithPath: root)]
+        }
+        var search = ProjectSearch()
+        for searchRoot in searchRoots {
+            // A folder straight under home that is itself a project counts (a search root never is).
+            if root == policy.home.path, let names = try? FileManager.default.contentsOfDirectory(atPath: searchRoot.path),
+               ProjectRules.isProject(Set(names)) {
+                let one = finder.search(projects: [searchRoot.path], olderThanDays: staleDays, now: env.now(), cancel: deadline.flag)
+                search.merge(one)
+                continue
             }
-            if name.hasPrefix(".") || level >= maxLevel || FileWalker.isPackage(path: path) { return .skip }
-            return .descend
+            search.merge(finder.search(roots: [searchRoot], olderThanDays: staleDays, now: env.now(), cancel: deadline.flag))
+            if deadline.expired { break }
         }
 
         var rows: [(fields: [String: JSONValue], bytes: Int64)] = []
-        var fresh = 0, timedOut = 0
-        var projectActivity: [String: Date] = [:]
-        for find in finds {
-            let touched = projectActivity[find.project] ?? Self.lastActivity(of: find.project)
-            projectActivity[find.project] = touched
-            if touched > cutoff { fresh += 1; continue }
-            let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: find.path, threads: 4, cancel: deadline.flag)
-            if bytes == nil { timedOut += 1 }
-            var f: [String: JSONValue] = [
-                "path": .string(format.display(find.path)), "kind": .string((find.path as NSString).lastPathComponent),
-                "project": .string(format.display(find.project)), "evidence": .string(find.evidence),
-                "project_last_activity": .string(format.ago(touched)),
-                "project_last_activity_iso": .string(ToolFormat.iso.string(from: touched)),
-            ]
-            f.merge(format.sizeFields(bytes)) { a, _ in a }
-            if policy.keep.entry(coveringResolved: find.path) != nil { f["kept"] = true }
-            rows.append((f, bytes ?? -1))
+        var timedOut = 0
+        for project in search.projects {
+            for candidate in project.candidates {
+                let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: candidate.path, threads: 4, cancel: deadline.flag)
+                if bytes == nil { timedOut += 1 }
+                var f: [String: JSONValue] = [
+                    "path": .string(format.display(candidate.path)), "kind": .string((candidate.path as NSString).lastPathComponent),
+                    "project": .string(format.display(project.path)), "evidence": .string(candidate.evidence),
+                    "reason": .string(candidate.rule.reason),
+                    "project_last_activity": .string(format.ago(project.lastWorked)),
+                    "project_last_activity_iso": .string(ToolFormat.iso.string(from: project.lastWorked)),
+                ]
+                f.merge(format.sizeFields(bytes)) { a, _ in a }
+                rows.append((f, bytes ?? -1))
+            }
         }
         rows.sort { $0.bytes > $1.bytes }
         let limit = 50
@@ -501,60 +498,71 @@ public struct MCPTools: Sendable {
             "root": .string(format.display(root)), "stale_days": .int(Int64(staleDays)),
             "found": .int(Int64(rows.count)), "shown": .int(Int64(shown.count)), "truncated": .bool(shown.count < rows.count),
             "total_size": .string(ToolFormat.size(total)), "total_bytes": .int(total),
-            "skipped_recently_active": .int(Int64(fresh)),
-            "complete": .bool(walked && timedOut == 0),
+            "skipped_recently_active": .int(Int64(search.active + search.tooBig)),
+            "complete": .bool(search.complete && !deadline.expired && timedOut == 0),
             "items": .array(shown.map { .object($0.fields) }),
             "headline": .string("Went looking for builder's rubble in \(format.display(root)) · \(rows.count) pile\(rows.count == 1 ? "" : "s"), \(ToolFormat.spoken(total, zero: "nothing"))"),
         ]
-        if !walked { out["note"] = "Ran out of time before looking everywhere. Try a narrower root (e.g. ~/Developer) for a full answer." }
-        else if timedOut > 0 { out["note"] = .string("Ran out of time measuring \(timedOut) of them.") }
+        if search.kept > 0 { out["kept_skipped"] = .int(Int64(search.kept)) }
+        if !search.complete {
+            out["note"] = "Ran out of time before looking everywhere. Try a narrower root (e.g. ~/Developer) for a full answer."
+        } else if timedOut > 0 {
+            out["note"] = .string("Ran out of time measuring \(timedOut) of them.")
+        }
         return Self.success(out)
     }
 
-    /// Why `name` at `path` is rebuildable, or nil if nothing proves it. `@file` means a file inside
-    /// the folder itself rather than next to it.
-    static func evidence(for name: String, at path: String, project: String, markers: [String]) -> String? {
-        if markers.isEmpty { return "\(name) is always rebuildable" }
-        for marker in markers {
-            if marker.hasPrefix("@") {
-                let file = String(marker.dropFirst())
-                if somethingExists(atPath: (path as NSString).appendingPathComponent(file)) { return "contains \(file)" }
-            } else if somethingExists(atPath: (project as NSString).appendingPathComponent(marker)) {
-                return "next to \(marker)"
-            }
+    // MARK: preview_uninstall
+
+    func previewUninstall(_ args: Args) -> Outcome {
+        let env = environment, format = format
+        guard let raw = args.string("app")?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return Self.refusal("Name an app, or give the path of its .app.", headline: "Needed an app")
         }
-        return nil
+        let apps = AppBundlePolicy(roots: env.uninstallRoots, keep: env.keepList, signing: env.signing)
+        // A name: the first app in an Applications folder whose file or Info.plist name matches.
+        var url = URL(fileURLWithPath: format.expand(raw))
+        if !raw.hasPrefix("/") && !raw.hasPrefix("~") {
+            let wanted = AppLeftovers.squash(raw.hasSuffix(".app") ? String(raw.dropLast(4)) : raw)
+            let installed = AppLeftovers.installed(appFolders: env.uninstallRoots + Self.vendorFolders(in: env.uninstallRoots), commandFolders: [])
+            guard let hit = installed.apps.first(where: { $0.names.map(AppLeftovers.squash).contains(wanted) }) else {
+                return Self.refusal("No app called \(raw) in the Applications folders.", headline: "Couldn't find \(raw)")
+            }
+            url = URL(fileURLWithPath: hit.path)
+        }
+        let info: AppBundleInfo
+        switch apps.check(url) {
+        case .failure(let refusal):
+            return Self.success(["app": .string(url.lastPathComponent), "would_uninstall": false,
+                                 "why_not": .string(refusal.reason),
+                                 "headline": .string("Looked at uninstalling \(url.deletingPathExtension().lastPathComponent) · not allowed")])
+        case .success(let read): info = read
+        }
+        let planner = UninstallPlanner(policy: env.policy, appFolders: env.uninstallRoots + Self.vendorFolders(in: env.uninstallRoots),
+                                       signing: env.signing)
+        let plan = planner.plan(for: info, measure: true, now: env.now())
+        let items: [JSONValue] = plan.items.map { item in
+            var f: [String: JSONValue] = ["path": .string(format.display(item.path)), "kind": .string(item.kind.title),
+                                          "confidence": .string(item.confidence.rawValue), "evidence": .string(item.evidence)]
+            f.merge(format.sizeFields(item.bytes)) { a, _ in a }
+            return .object(f)
+        }
+        let left: [JSONValue] = plan.leftAlone.map {
+            ["path": .string(format.display($0.path)), "kind": .string($0.kind.title), "why": .string($0.why)]
+        }
+        let total = plan.appBytes + plan.confident.reduce(0) { $0 + $1.bytes }
+        return Self.success([
+            "app": .string(info.name), "bundle_id": .string(info.bundleID), "version": .string(info.version ?? "unknown"),
+            "where": .string(info.path), "app_size": .string(ToolFormat.size(plan.appBytes)),
+            "would_uninstall": true, "items": .array(items), "left_alone": .array(left),
+            "total_ticked_size": .string(ToolFormat.size(total)),
+            "note": "Nothing has changed. Only the user can uninstall, by dropping the app on Bin Man; head office can't put apps on the kerb.",
+            "headline": .string("Looked at what uninstalling \(info.name) would take · \(plan.items.count) thing\(plan.items.count == 1 ? "" : "s") besides the app"),
+        ])
     }
 
-    /// The newest modification among a project's own files, two levels down, leaving out the
-    /// rebuildable folders (they change whenever anything is rebuilt). A folder's own date moves
-    /// when things are added or removed in it, so this catches most real work cheaply.
-    static func lastActivity(of project: String) -> Date {
-        var newest = Date.distantPast
-        var looked = 0
-        func consider(_ path: String) {
-            var st = stat()
-            guard lstat(path, &st) == 0 else { return }
-            let m = Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec))
-            if m > newest { newest = m }
-        }
-        consider(project)
-        let skip = Set(devLeftovers.keys)
-        guard let children = try? FileManager.default.contentsOfDirectory(atPath: project) else { return newest }
-        for child in children where !skip.contains(child) {
-            let path = (project as NSString).appendingPathComponent(child)
-            consider(path)
-            looked += 1
-            guard looked < 2_000, let entry = Entry.at(path), entry.kind == .folder,
-                  !child.hasPrefix(".") || child == ".git",
-                  let grand = try? FileManager.default.contentsOfDirectory(atPath: path) else { continue }
-            for g in grand.prefix(200) where !skip.contains(g) {
-                consider((path as NSString).appendingPathComponent(g))
-                looked += 1
-            }
-        }
-        return newest
-    }
+    /// Vendor folders one level down (`/Applications/Adobe Photoshop 2025`), which hold apps too.
+    static func vendorFolders(in roots: [URL]) -> [URL] { UninstallPlanner.appFolders(roots: roots).filter { !roots.contains($0) } }
 
     // MARK: memory_overview
 
@@ -650,6 +658,8 @@ public struct MCPTools: Sendable {
                 item.rejection = "It isn't there."
             } else if Entry.at(expanded)?.kind == .symlink {
                 item.rejection = "It's a symlink. Bin Man doesn't follow those; propose the real thing if it matters."
+            } else if KerbStore.isInsideApp(expanded) {
+                item.rejection = "That's an app (or part of one). Apps are uninstalled by the user dropping them on Bin Man, never proposed."
             } else {
                 switch policy.mayBin(URL(fileURLWithPath: expanded)) {
                 case .denied(let why):

@@ -127,8 +127,12 @@ struct ContentView: View {
         }
         // Picking a bin (on the street or by its label) goes back to the bins.
         .onChange(of: model.selectedCategoryID) { memory.panelOpen = false }
+        // The uninstall card: dropped app, File › Uninstall an App…, or the menu bar.
+        .sheet(item: Binding(get: { model.uninstall }, set: { if $0 == nil { model.dismissUninstall() } })) { session in
+            UninstallCard(session: session).environment(model)
+        }
         // The game won't start over one of these questions.
-        .onChange(of: confirmCollect || confirmEmptyTrash) { _, open in model.confirmationOpen = open }
+        .onChange(of: confirmCollect || confirmEmptyTrash || model.uninstall != nil) { _, open in model.confirmationOpen = open }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.windowBecameActive() }
         }
@@ -189,7 +193,7 @@ private struct SafetyTag: View {
 
 // MARK: - Detail
 
-private struct DetailView: View {
+struct DetailView: View {
     /// Rows listed per bin or section, biggest first. A folder of 50,000 log files is not 50,000
     /// decisions, and SwiftUI's list runs out of room long before that; "Put all out" still
     /// covers everything.
@@ -200,6 +204,8 @@ private struct DetailView: View {
     // Chosen once, so the line doesn't change every time the view redraws.
     @State private var pickLine = Voice.pickABinBody
     @State private var emptyLine = Voice.nothingToBin
+
+    private var isProjects: Bool { model.selectedCategoryID == CleanupCategory.projectsID }
 
     var body: some View {
         if let result = model.selectedResult {
@@ -234,13 +240,19 @@ private struct DetailView: View {
                             }
                             .buttonStyle(.link)
                             .font(.caption)
-                        } else {
+                        } else if !result.category.sources.isEmpty {
                             Text("Looks in \(result.category.sources.map(\.name).joined(separator: ", "))")
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .help(result.category.sources.map { $0.root.path(percentEncoded: false) }.joined(separator: "\n"))
+                        }
+                        if isProjects {
+                            Button("Add a project folder…") { AppModel.shared?.addProjectFolder() }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .help("Another folder for him to check for old projects")
                         }
                         Spacer()
                         if !result.items.isEmpty {
@@ -263,7 +275,18 @@ private struct DetailView: View {
 
                 Divider()
 
-                if result.items.isEmpty {
+                if result.items.isEmpty, isProjects, result.category.sources.isEmpty {
+                    // Nowhere to look: say so kindly and offer the one thing that helps.
+                    ContentUnavailableView {
+                        Label("No project folders", systemImage: "folder.badge.questionmark")
+                    } description: {
+                        Text(result.note ?? Voice.Projects.noFolders)
+                    } actions: {
+                        Button("Add a project folder…") { AppModel.shared?.addProjectFolder() }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("projects-no-folders")
+                } else if result.items.isEmpty {
                     // Centred in what's left of the column, below the header, at any width.
                     ContentUnavailableView {
                         Label("Nothing to bin", systemImage: "sparkles")
@@ -272,6 +295,20 @@ private struct DetailView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("bin-empty-state")
+                } else if isProjects {
+                    // One section per project: what it is, when it was last worked on, its folders.
+                    List {
+                        ForEach(result.projectGroups) { group in
+                            Section {
+                                ForEach(group.items.prefix(Self.rowLimit)) { item in
+                                    ItemRow(item: item, category: result.category)
+                                }
+                            } header: {
+                                ProjectHeader(group: group, category: result.category)
+                            }
+                        }
+                    }
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
                 } else {
                     let sections = result.sections
                     List {
@@ -356,6 +393,50 @@ private struct PutAllButton: View {
     }
 }
 
+/// A project's heading in the "Old projects" bin: its name and folder, when it was last worked
+/// on, its total, and the two things you'd do with all of it.
+private struct ProjectHeader: View {
+    @Environment(BinManModel.self) private var model
+    let group: ScanResult.ProjectGroup
+    let category: CleanupCategory
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(group.name).fontWeight(.semibold)
+                    Text(group.totalBytes.sizeLabel).monospacedDigit().foregroundStyle(.secondary)
+                }
+                HStack(spacing: 4) {
+                    Text(ContentViewText.display(group.path)).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                    Text("· last worked on \(ProjectActivity.ago(group.lastWorked))").font(.caption)
+                }
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: group.path)]) }
+                .buttonStyle(.link)
+                .font(.caption)
+            Button("Keep this project") { model.keepProject(group.path) }
+                .buttonStyle(.link)
+                .font(.caption)
+                .help("Never suggest anything inside this project again")
+            PutAllButton(items: group.items, category: category)
+                .buttonStyle(.link)
+                .font(.caption)
+        }
+    }
+}
+
+enum ContentViewText {
+    static func display(_ path: String) -> String {
+        let home = AppPaths.home.path
+        return path.hasPrefix(home + "/") ? "~/" + path.dropFirst(home.count + 1) : path
+    }
+}
+
 /// One source's heading in a bin that draws from several places.
 private struct SourceHeader: View {
     let section: ScanResult.Section
@@ -403,8 +484,14 @@ private struct ItemRow: View {
                 .resizable()
                 .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.name).lineLimit(1).truncationMode(.middle)
-                if let modified = item.modified {
+                Text(item.project?.relative ?? item.name).lineLimit(1).truncationMode(.middle)
+                if let project = item.project {
+                    Text(project.reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(project.reason)
+                } else if let modified = item.modified {
                     Text("Modified \(modified, format: .relative(presentation: .named))")
                         .font(.caption)
                         .foregroundStyle(.secondary)

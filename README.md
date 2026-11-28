@@ -1,6 +1,6 @@
 # Bin Man
 
-A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, forgotten downloads, big old files, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
+A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, forgotten downloads, big old files, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
 
 ![The street, the Xcode bin open, and head office's proposal](docs/screenshots/main-dark.png)
 
@@ -32,6 +32,10 @@ From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-p
 5. **Emptying the Trash** is its own, separately confirmed action on the Trash bin. It's the only thing Bin Man deletes for good.
 
 Drag files or folders onto the street or the menu bar icon to put them out too. The menu bar shows free space, the kerb, the next bin day and the last haul.
+
+**Old projects.** The Old projects bin finds `node_modules`, `.build`, `target`, `Pods`, `.venv` and similar folders in projects you haven't worked on for a while (90 days by default), each only when the file that rebuilds it is right beside it. It looks in `~/Developer`, `~/Projects`, `~/Code` and the other usual places that exist, plus any folder you add. "Keep this project" stops it suggesting anything inside one.
+
+**Uninstalling an app.** Drop an app on him (or File › Uninstall an App…). He shows what belongs to it in your Library, ticks only what matches its bundle id, leaves shared and private things alone, and puts the app and its things on the kerb as one group, which can be put back as one. He won't touch Apple's apps, apps that need an administrator to move (most App Store apps), or anything you've kept, and an open app has to quit first.
 
 ![Collecting: the question, and the lorry on its round](docs/screenshots/collect.png)
 
@@ -110,6 +114,8 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--chat-probe "msg" ["follow-up"…]` (`--store`, `--cancel-after S`, `--raw FILE`) | Real head-office turns from the command line, printing every event. Costs real usage. |
 | `--stream-check` | A scripted fast turn through the chat store and an offscreen pane; checks coalescing and pinning. |
 | `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
+| `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…` | Read-only looks at this Mac: the old projects he'd list, or what an app's uninstall card would show (with the match evidence). They print and change nothing. |
+| `--render-uninstall`, `--render-projects` | The uninstall card in every state (light and dark) and the Old projects list. |
 | `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
 | `--almanac season/occasion/weather` | Pretend it's another day on the street. |
 | `--mcp` | Head office's tool server on stdio; started by the Claude CLI, not by people. |

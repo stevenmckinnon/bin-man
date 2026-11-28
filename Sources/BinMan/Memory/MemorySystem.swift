@@ -193,6 +193,13 @@ final class MemoryFixtureWorld: MemoryReader, ProcessTable, @unchecked Sendable 
         if let i = processTable.firstIndex(where: { $0.pid == pid }) { processTable[i].footprint += bytes }
     }
 
+    /// A process running from somewhere (the smoke run's fixture app being "open").
+    func addProcess(_ pid: Int32, path: String, behaviour: Behaviour = .quits) {
+        lock.lock(); defer { lock.unlock() }
+        processTable.append(ProcessRecord(pid: pid, ppid: 1, uid: getuid(), path: path, footprint: 50 << 20, started: now))
+        behaviours[pid] = behaviour
+    }
+
     func setActive(_ pid: Int32) {
         lock.lock(); defer { lock.unlock() }
         for i in running.indices { running[i].isActive = running[i].pid == pid }

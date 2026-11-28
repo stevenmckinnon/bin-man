@@ -29,6 +29,9 @@ public struct CleanupSource: Identifiable, Sendable, Hashable {
         /// Never scanned. Things arrive by being dragged onto Bin Man; the root only says where
         /// they're allowed to come from.
         case handPicked
+        /// Build and dependency folders that can be made again, inside projects under the root
+        /// that nobody has worked on for this long (`ProjectFinder`).
+        case oldProjects(olderThanDays: Int)
     }
 
     public let id: String
@@ -82,20 +85,42 @@ public struct CleanupCategory: Identifiable, Sendable, Hashable {
 }
 
 public struct ScanItem: Identifiable, Sendable, Hashable {
+    /// For things found inside a project (the "Old projects" bin): which project, when it was
+    /// last worked on, and why this folder can go.
+    public struct ProjectDetail: Sendable, Hashable, Codable {
+        public let project: String
+        public let lastWorked: Date
+        /// Below the project folder: `packages/web/node_modules`.
+        public let relative: String
+        /// "npm packages. `npm install` brings them back."
+        public let reason: String
+
+        public init(project: String, lastWorked: Date, relative: String, reason: String) {
+            self.project = project
+            self.lastWorked = lastWorked
+            self.relative = relative
+            self.reason = reason
+        }
+
+        public var projectName: String { (project as NSString).lastPathComponent }
+    }
+
     public var id: URL { url }
     public let url: URL
     public let bytes: Int64
     public let modified: Date?
     /// Which of the bin's sources this came from.
     public let sourceID: String
+    public let project: ProjectDetail?
 
     public var name: String { url.lastPathComponent }
 
-    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String) {
+    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil) {
         self.url = url
         self.bytes = bytes
         self.modified = modified
         self.sourceID = sourceID
+        self.project = project
     }
 }
 
@@ -135,6 +160,31 @@ public struct ScanResult: Identifiable, Sendable {
             let mine = items.filter { $0.sourceID == source.id }
             return mine.isEmpty ? nil : Section(source: source, items: mine)
         }
+    }
+
+    /// For the "Old projects" bin: one group per project, biggest first, each with its folders
+    /// biggest first.
+    public struct ProjectGroup: Identifiable, Sendable {
+        public var id: String { path }
+        public let path: String
+        public let lastWorked: Date
+        public let items: [ScanItem]
+        public var name: String { (path as NSString).lastPathComponent }
+        public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+    }
+
+    public var projectGroups: [ProjectGroup] {
+        var order: [String] = []
+        var byProject: [String: [ScanItem]] = [:]
+        for item in items {
+            guard let project = item.project?.project else { continue }
+            if byProject[project] == nil { order.append(project) }
+            byProject[project, default: []].append(item)
+        }
+        return order.compactMap { path -> ProjectGroup? in
+            guard let mine = byProject[path], let first = mine.first?.project else { return nil }
+            return ProjectGroup(path: path, lastWorked: first.lastWorked, items: mine.sorted { $0.bytes > $1.bytes })
+        }.sorted { $0.totalBytes != $1.totalBytes ? $0.totalBytes > $1.totalBytes : $0.path < $1.path }
     }
 }
 

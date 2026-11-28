@@ -81,6 +81,25 @@ public struct PathPolicy: Sendable {
         ("Library/Application Support/BinMan", "Bin Man's own records"),
     ]
 
+    /// Apps whose own data is private whatever folder it's in: password managers and browsers.
+    /// Uninstalling one never offers its support files, containers, group containers or web data
+    /// (vaults, profiles, sign-ins), only things like its caches and logs. Matched by bundle id prefix.
+    public static let sensitiveApps: [(prefix: String, why: String)] = [
+        ("com.1password", "a password manager"), ("com.agilebits", "a password manager"),
+        ("com.bitwarden", "a password manager"), ("org.keepassxc", "a password manager"),
+        ("com.dashlane", "a password manager"), ("com.lastpass", "a password manager"),
+        ("com.enpass", "a password manager"), ("in.sinew.enpass", "a password manager"), ("com.nordpass", "a password manager"),
+        ("com.google.chrome", "a browser"), ("org.mozilla", "a browser"), ("com.brave.browser", "a browser"),
+        ("com.microsoft.edgemac", "a browser"), ("company.thebrowser", "a browser"), ("com.vivaldi", "a browser"),
+        ("com.operasoftware", "a browser"), ("org.chromium", "a browser"), ("app.zen-browser", "a browser"),
+        ("com.kagi.kagimacos", "a browser"), ("org.torproject", "a browser"),
+    ]
+
+    public static func sensitiveApp(_ bundleID: String) -> String? {
+        let lower = bundleID.lowercased()
+        return sensitiveApps.first { lower == $0.prefix || lower.hasPrefix($0.prefix + ".") || lower.hasPrefix($0.prefix) }?.why
+    }
+
     /// Libraries that are bundles of someone's memories. Matched by extension anywhere in the path.
     static let sensitiveExtensions: [String: String] = [
         "photoslibrary": "a Photos library",
@@ -176,6 +195,16 @@ public struct PathPolicy: Sendable {
                 return why
             }
         }
+        return nil
+    }
+
+    /// When something *inside* this path (relative to home) is one of the private spots: binning
+    /// the folder would take that with it (`Library/Application Support/Google` holds Chrome's
+    /// profile). Nil when nothing private is inside.
+    public static func holdsSensitive(_ relative: String) -> String? {
+        let lower = relative.lowercased()
+        guard !lower.isEmpty else { return "your whole home folder" }
+        for entry in sensitive where entry.path.lowercased().hasPrefix(lower + "/") { return entry.why }
         return nil
     }
 

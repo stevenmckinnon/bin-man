@@ -80,5 +80,74 @@ enum SmokeFixture {
         try fm.createDirectory(at: home.appendingPathComponent("Documents/Precious"), withIntermediateDirectories: true)
         try file("Documents/Precious/thesis.txt", kb: 20)
         try fm.createSymbolicLink(at: link, withDestinationURL: home.appendingPathComponent("Documents/Precious"))
+
+        // Old projects, in a folder only found once it's added ("Add a project folder…").
+        try file("Work-e2e/old-shop/package.json", kb: 1, modified: old)
+        try file("Work-e2e/old-shop/src/index.js", kb: 4, modified: old)
+        try file("Work-e2e/old-shop/node_modules/left-pad/index.js", kb: 600, modified: old)
+        try file("Work-e2e/old-shop/.next/cache/a.bin", kb: 200, modified: old)
+        try file("Work-e2e/old-swift/Package.swift", kb: 1, modified: old)
+        try file("Work-e2e/old-swift/Sources/main.swift", kb: 2, modified: old)
+        try file("Work-e2e/old-swift/.build/debug/thing", kb: 700, modified: old)
+        try file("Work-e2e/busy-app/package.json", kb: 1, modified: old)
+        try file("Work-e2e/busy-app/node_modules/x/index.js", kb: 300, modified: old)
+        try file("Work-e2e/busy-app/src/today.js", kb: 2)                       // worked on today
+        try file("Work-e2e/no-manifest/build/output.bin", kb: 300, modified: old)  // a build folder alone: never
+
+        try buildApps(home: home)
+    }
+
+    /// The fake Applications folder (`<stand-in home>/Applications`, the only one an isolated run
+    /// may uninstall from) and what the apps in it leave in the stand-in Library.
+    static let gadget = "binman-e2e-Gadget.app"
+    static let gadgetID = "com.example.gadget"
+
+    static func buildApps(home: URL) throws {
+        let fm = FileManager.default
+        let apps = home.appendingPathComponent("Applications", isDirectory: true)
+        func app(_ name: String, id: String?, display: String? = nil, executable: Bool = true) throws {
+            let url = apps.appendingPathComponent(name)
+            try fm.createDirectory(at: url.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+            var info: [String: Any] = ["CFBundlePackageType": "APPL", "CFBundleShortVersionString": "2.1"]
+            if let id { info["CFBundleIdentifier"] = id }
+            if let display { info["CFBundleName"] = display }
+            if executable {
+                info["CFBundleExecutable"] = "Main"
+                try Data(repeating: 0xCF, count: 200_000).write(to: url.appendingPathComponent("Contents/MacOS/Main"))
+            }
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: url.appendingPathComponent("Contents/Info.plist"))
+        }
+        func library(_ relative: String, kb: Int = 64) throws {
+            let url = home.appendingPathComponent("Library").appendingPathComponent(relative)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 0x42, count: kb * 1024).write(to: url)
+        }
+        try app(gadget, id: gadgetID, display: "Gadget")
+        try app("binman-e2e-Gadget Pro.app", id: "com.example.gadget.pro", display: "Gadget Pro")
+        try app("binman-e2e-Fake Apple.app", id: "com.apple.e2e-fake")
+        try app("binman-e2e-Me.app", id: "uk.co.stevenmckinnon.binman.e2e")
+        try app("binman-e2e-Locked.app", id: "com.example.locked")
+        try app("binman-e2e-Kept.app", id: "com.example.kept")
+        // A folder with an app's name, full of someone's documents.
+        try fm.createDirectory(at: apps.appendingPathComponent("binman-e2e-Docs.app"), withIntermediateDirectories: true)
+        try Data("Dear diary".utf8).write(to: apps.appendingPathComponent("binman-e2e-Docs.app/letter.txt"))
+        // A link to Gadget, and an app outside every Applications folder.
+        try? fm.removeItem(at: apps.appendingPathComponent("binman-e2e-Link.app"))
+        try fm.createSymbolicLink(at: apps.appendingPathComponent("binman-e2e-Link.app"), withDestinationURL: apps.appendingPathComponent(gadget))
+        let stray = home.appendingPathComponent("Desktop/e2e/binman-e2e-Stray.app")
+        try fm.createDirectory(at: stray.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 1000).write(to: stray.appendingPathComponent("Contents/MacOS/Main"))
+        let strayInfo: [String: Any] = ["CFBundleIdentifier": "com.example.stray", "CFBundleExecutable": "Main"]
+        try PropertyListSerialization.data(fromPropertyList: strayInfo, format: .xml, options: 0)
+            .write(to: stray.appendingPathComponent("Contents/Info.plist"))
+        // Gadget's things: confident by bundle id, possible by name, and the maker's shared folder.
+        try library("Caches/com.example.gadget/cache.db", kb: 900)
+        try library("Preferences/com.example.gadget.plist", kb: 4)
+        try library("Containers/com.example.gadget/Data/Library/Preferences/com.example.gadget.plist", kb: 8)
+        try library("Saved Application State/com.example.gadget.savedState/window.data", kb: 4)
+        try library("Application Support/Gadget/notes.db", kb: 200)               // name only: possible
+        try library("Application Support/com.example/shared.db", kb: 50)          // the maker's: shared with Gadget Pro
+        try library("Caches/com.example.gadget.pro/cache.db", kb: 300)            // Gadget Pro's, not Gadget's
     }
 }

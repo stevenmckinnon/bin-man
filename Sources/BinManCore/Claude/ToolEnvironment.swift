@@ -20,6 +20,9 @@ public struct ToolEnvironment: Sendable {
     public var disk: @Sendable () -> DiskStats?
     /// Memory pressure and who's using memory, for `memory_overview`. Nil: not available.
     public var memory: @Sendable () -> MemoryLook?
+    /// Applications folders `preview_uninstall` looks in (read-only).
+    public var uninstallRoots: [URL] = []
+    public var signing: any SigningReader = NoSigningReader()
 
     public init(home: URL, supportDirectory: URL?, appFolders: [URL], commandFolders: [URL] = [],
                 preferences: PreferencesStore? = nil, timeBudget: TimeInterval = 12,
@@ -54,9 +57,12 @@ public struct ToolEnvironment: Sendable {
             home.appendingPathComponent(".bun/bin").path, home.appendingPathComponent("go/bin").path,
             "/opt/homebrew/Cellar", "/usr/local/Cellar",
         ].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        return ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: apps,
-                               commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults),
-                               memory: { MemoryLook.live() })
+        var env = ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: apps,
+                                  commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults),
+                                  memory: { MemoryLook.live() })
+        env.uninstallRoots = AppBundlePolicy.liveRoots
+        env.signing = SystemSigningReader()
+        return env
     }
 
     // MARK: Records (read fresh on every call: the user may keep something mid-conversation)
