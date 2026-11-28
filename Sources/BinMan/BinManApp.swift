@@ -29,7 +29,8 @@ struct BinManApp: App {
             // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, old projects, a backup.
             let kerbBags = [3, 1, 2, 0, 2, 2, 0, 1, 0]
             func scene(width: Double, hour: Int, selected: Int, mood: CrabMood, speech: String, lorry: Double?,
-                       bags: [Int] = kerbBags, awaiting: [Int] = [], crate: Int = 1, crateAwaiting: Int = 0) -> some View {
+                       bags: [Int] = kerbBags, awaiting: [Int] = [], crate: Int = 1, crateAwaiting: Int = 0,
+                       extras: Int = 2, extrasAwaiting: Int = 0) -> some View {
                 let layout = StreetLayout(width: width, binCount: safeties.count)
                 let stand = layout.stand(forBin: selected)
                 let bins = levels.indices.map {
@@ -40,26 +41,36 @@ struct BinManApp: App {
                 }
                 let s = StreetScene(layout: layout, t: 12.3, frozen: false, hour: hour, life: false, bins: bins,
                                     crabX: stand.x, crabMood: mood, crabWalking: false, crabSide: stand.side,
-                                    speech: speech, typed: 999, lorryElapsed: lorry, crate: crate, crateAwaitingLorry: crateAwaiting)
+                                    speech: speech, typed: 999, lorryElapsed: lorry, crate: crate, crateAwaitingLorry: crateAwaiting,
+                                    extras: extras, extrasAwaitingLorry: extrasAwaiting)
                 return VStack(alignment: .leading, spacing: 2) {
                     Text("\(Int(width)) pt").font(.system(size: 9, design: .monospaced)).foregroundStyle(.white)
                     Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
                 }
             }
             func live(_ width: Double) -> some View {
-                StreetView().environment(BinManModel(persist: false)).frame(width: width)
+                // Five build folders from head office's card, in no bin on the street: they're the extras.
+                let model = BinManModel(persist: false)
+                model.kerb.loadSample(kerb: KerbStore(items: ["dd", "dd-phase0", "dd-uitest", "dd-sim", "dd-uitest-tv"].map {
+                    KerbItem(path: "/Users/me/Development/Marquee/build/\($0)", bytes: 3_902_000_000,
+                             binID: CleanupCategory.droppedID, sourceID: CleanupCategory.droppedSourceID, added: Date(),
+                             origin: .proposal(title: "Marquee builder's rubble"))
+                }), hauls: [], restorable: [])
+                model.speech = Voice.proposalOnKerb(count: 5, bytes: model.kerb.kerb.totalBytes)
+                return StreetView().environment(model).frame(width: width)
             }
             let sheet = HStack(alignment: .top, spacing: 12) {
                 ForEach([560.0, 940.0, 1400.0], id: \.self) { width in
                     VStack(alignment: .leading, spacing: 8) {
                         scene(width: width, hour: 11, selected: 0, mood: .idle, speech: "Morning! Bins out? Let's have a rummage.", lorry: nil)
-                        scene(width: width, hour: 14, selected: 4, mood: .idle, speech: "Old projects, 3.1 GB. All of it comes back with one command.", lorry: nil, crate: 2)
+                        scene(width: width, hour: 14, selected: 4, mood: .idle, speech: "Old projects, 3.1 GB. All of it comes back with one command.", lorry: nil, crate: 2, extras: 5)
                         scene(width: width, hour: 6, selected: 6, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
                         // Collection under way: the crate goes first, then the bins in order.
                         scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
                               lorry: 0.3, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
                         scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
-                              lorry: 1.6, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
+                              lorry: 1.6, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1,
+                              extras: 0, extrasAwaiting: 5)
                         scene(width: width, hour: 23, selected: 8, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
                         // The live view, labels and all (no scan results, so every bin is empty).
                         live(width)

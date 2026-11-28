@@ -72,9 +72,34 @@ enum ChatSamples {
         block.status = status
         if case .onTheKerb = status {
             block.wentOut = Array(p.accepted.prefix(3).map(\.path))
-            block.wentOutBytes = p.accepted.prefix(3).reduce(0) { $0 + ($1.bytes ?? 0) }
+            block.wentOutAt = putOut
         }
         return .proposal(block)
+    }
+
+    /// When the sample cards' things went out.
+    private static let putOut = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    /// A card whose things have since been collected.
+    static var collectedBlock: ChatStore.Block {
+        var block = ChatStore.ProposalBlock(proposal: proposal, ticked: [])
+        block.status = .onTheKerb(added: 1)
+        block.wentOut = proposal.accepted.suffix(1).map(\.path)
+        block.wentOutAt = putOut
+        return .proposal(block)
+    }
+
+    /// The kerb and hauls the sample cards describe (in memory only).
+    static func setUpKerb(_ kerb: KerbModel) {
+        func item(_ i: Proposal.Item) -> KerbItem {
+            KerbItem(path: i.path, bytes: i.bytes ?? 0, binID: CleanupCategory.droppedID, sourceID: CleanupCategory.droppedSourceID,
+                     added: putOut, origin: .proposal(title: proposal.title))
+        }
+        let gone = proposal.accepted.suffix(1).map {
+            Haul.Item(originalPath: $0.path, bytes: $0.bytes ?? 0, trashPath: nil, binID: CleanupCategory.droppedID)
+        }
+        kerb.loadSample(kerb: KerbStore(items: proposal.accepted.prefix(3).map(item)),
+                        hauls: [Haul(date: putOut.addingTimeInterval(60), trigger: .manual, items: gone)], restorable: [])
     }
 
     // MARK: Markdown
@@ -106,7 +131,7 @@ enum ChatSamples {
 
     ---
 
-    More on what's safe in [Apple's guide](https://support.apple.com/guide/mac-help/free-up-storage-space-sysp4ee93ca4/mac). I've put the sure ones in a card below. Tick what you agree with.
+    More on what's safe in [Apple's guide](https://support.apple.com/guide/mac-help/free-up-storage-space-sysp4ee93ca4/mac). I've put the sure ones in a card below. Untick what you'd rather keep.
     """
 
     static let midStreamMarkdown = """
@@ -151,6 +176,8 @@ enum ChatSamples {
          answer([text("Here's what I'd put out."), proposalBlock(.proposed)], minutesAgo: 9),
          user("And the second lot?", at: 6),
          answer([proposalBlock(.onTheKerb(added: 3)), text("Lovely. Three items out on the kerb. Nothing moves till bin day.")], minutesAgo: 6),
+         user("And the odds and ends?", at: 4),
+         answer([collectedBlock], minutesAgo: 4),
          user("What about these?", at: 3),
          answer([proposalBlock(.dismissed), text("Fair enough, I'll leave that lot.")], minutesAgo: 3)]
     }

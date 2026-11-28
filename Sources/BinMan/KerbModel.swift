@@ -73,9 +73,9 @@ final class KerbModel {
     }
 
     /// Something dragged onto Bin Man, or ticked on a proposal. `KerbStore.drop` picks its bin and does the checks.
-    func drop(_ url: URL, bytes: Int64, origin: KerbItem.Origin = .dropped) -> KerbAddOutcome {
+    func drop(_ url: URL, bytes: Int64, origin: KerbItem.Origin = .dropped, now: Date = Date()) -> KerbAddOutcome {
         guard !isCollecting else { return .refused("The lorry's already loading.") }
-        let outcome = kerb.drop(url, bytes: bytes, bins: bins, policy: policy, origin: origin).outcome
+        let outcome = kerb.drop(url, bytes: bytes, bins: bins, policy: policy, origin: origin, now: now).outcome
         if outcome.added { save() }
         return outcome
     }

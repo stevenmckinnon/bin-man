@@ -145,10 +145,9 @@ struct StreetView: View {
         let position = walk.position(at: now, layout: layout, instant: reduceMotion)
         let arrived = !walk.patrol && abs(position - walk.to) < 0.5
         let selectedIndex = categories.firstIndex { $0.id == model.selectedCategoryID }
-        let onKerb = model.kerb.kerb.bytesByBin
+        let onKerb = model.streetKerb, lorryKerb = model.lorryKerb
         let visit = arrived ? selectedIndex.map { (index: $0, side: layout.stand(forBin: $0).side) } : nil
 
-        let crateBytes = onKerb[KerbStore.uninstallBinID] ?? 0
         let crateGroups = model.kerb.kerb.uninstallGroups.count
         let bins = categories.enumerated().map { index, category -> StreetScene.Bin in
             let result = model.results.first { $0.id == category.id }
@@ -158,8 +157,8 @@ struct StreetView: View {
                 level: StreetScene.level(for: bytes),
                 open: index == selectedIndex && arrived,
                 selected: index == selectedIndex,
-                bags: StreetScene.bags(for: onKerb[category.id] ?? 0),
-                bagsAwaitingLorry: StreetScene.bags(for: model.lorryBags[category.id] ?? 0),
+                bags: StreetKerb.bags(onKerb.pile(category.id)),
+                bagsAwaitingLorry: StreetKerb.bags(lorryKerb.pile(category.id)),
                 crabSide: visit?.index == index ? visit?.side ?? 0 : 0)
         }
 
@@ -184,8 +183,10 @@ struct StreetView: View {
             seagullOnHead: (model.seagullUntil ?? .distantPast) > now,
             replyLabels: replies,
             speechAnchorX: anchor,
-            crate: crateBytes > 0 ? min(2, max(1, crateGroups)) : 0,
-            crateAwaitingLorry: (model.lorryBags[KerbStore.uninstallBinID] ?? 0) > 0 ? 1 : 0)
+            crate: onKerb.uninstalls.isEmpty ? 0 : min(2, max(1, crateGroups)),
+            crateAwaitingLorry: lorryKerb.uninstalls.isEmpty ? 0 : 1,
+            extras: StreetKerb.extraBags(onKerb.extras),
+            extrasAwaitingLorry: StreetKerb.extraBags(lorryKerb.extras))
     }
 
     // MARK: Walking
@@ -220,6 +221,11 @@ struct StreetView: View {
             model.poke()
             return
         }
+        // The extras belong to no bin: the kerb review is where they're looked over.
+        if !model.streetKerb.extras.isEmpty, col >= layout.extrasX, (layout.binY...layout.kerbRow).contains(row) {
+            model.route = .kerb
+            return
+        }
         for index in categories.indices {
             let x = layout.binX(index)
             if (x - 1..<x + StreetLayout.binWidth + 1).contains(col), row >= layout.binY - 4, row < layout.kerbRow {
@@ -232,8 +238,10 @@ struct StreetView: View {
     // MARK: Labels
 
     private func labels(layout: StreetLayout, categories: [CleanupCategory]) -> some View {
-        ZStack(alignment: .topLeading) {
+        let extras = model.streetKerb.extras
+        return ZStack(alignment: .topLeading) {
             Color.clear
+            if !extras.isEmpty { extrasLabel(extras, layout: layout) }
             ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
                 let result = model.results.first { $0.id == category.id }
                 let bytes = result?.totalBytes ?? 0
@@ -253,7 +261,7 @@ struct StreetView: View {
                     .minimumScaleFactor(0.7)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 3)
-                    .frame(width: layout.pitch * layout.cell - 2)
+                    .frame(width: labelWidth(index, of: categories.count, layout: layout, extras: !extras.isEmpty))
                     .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.3)) : AnyShapeStyle(.clear),
                                 in: RoundedRectangle(cornerRadius: 5))
                     .opacity(bytes > 0 || isSelected ? 1 : 0.5)
@@ -268,6 +276,37 @@ struct StreetView: View {
         }
         .frame(height: Self.labelHeight)
         .background(.bar)
+    }
+
+    /// The last bin's label gives way to the extras' when there are any.
+    private func labelWidth(_ index: Int, of count: Int, layout: StreetLayout, extras: Bool) -> Double {
+        let full = layout.pitch * layout.cell - 2
+        guard extras, index == count - 1 else { return full }
+        let middle = Double(layout.binX(index)) + Double(StreetLayout.binWidth) / 2
+        return min(full, (Double(layout.extrasX) - middle) * 2 * layout.cell - 2)
+    }
+
+    /// Under the extras pile: how much is in it, and the way into the kerb review.
+    private func extrasLabel(_ pile: StreetKerb.Pile, layout: StreetLayout) -> some View {
+        let width = Double(layout.cols - layout.extrasX) * layout.cell - 4
+        return Button {
+            model.route = .kerb
+        } label: {
+            VStack(spacing: 1) {
+                Text("Extras").fontWeight(.semibold)
+                Text(pile.bytes.sizeLabel).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .padding(.vertical, 3)
+            .frame(width: width)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("On the kerb, but in no bin on the street: \(pile.count) item\(pile.count == 1 ? "" : "s"). Click to review.")
+        .accessibilityLabel("Extras on the kerb, \(pile.count) item\(pile.count == 1 ? "" : "s"), \(pile.bytes.sizeLabel). Review")
+        .position(x: Double(layout.extrasX) * layout.cell + width / 2, y: Self.labelHeight / 2)
     }
 }
 
@@ -311,6 +350,9 @@ struct StreetLayout {
     var pitch: Double {
         Double(cols - marginLeft - marginRight - Self.binWidth) / Double(max(1, binCount - 1))
     }
+
+    /// The extras pile: in the right margin, past the last bin (the crate has the left one).
+    var extrasX: Int { cols - 13 }
 
     func binX(_ index: Int) -> Int { marginLeft + Int((pitch * Double(index)).rounded()) }
 
@@ -408,6 +450,9 @@ struct StreetScene {
     var crate: Int = 0
     /// Crates the lorry is on its way to collect.
     var crateAwaitingLorry: Int = 0
+    /// Bags of things that belong to no bin on the street, at its right end (see `StreetKerb`).
+    var extras: Int = 0
+    var extrasAwaitingLorry: Int = 0
 
     /// Where the crate sits, left of the first bin, against the kerb.
     static let crateX = 2
@@ -422,16 +467,6 @@ struct StreetScene {
         }
     }
 
-    /// How many bags a kerbful of bytes makes.
-    static func bags(for bytes: Int64) -> Int {
-        switch bytes {
-        case ..<1: 0
-        case ..<100_000_000: 1
-        case ..<1_000_000_000: 2
-        default: 3
-        }
-    }
-
     static let lorryLength = 46
 
     /// Where the hopper stops for a bin's bags.
@@ -440,7 +475,8 @@ struct StreetScene {
     /// The lorry's round, from the bins that had bags out when it set off.
     var lorryRoute: LorryRoute {
         let binStops = bins.indices.filter { bins[$0].bagsAwaitingLorry > 0 }.map(lorryStop(forBin:))
-        return LorryRoute(stopColumns: (crateAwaitingLorry > 0 ? [Self.crateX + 2] : []) + binStops,
+        return LorryRoute(stopColumns: (crateAwaitingLorry > 0 ? [Self.crateX + 2] : []) + binStops
+                              + (extrasAwaitingLorry > 0 ? [layout.extrasX + 3] : []),
                           streetCols: layout.cols, lorryLength: Self.lorryLength)
     }
 
@@ -816,37 +852,44 @@ struct StreetScene {
         } else if crate > 0 {
             drawCrate(crate, px)
         }
-        for (index, bin) in bins.enumerated() {
-            let x = layout.binX(index)
-            guard let lorry, let route, let found = stops.firstIndex(of: index) else {
-                drawBags(bin.bags, x: x, px)
-                continue
+        /// One pile: standing, not reached yet, hopping in, or collected.
+        func pile(_ bags: Int, awaiting: Int, x: Int, stop: Int?, spots allSpots: [(dx: Int, dy: Int)]) {
+            guard let lorry, let route, let stop else {
+                drawBags(bags, x: x, spots: allSpots, px)
+                return
             }
-            let stop = found + offset
-            let count = max(bin.bags, bin.bagsAwaitingLorry)
+            let count = max(bags, awaiting)
             if stop > lorry.done || (stop == lorry.done && lorry.parkedAt == nil) {
-                drawBags(count, x: x, px) // not reached yet
+                drawBags(count, x: x, spots: allSpots, px) // not reached yet
             } else if lorry.parkedAt == stop {
                 // Hopping in, one after another.
-                let spots = Self.bagSpots.prefix(min(count, 3))
+                let spots = allSpots.prefix(count)
                 for (k, spot) in spots.enumerated().reversed() {
                     let local = min(1, max(0, (lorry.stopProgress * 1.4 - Double(k) * 0.18) / 0.8))
                     let ground = layout.kerbRow - 2
                     let fromX = Double(x + spot.dx), fromY = Double(ground + spot.dy)
-                    let toX = route.stops[stop] + 0, toY = Double(layout.rows - 22 + 8)
+                    let toX = route.stops[stop], toY = Double(layout.rows - 22 + 8)
                     guard local < 1 else { continue }
                     let bx = fromX + (toX - fromX) * local
                     let by = fromY + (toY - fromY) * local - sin(.pi * local) * 9
                     drawBag(x: Int(bx.rounded()), bottom: Int(by.rounded()), px)
                 }
-                _ = bin
             } else {
-                drawBags(bin.bags, x: x, px) // collected; anything put out since stays
+                drawBags(bags, x: x, spots: allSpots, px) // collected; anything put out since stays
             }
         }
+        for (index, bin) in bins.enumerated() {
+            pile(bin.bags, awaiting: bin.bagsAwaitingLorry, x: layout.binX(index),
+                 stop: stops.firstIndex(of: index).map { $0 + offset }, spots: Self.bagSpots)
+        }
+        // The extras are the last stop.
+        pile(extras, awaiting: extrasAwaitingLorry, x: layout.extrasX,
+             stop: extrasAwaitingLorry > 0 ? offset + stops.count : nil, spots: Self.extraSpots)
     }
 
     static let bagSpots: [(dx: Int, dy: Int)] = [(0, 0), (6, 0), (3, -4)]
+    /// The extras pile can heap higher: there's no bin behind it.
+    static let extraSpots: [(dx: Int, dy: Int)] = [(0, 0), (6, 0), (0, -5), (6, -5), (3, -10)]
 
     /// A wooden crate with an app's icon peeking out: an uninstall waiting for the lorry. Two
     /// stacked when there's more than one. `lift` raises it as it goes up into the hopper.
@@ -876,12 +919,12 @@ struct StreetScene {
     }
 
     /// Tied bin bags at the kerb edge in front of a bin: what's going out on collection.
-    private func drawBags(_ count: Int, x: Int, _ px: Px) {
+    private func drawBags(_ count: Int, x: Int, spots: [(dx: Int, dy: Int)], _ px: Px) {
         guard count > 0 else { return }
         let ground = layout.kerbRow - 2 // last row of pavement before the kerb stone
         // Two side by side, the third on top: 1 bag for a little, 3 for a lot.
         px(x, ground + 1, count > 1 ? 12 : 6, 1, .black.opacity(0.2)) // shadow on the kerb
-        for spot in Self.bagSpots.prefix(min(count, 3)) {
+        for spot in spots.prefix(count) {
             drawBag(x: x + spot.dx, bottom: ground + spot.dy, px)
         }
     }

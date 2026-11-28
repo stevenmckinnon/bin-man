@@ -42,8 +42,10 @@ final class BinManModel {
     var sleeping = false
     /// When the lorry last set off down the street.
     var lorryStart: Date?
-    /// What was on the kerb when it set off, per bin, so bags stay put until the lorry reaches them.
-    var lorryBags: [String: Int64] = [:]
+    /// What was on the kerb when it set off, so bags stay put until the lorry reaches them.
+    var lorryKerb = StreetKerb()
+    /// What's on the kerb now, as the street shows it.
+    var streetKerb: StreetKerb { StreetKerb(kerb.kerb, streetBins: Set(bins.map(\.id))) }
 
     /// A moment of acting (a glance, a whistle, a wince, a wave…) and when it ends.
     private(set) var acting: CrabMood?
@@ -455,7 +457,7 @@ final class BinManModel {
             return nil
         }
         speech = Voice.collecting
-        lorryBags = kerb.kerb.bytesByBin
+        lorryKerb = streetKerb
         let started = Date()
         lorryStart = started
         sounds.play(.lorry)
@@ -505,7 +507,7 @@ final class BinManModel {
             guard let self else { return }
             if self.lorryStart == started {
                 self.lorryStart = nil
-                self.lorryBags = [:]
+                self.lorryKerb = StreetKerb()
             }
             guard tookSomething else { return }
             self.act(.waving, for: 1.8)
@@ -866,7 +868,7 @@ final class BinManModel {
     /// was never waiting for it.
     func skipLorry() {
         lorryStart = nil
-        lorryBags = [:]
+        lorryKerb = StreetKerb()
     }
 
     // MARK: The seagull

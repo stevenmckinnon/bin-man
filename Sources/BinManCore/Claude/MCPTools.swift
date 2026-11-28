@@ -161,9 +161,9 @@ public struct MCPTools: Sendable {
             description: """
             The only way to recommend binning things. Touches nothing on disk: Bin Man checks every path \
             (it exists, it isn't private, kept, a whole top-level folder or already in the Trash), measures \
-            the ones it accepts, and shows the user a card where they tick what they agree with and put it on \
-            the kerb. The result tells you which items were accepted and which were turned down and why; \
-            tell the user honestly. Use one well-evidenced proposal rather than several guesses. Give each \
+            the ones it accepts, and shows the user a card of them, ticked, which go on the kerb only if the user presses "Put on the \
+            kerb". The result says which items are on the card (`accepted`: passed the checks, not agreed to by \
+            the user) and which were turned down and why; tell the user honestly. Use one well-evidenced proposal rather than several guesses. Give each \
             item a short, specific reason (what it is and why it's safe), and paths exactly as the tools \
             reported them.
             """,
@@ -719,7 +719,7 @@ public struct MCPTools: Sendable {
             "accepted": .int(Int64(acceptedCount)), "rejected": .int(Int64(rejected)),
             "total_size": .string(ToolFormat.size(acceptedBytes)), "total_bytes": .int(acceptedBytes),
             "items": .array(items),
-            "note": "Nothing has been moved. The user sees this as a card, ticks what they agree with and puts it on the kerb; collection moves it to the Trash later, and it can be put back.",
+            "note": "Nothing has been moved, and the user hasn't agreed to anything yet: `accepted` means it passed Bin Man's checks and is on the card. The card's items start ticked; they go on the kerb only if the user presses \"Put on the kerb\", and collection moves them to the Trash later, where they can be put back.",
             "headline": .string(headline),
         ])
     }

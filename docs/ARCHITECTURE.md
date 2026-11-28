@@ -36,7 +36,7 @@ Sources/
     Models.swift, Catalog.swift   bins, sources, scan results; the nine bins, the dropped-on-me bin and the uninstall bin
     Scanner.swift, FileWalker.swift, BulkSizer.swift   streaming, cancellable, read-only measuring
     PathPolicy.swift         what may be listed / proposed / binned (home-only, denylist, keep list)
-    KerbStore.swift, KeepList.swift, HaulHistory.swift, LastScan.swift, Storage.swift   the records
+    KerbStore.swift, StreetKerb.swift, KeepList.swift, HaulHistory.swift, LastScan.swift, Storage.swift   the records
     Collector.swift          the only code that trashes or deletes
     Lorry.swift              collection (validate → move → write up) and PutBack
     BinDay.swift, Preferences.swift   schedule maths, settings and their storage
@@ -84,7 +84,7 @@ App state is a small set of `@MainActor @Observable` stores owned by one `AppMod
 - **Bin day** is a weekday and time the user picks (default Thursday 09:00). The evening before, a notification: "Bin day tomorrow. Anything to put out?" On the day: if "collect automatically" is on, he collects and notifies with the total; otherwise he notifies and waits for the user. Default is *ask*, not automatic.
 - **Put back**: the last collection can be undone from history while the items are still in the Trash.
 - Items already in `~/.Trash` are never put on the kerb. Emptying the skip is its own explicit, confirmed action.
-- On the street, kerb items show as bags at the kerb edge in front of their bin, so you can see what's going out.
+- On the street, kerb items show as bags at the kerb edge in front of their bin, so you can see what's going out. `StreetKerb` (Core) sorts everything on the kerb into exactly one pile: a street bin's, the uninstall crate, or the **extras** (bin `dropped`: dropped on him or put out from head office's card and in no bin's folder; also anything out from a bin that's switched off). The extras pile is at the right end of the pavement with its own label; clicking either opens the kerb review, and it's the lorry's last stop. Anything out is at least one bag, even with its size unknown.
 
 ## The keep list
 
@@ -111,7 +111,7 @@ Transport: the user's installed Claude Code CLI in print mode, so it uses their 
   - `find_app_leftovers()`: folders in `~/Library/Application Support`, `Caches`, `Preferences`, `Containers`, `Saved Application State` and similar whose owning app (matched by bundle id or name) is no longer installed in `/Applications` or `~/Applications`. Reports the match evidence so Claude can judge confidence.
   - `preview_uninstall(app)`: read-only, what the uninstall card would list for an installed app (by name or path), or why it would be refused. It can't start an uninstall.
   - `memory_overview()`: memory pressure, the breakdown, swap, and the top apps (name, footprint with helpers, process count, how long open, the advice's reason). Read-only; nothing can quit anything (see "Memory").
-  - `propose_cleanup(title, summary, items[{path, reason}], confidence)`: does nothing on disk. The app sees the tool call in the stream and shows a **proposal card**; the user ticks what they agree with and puts it on the kerb.
+  - `propose_cleanup(title, summary, items[{path, reason}], confidence)`: does nothing on disk. The app sees the tool call in the stream and shows a **proposal card**; the items start ticked, and go on the kerb only when the user presses "Put on the kerb". "Accepted" in its result means the checks passed, not that the user agreed; the prompt and the result both say so.
 - `propose_cleanup` (our own code, in the `--mcp` child) validates every path with `PathPolicy` and measures it; the app builds the card only from that tool *result* (never from what Claude asked for), so the card shows the resolved path and our own size, and anything invalid appears as turned down with the reason. "Put on the kerb" checks each ticked path again (and refuses one that now resolves elsewhere). Tests in `ProductionPassTests` cover path tricks, links out of home, look-alike names and names that give orders.
 
 ## Chat experience
@@ -121,7 +121,7 @@ The bar is Claude Code, Codex, T3 Chat and Orca: fast, dense, calm, keyboard-fir
 - Streaming text that renders as it arrives, with a subtle caret; no layout jumps; the view stays pinned to the bottom unless the user scrolls up, then a "jump to latest" button appears.
 - Real markdown: paragraphs, bold/italic/inline code, lists, fenced code blocks with a copy button, links. Our own small renderer, built to handle half-finished markdown mid-stream.
 - Tool activity shown inline as compact, collapsible rows in his voice ("Had a look in ~/Developer · 412 items"), with a spinner while running, a tick when done, and details on expand.
-- Proposal cards: title, his summary, a checklist of items with size and reason, total, and "Put on the kerb". Clear states: proposed, on the kerb, dismissed.
+- Proposal cards: title, his summary, a checklist of items with size and reason, total, and "Put on the kerb". Clear states: proposed, settled, dismissed. A settled card reads where its things are now from the kerb and the hauls (`ProposalStanding`, Core): out (Review, Take them back in), collected (Hauls), or off the kerb again (Show again). "Take them back in" only takes in what that card put out and is still out, never mid-collection.
 - Composer: multi-line, grows to a limit, Return sends, Shift-Return newline, Esc or a stop button cancels a run, disabled-state and placeholder in his voice. Suggested prompts as chips when the conversation is empty ("What's eating my disk?", "Find old project leftovers", "Is anything in Downloads worth keeping?").
 - Per-message actions on hover: copy, retry. New chat. Errors as inline rows with a retry, in his voice, with the real reason available.
 - Small pixel avatar of the crab on his messages; his mood on the street reflects chat state (thinking while a run is active).

@@ -32,7 +32,7 @@ enum ChatRender {
             snapshot(row([
                 labelled("Activity collapsed", transcript(ChatSamples.activity, width: width)),
                 labelled("Activity expanded, first row's result", transcript(ChatSamples.activity, width: width, expand: true)),
-                labelled("Cards: proposed, on the kerb, set aside", transcript(ChatSamples.cards, width: width)),
+                labelled("Cards: proposed, on the kerb, collected, set aside", transcript(ChatSamples.cards, width: width)),
                 labelled("Stopped, and an error with details", transcript(ChatSamples.errors, width: width)),
             ]), appearance: look, to: out("cards"))
 
@@ -69,6 +69,7 @@ enum ChatRender {
 
     static func transcript(_ messages: [ChatStore.Message], width: CGFloat, expand: Bool = false) -> some View {
         let app = app()
+        ChatSamples.setUpKerb(app.model.kerb)
         app.chat.loadSample(messages)
         return TranscriptStack(messages: messages)
             .environment(\.chatExpandActivity, expand)

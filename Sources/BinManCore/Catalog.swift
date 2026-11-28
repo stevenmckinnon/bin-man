@@ -9,16 +9,17 @@ extension CleanupCategory {
     public static let droppedID = "dropped"
     public static let droppedSourceID = "dropped.home"
 
-    /// Where things dragged onto Bin Man go when no bin looks in their folder. Never scanned and
-    /// never on the street: it exists so a dropped thing has a bin to be collected from, checked
+    /// Where things dragged onto Bin Man, or put out from head office's card, go when no bin looks in
+    /// their folder. Never scanned and never one of the street's bins (its bags are the extras pile
+    /// at the right end, see `StreetKerb`): it exists so each has a bin to be collected from, checked
     /// and put back like anything else. Its one source is the home folder, so `PathPolicy` and
     /// the collector's "is it still inside its folder" check both still apply.
     public static func dropped(home: URL) -> CleanupCategory {
         CleanupCategory(
-            id: droppedID, name: "Dropped on Bin Man", shortName: "Dropped",
-            detail: "Things you dragged onto Bin Man yourself.",
+            id: droppedID, name: "Extras", shortName: "Extras",
+            detail: "Things you dropped on Bin Man, or put out from head office's list, that no bin on the street looks after.",
             quip: Voice.Quip.dropped, symbol: "hand.point.down", safety: .review,
-            sources: [CleanupSource(id: droppedSourceID, name: "Dropped on Bin Man", root: home, strategy: .handPicked)])
+            sources: [CleanupSource(id: droppedSourceID, name: "Extras", root: home, strategy: .handPicked)])
     }
 
     /// Where an uninstall's things sit on the kerb. Never scanned, never on the street (its

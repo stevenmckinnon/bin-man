@@ -3,8 +3,8 @@ import BinManCore
 import SwiftUI
 
 /// Where chat turns into action: head office's proposal as a checklist the user ticks through
-/// and puts on the kerb. Three states: proposed, out on the kerb (a compact confirmation), and set
-/// aside (folded away, can be brought back).
+/// and puts on the kerb. Three states: proposed, settled (a compact line saying where things stand
+/// now: out on the kerb, collected, or off it again), and set aside (folded away, can be brought back).
 struct ProposalCard: View, Equatable {
     let block: ChatStore.ProposalBlock
     @Environment(ChatStore.self) private var chat
@@ -128,13 +128,25 @@ struct ProposalCard: View, Equatable {
     // MARK: On the kerb
 
     private var settled: some View {
-        let count: Int = if case .onTheKerb(let added) = block.status { added } else { 0 }
+        let standing = chat.standing(block)
+        let onKerb = standing.onKerb, collected = standing.collected
+        let wentOut = !block.wentOut.isEmpty
+        let headline = if !onKerb.isEmpty {
+            Voice.proposalSettled(count: onKerb.count, bytes: bytes(of: onKerb))
+        } else if !collected.isEmpty {
+            Voice.proposalCollected(count: collected.count, bytes: bytes(of: collected))
+        } else if wentOut {
+            Voice.proposalOffKerb
+        } else {
+            Voice.proposalSettled(count: 0, bytes: 0)
+        }
+        let live = !onKerb.isEmpty || !collected.isEmpty
         let line = HStack(spacing: ChatTheme.Space.s) {
-            Image(systemName: count > 0 ? "checkmark.circle.fill" : "minus.circle.fill")
+            Image(systemName: live ? "checkmark.circle.fill" : "minus.circle.fill")
                 .font(.system(size: 13))
-                .foregroundStyle(count > 0 ? ChatTheme.ok : Color.secondary)
+                .foregroundStyle(live ? ChatTheme.ok : Color.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(Voice.proposalSettled(count: count, bytes: block.wentOutBytes))
+                Text(headline)
                     .font(ChatTheme.Typo.secondaryStrong)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -145,15 +157,25 @@ struct ProposalCard: View, Equatable {
             }
         }
         let actions = HStack(spacing: ChatTheme.Space.xxs) {
-            if count > 0 {
+            if !onKerb.isEmpty {
                 ChatLinkButton(title: "Review") { chat.reviewKerb() }
                     .help("See what's on the kerb")
-                ChatLinkButton(title: "Take them back in") { chat.takeBackIn(block.id) }
-                    .help("Take these off the kerb again")
+                // Not while the lorry's loading: the kerb can't change then.
+                if !standing.out.isEmpty, !chat.isCollecting {
+                    ChatLinkButton(title: "Take them back in") { chat.takeBackIn(block.id) }
+                        .help("Take these off the kerb again")
+                }
+            } else if !collected.isEmpty {
+                ChatLinkButton(title: "Hauls") { chat.showHauls() }
+                    .help("They're in the Trash. Put them back from Hauls.")
+            } else if wentOut {
+                ChatLinkButton(title: "Show again") { chat.takeBackIn(block.id) }
+                    .help("Bring the card back, to put them out again")
             }
         }
         .fixedSize()
-        let notes = block.proposal.accepted.compactMap { item in block.notes[item.path].map { (item.name, $0) } }
+        var notes = block.proposal.accepted.compactMap { item in block.notes[item.path].map { "\(item.name): \($0)" } }
+        if !onKerb.isEmpty, !collected.isEmpty { notes.append(Voice.proposalPartCollected(collected.count)) }
         return VStack(alignment: .leading, spacing: ChatTheme.Space.xs) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: ChatTheme.Space.s) { line; Spacer(minLength: ChatTheme.Space.s); actions }
@@ -162,7 +184,7 @@ struct ProposalCard: View, Equatable {
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(notes.indices, id: \.self) { i in
-                        Text("\(notes[i].0): \(notes[i].1)")
+                        Text(notes[i])
                             .font(ChatTheme.Typo.meta)
                             .foregroundStyle(.tertiary)
                             .lineLimit(2)
@@ -178,6 +200,11 @@ struct ProposalCard: View, Equatable {
         // Contain, not combine: combining swallows the buttons, and VoiceOver users couldn't
         // take the things back in.
         .accessibilityElement(children: .contain)
+    }
+
+    private func bytes(of paths: [String]) -> Int64 {
+        let wanted = Set(paths)
+        return block.proposal.accepted.filter { wanted.contains($0.path) }.reduce(0) { $0 + ($1.bytes ?? 0) }
     }
 
     // MARK: Set aside

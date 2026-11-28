@@ -109,7 +109,8 @@ final class ChatStore {
         var kept: Set<String> = []
         /// What actually went onto the kerb from this card, for "Take them back in".
         var wentOut: [String] = []
-        var wentOutBytes: Int64 = 0
+        /// When: the kerb items' own `added`.
+        var wentOutAt = Date.distantPast
 
         var tickedBytes: Int64 {
             proposal.accepted.filter { ticked.contains($0.path) }.reduce(0) { $0 + ($1.bytes ?? 0) }
@@ -319,17 +320,18 @@ final class ChatStore {
     }
 
     /// Puts the ticked items on the kerb, filed like dropped items (the most specific bin that
-    /// looks there, else "Dropped on Bin Man"), with this proposal as their origin. Every item is
+    /// looks there, else the extras), with this proposal as their origin. Every item is
     /// checked again by `KerbStore` (policy, keep list, Trash). Uses the sizes the tool measured.
     func putOnKerb(_ proposalID: String, ticked: Set<String>? = nil) {
         guard let block = proposalBlock(proposalID), block.status == .proposed, !model.game.isUp else { return }
         let chosen = ticked ?? block.ticked
         var added: [String] = [], addedBytes: Int64 = 0
+        let now = Date()
         var notes = block.notes
         for item in block.proposal.accepted where chosen.contains(item.path) && !block.kept.contains(item.path) {
             // Sizes come from the tool; one it ran out of time on counts as 0 rather than block the UI measuring.
             let outcome = model.kerb.drop(item.url, bytes: item.bytes ?? 0,
-                                          origin: .proposal(title: block.proposal.title))
+                                          origin: .proposal(title: block.proposal.title), now: now)
             switch outcome {
             case .added:
                 added.append(item.path); addedBytes += item.bytes ?? 0
@@ -342,24 +344,36 @@ final class ChatStore {
             $0.status = .onTheKerb(added: added.count)
             $0.notes = notes
             $0.wentOut = added
-            $0.wentOutBytes = addedBytes
+            $0.wentOutAt = now
         }
         model.touch()
         model.speech = Voice.proposalOnKerb(count: added.count, bytes: addedBytes)
     }
 
-    /// "Take them back in": what this card put out comes off the kerb, and the card is live again.
+    /// Where what this card put out has got to: still out, collected, or off the kerb again.
+    func standing(_ block: ProposalBlock) -> ProposalStanding {
+        ProposalStanding(paths: block.wentOut, putOut: block.wentOutAt, kerb: model.kerb.kerb, history: model.kerb.history)
+    }
+
+    var isCollecting: Bool { model.kerb.isCollecting }
+
+    /// "Take them back in": what this card put out and is still out comes off the kerb, and the card
+    /// is live again. Also "Show again", once none of it is out. Anything collected since stays
+    /// collected (Hauls puts that back), and stays unticked.
     func takeBackIn(_ proposalID: String) {
-        guard let block = proposalBlock(proposalID), case .onTheKerb = block.status else { return }
-        model.kerb.takeIn(block.wentOut)
+        guard let block = proposalBlock(proposalID), case .onTheKerb = block.status, !model.kerb.isCollecting else { return }
+        let standing = standing(block)
+        guard !standing.out.isEmpty || !standing.off.isEmpty else { return }
+        model.kerb.takeIn(standing.out)
         updateProposal(proposalID) {
             $0.status = .proposed
-            $0.ticked = Set($0.wentOut)
+            $0.ticked = Set(standing.out + standing.off).subtracting($0.kept)
+            for path in standing.collected { $0.notes[path] = Voice.proposalItemCollected }
+            for path in standing.covered { $0.notes[path] = "Its folder is already on the kerb." }
             $0.wentOut = []
-            $0.wentOutBytes = 0
         }
         model.touch()
-        model.speech = Voice.takenBackIn
+        if !standing.out.isEmpty { model.speech = Voice.takenBackIn }
     }
 
     /// "Keep this, stop suggesting it" on a proposal row: onto the keep list, off the card.
@@ -375,6 +389,11 @@ final class ChatStore {
     /// "Review" on a settled card: the kerb review in the bottom bar.
     func reviewKerb() {
         model.route = .kerb
+    }
+
+    /// "Hauls" on a collected card.
+    func showHauls() {
+        model.route = .hauls
     }
 
     private func proposalBlock(_ id: String) -> ProposalBlock? {

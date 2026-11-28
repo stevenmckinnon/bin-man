@@ -449,6 +449,12 @@ final class UISmoke {
         }
     }
 
+    /// The last answer's proposal card as it stands.
+    private func proposalNow() -> ChatStore.ProposalBlock? {
+        for case .proposal(let block) in chat.messages.last?.blocks ?? [] { return block }
+        return nil
+    }
+
     // MARK: Dropping
 
     private func drops() async {
@@ -463,10 +469,23 @@ final class UISmoke {
         }
         await done.wait(10)
         check(e2e.allSatisfy { model.kerb.isOut($0) }, "the three dropped things are on the kerb")
-        // Desktop is a Big old files folder, but these are neither: Dropped on Bin Man.
+        // Desktop is a Big old files folder, but these are neither: extras.
         let bins = Set(e2e.compactMap { url in model.kerb.kerb.items.first { $0.path == url.path }?.binID })
-        check(bins == [CleanupCategory.droppedID], "filed under Dropped on Bin Man (\(bins))")
+        check(bins == [CleanupCategory.droppedID], "filed under the extras (\(bins))")
         e2eURLs = e2e
+        // They're in no bin on the street, so they show as the extras pile, which opens the review.
+        check(model.streetKerb.extras.count == 3, "the street shows them as extras (\(model.streetKerb.extras.count))")
+        await SmokeKit.sleep(0.5)
+        snap("extras-on-street")
+        if let extras = SmokeKit.find(window, role: .button, where: { $0.name.hasPrefix("Extras on the kerb") }) {
+            await SmokeKit.click(SmokeKit.center(of: extras, in: window), in: window)
+            if let popover = await waitForPopover() {
+                check(hasText("Extras", in: popover), "clicking the extras opens the review, which lists them")
+                snap("extras-review", popover)
+                popover.close()
+                await SmokeKit.sleep(0.3)
+            } else { check(false, "clicking the extras opens the review") }
+        } else { check(false, "the extras pile has its label") }
         let count = model.kerb.kerb.count
         await model.drop([home.appendingPathComponent("Desktop/e2e/link-to-documents")])
         check(model.kerb.kerb.count == count, "a dropped link is refused, not followed (\(model.speech))")
@@ -1035,6 +1054,10 @@ final class UISmoke {
         await click("Put on the kerb", role: .button)
         check(model.kerb.kerb.count == before + 3, "Put on the kerb puts the three ticked ones out (\(model.kerb.kerb.count - before))")
         check(model.kerb.kerb.items.contains { if case .proposal = $0.origin { true } else { false } }, "with the proposal as their origin")
+        let shown = model.streetKerb
+        check(shown.extras.count + shown.uninstalls.count + shown.piles.values.reduce(0) { $0 + $1.count } == model.kerb.kerb.count,
+              "everything on the kerb shows on the street")
+        check(chat.standing(proposalNow() ?? card).out.count == 3, "the card knows its three are out")
         snap("chat-on-kerb")
         await click("Take them back in", role: .button)
         check(model.kerb.kerb.count == before, "Take them back in")

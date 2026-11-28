@@ -379,8 +379,8 @@ public enum Voice {
     public static func proposalArrived(count: Int) -> String {
         say(["Head office sent a list. \(things(count).capitalizedFirst) to look at.",
              "Clipboard's in. \(things(count).capitalizedFirst) head office reckons can go. Your call.",
-             "List from the depot: \(things(count)). Tick what you agree with.",
-             "Head office has suggestions: \(things(count)). Nothing moves till you tick."])
+             "List from the depot: \(things(count)). Untick what you'd rather keep.",
+             "Head office has suggestions: \(things(count)). Nothing goes out till you say."])
     }
 
     // MARK: Personality
@@ -1258,6 +1258,22 @@ public enum Voice {
     public static func proposalSettled(count: Int, bytes: Int64) -> String {
         count == 0 ? "Nothing new went out" : "\(things(count).capitalizedFirst) out on the kerb · \(bytes.bytesString)"
     }
+
+    /// The card after collection.
+    public static func proposalCollected(count: Int, bytes: Int64) -> String {
+        "\(things(count).capitalizedFirst) collected · \(bytes.sizeLabel)"
+    }
+
+    /// Part of the card's lot has been collected, the rest is still out.
+    public static func proposalPartCollected(_ count: Int) -> String {
+        "\(count) already collected and in Hauls."
+    }
+
+    /// The card when what it put out is neither on the kerb nor in the Trash.
+    public static let proposalOffKerb = "Off the kerb again"
+
+    /// Beside something on the card that an earlier collection took.
+    public static let proposalItemCollected = "Collected. It went to the Trash."
 
     public static func proposalOnKerb(count: Int, bytes: Int64) -> String {
         count == 0 ? "Nothing new went out. It was all on the kerb already, or turned down."
