@@ -23,3 +23,5 @@ Assumptions: apps are ones the kit carries real marks for (Figma, Slack, Notion,
 Unresolved: alternate row bands follow the rows, not the visual position, so after Figma leaves the first visible row is banded (the app re-bands by position).
 
 Not checked: Safari and Firefox (Chrome only); a real phone; touch (nothing in it is interactive but Pause).
+
+0.13.2: the apps on the Mac are now invented, with neutral glyph tiles (`AppTile` in `../parts.jsx`); no third-party marks or app names, and the kit copy's brand artwork is gone. Paintbox takes Figma's place in the list above, Stargazey, Brolly, Dinghy and Kettle the others'. Posters rephotographed. Refilmed: `--gate` passes on the loop at 1280 and 390 (also "inconclusive": sampling gaps).

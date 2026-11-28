@@ -25,7 +25,7 @@ export const DEMO_META = {
   },
   memory: {
     wide: [580, 516], compact: [358, 372], below: 580,
-    label: "Animated demo of Bin Man's Memory panel. The memory gauge in the window's toolbar turns from Memory to Memory tight, and Bin Man says on his street that memory's getting tight. The gauge is clicked and the Memory panel opens: memory pressure Tight, a bar showing where the memory is, and the open apps biggest first. Figma, with 9 helpers, open 4 days and holding 6.42 GB, carries his note: been open 4 days, quitting and reopening often shrinks it. Quit is pressed on Figma; it closes, the rows below move up, app memory shrinks in the bar, the gauge goes back to Memory, and he says Figma's gone home. Then Back to the bins closes the panel.",
+    label: "Animated demo of Bin Man's Memory panel. The memory gauge in the window's toolbar turns from Memory to Memory tight, and Bin Man says on his street that memory's getting tight. The gauge is clicked and the Memory panel opens: memory pressure Tight, a bar showing where the memory is, and the open apps biggest first. Paintbox, with 9 helpers, open 4 days and holding 6.42 GB, carries his note: been open 4 days, quitting and reopening often shrinks it. Quit is pressed on Paintbox; it closes, the rows below move up, app memory shrinks in the bar, the gauge goes back to Memory, and he says Paintbox's gone home. Then Back to the bins closes the panel.",
     caption: "When memory's tight he shows you who's using it, and you decide what to quit. There's no \"free up RAM\" button.",
   },
   uninstall: {

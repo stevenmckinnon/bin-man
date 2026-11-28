@@ -114,3 +114,6 @@
 .bm-bubble[data-tail="right"] { transform-origin: calc(100% - var(--tail, 24px)) 100%; }
 .bm-bubble[data-tail="right"]::before { left: auto; right: var(--tail, 24px); }
 .bm-bubble[data-tail="right"]::after { left: auto; right: calc(var(--tail, 24px) + 3px); }
+
+/* An invented app's icon (AppTile): one neutral tile, a generic glyph */
+.bm-apptile { display: inline-grid; place-items: center; flex: none; background: #3a3a3d; color: #ececec; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }

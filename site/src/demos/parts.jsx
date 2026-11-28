@@ -3,12 +3,23 @@
 // the look is binman.css. The street strip is the site's own port of the app's pixel art.
 
 import { useEffect, useMemo, useState } from "react";
-import { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight, MemoryStick } from "lucide-react";
+import { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight, MemoryStick, Paintbrush, Telescope, Sailboat, Umbrella, Coffee } from "lucide-react";
 import { clock } from "./kit/clock";
 import { streetRuns } from "../street/svg.js";
 import { StreetLayout } from "../street/scene.js";
 
 export const ICONS = { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight };
+
+// The apps on the demos' Mac are invented: plain names, one neutral tile and a generic glyph each, nobody's logo.
+const APP_GLYPHS = { Paintbox: Paintbrush, Stargazey: Telescope, Dinghy: Sailboat, Brolly: Umbrella, Kettle: Coffee };
+export function AppTile({ name, size = 24 }) {
+  const Glyph = APP_GLYPHS[name];
+  return (
+    <span className="bm-apptile" style={{ width: size, height: size, borderRadius: Math.round(size * 0.24) }}>
+      <Glyph size={Math.round(size * 0.27) * 2} strokeWidth={1.75} aria-hidden="true" />
+    </span>
+  );
+}
 
 /** macOS's checkbox: a small rounded square, blue with a white tick when on. */
 export function MacCheck({ on, ...rest }) {

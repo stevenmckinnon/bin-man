@@ -1,11 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import { Stage } from "../kit/stage";
 import { Window, Bar } from "../kit/window";
-import { BrandMark } from "../kit/parts/BrandMark";
 import { Toggle } from "../kit/controls/Toggle";
 import { Popover, States, Swap } from "../kit/motion";
 import { Package, LayoutGrid, Search } from "lucide-react";
-import { StreetStrip, crabCentre, MacCheck, FolderGlyph, MacButton, ToolbarLead, ICONS } from "../parts.jsx";
+import { StreetStrip, crabCentre, MacCheck, FolderGlyph, MacButton, ToolbarLead, AppTile, ICONS } from "../parts.jsx";
 import { Crab } from "../../components/Pixel.jsx";
 import { clock } from "../kit/clock";
 import "../binman.css";
@@ -25,9 +24,8 @@ import "./uninstall.css";
 //      hopper; Paintbox leaves the Finder window; he says its data is still in the Library;
 //   5. Put it back: Paintbox comes back to Applications, the visible cause of the reset.
 // Real strings: his lines (Voice.Uninstall.summary, putOut, uninstalled with leftBehind, putBack), the card's headings
-// and buttons, the kerb bar, the confirmation (WindowSupport.swift). The app is invented: Paintbox, with an example.com
-// identifier and the kit's neutral initial tile (references/brands.md: a fictional product keeps it); the apps
-// around it in Applications are ones the kit carries real marks for.
+// and buttons, the kerb bar, the confirmation (WindowSupport.swift). Every app is invented, with a neutral tile (AppTile, in
+// parts.jsx); Paintbox's identifier is an example.com one.
 
 // Paintbox and what it left lying about: app 386 MB + caches 914 MB + 16 KB ≈ 1.3 GB ticked; its data 5.5 GB stays.
 const ID = "com.example.paintbox";
@@ -58,10 +56,10 @@ const initial = { ghost: GHOST, card: false, out: false, sheet: false, lorryAt: 
 // The card open, the moment of decision: the leftovers ticked, its data unticked behind the switch.
 const poster = { ...initial, card: true };
 
-// Applications, as Finder's icon view shows it: Paintbox among apps the kit has real marks for.
-const APPS = [{ brand: "figma" }, { brand: "slack" }, { paintbox: true }, { brand: "notion" }, { brand: "linear" }, { brand: "zoom" }];
-const APPS_COMPACT = [{ paintbox: true }, { brand: "figma" }, { brand: "slack" }, { brand: "notion" }, { brand: "linear" }];
-const NAME_BARS = [40, 34, 0, 42, 38, 30];
+// Applications, as Finder's icon view shows it: Paintbox among other invented apps.
+const APPS = [{ name: "Stargazey" }, { name: "Dinghy" }, { paintbox: true }, { name: "Brolly" }, { name: "Kettle" }];
+const APPS_COMPACT = [{ paintbox: true }, { name: "Stargazey" }, { name: "Dinghy" }, { name: "Brolly" }, { name: "Kettle" }];
+const NAME_BARS = [40, 34, 0, 42, 38];
 
 async function script(a) {
   await a.wait(700);
@@ -154,12 +152,12 @@ export default function UninstallDemo() {
               <div className="bmu-grid">
                 {apps.map((app, i) => app.paintbox ? (
                   <span key="paintbox" className="bmu-app bmu-app--paintbox" data-target="app-tile" data-lifted={lifted || undefined} data-gone={gone || undefined}>
-                    <span data-target="app-icon"><BrandMark name="Paintbox" size={wide ? 48 : 44} /></span>
+                    <span data-target="app-icon"><AppTile name="Paintbox" size={wide ? 48 : 44} /></span>
                     <span className="bmu-app__name">Paintbox</span>
                   </span>
                 ) : (
-                  <span key={app.brand} className="bmu-app">
-                    <BrandMark brand={app.brand} size={wide ? 48 : 44} />
+                  <span key={app.name} className="bmu-app">
+                    <AppTile name={app.name} size={wide ? 48 : 44} />
                     <Bar w={NAME_BARS[i] || 36} h={6} tone={2} />
                   </span>
                 ))}
@@ -210,7 +208,7 @@ export default function UninstallDemo() {
                     </div>
                     <div className="bmu-card__body">
                       <div className="bmu-appinfo">
-                        <BrandMark name="Paintbox" size={wide ? 40 : 30} />
+                        <AppTile name="Paintbox" size={wide ? 40 : 30} />
                         <span className="bmu-appinfo__text">
                           <span className="bmu-appinfo__name">Paintbox <span>3.2</span></span>
                           <span className="bmu-appinfo__meta">{wide ? "/Applications/Paintbox.app · 386 MB · last opened in March" : "386 MB · last opened in March"}</span>
@@ -301,7 +299,7 @@ function DragImage({ ghost, size }) {
   return (
     <div ref={ref} className="bmu-drag" data-show={following || undefined} data-dropped={ghost.dropped || undefined} style={{ transform: `translate(${x - ox}px, ${y - oy}px)` }} aria-hidden="true">
       <div className="bmu-drag__inner" style={{ transformOrigin: `${ox}px ${oy}px` }}>
-        <BrandMark name="Paintbox" size={size} />
+        <AppTile name="Paintbox" size={size} />
         <span className="bmu-drag__name">Paintbox</span>
       </div>
     </div>

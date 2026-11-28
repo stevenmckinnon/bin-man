@@ -1,11 +1,10 @@
 import { Stage } from "../kit/stage";
 import { Window, Bar } from "../kit/window";
 import { Row } from "../kit/parts/Row";
-import { BrandMark } from "../kit/parts/BrandMark";
 import { Spinner } from "../kit/parts/Spinner";
 import { Collapse, Count, Swap, States } from "../kit/motion";
 import { Eye, Settings } from "lucide-react";
-import { MacCheck, FolderGlyph, MacButton, ToolbarLead, ToolbarIcons, ICONS } from "../parts.jsx";
+import { MacCheck, FolderGlyph, MacButton, ToolbarLead, ToolbarIcons, AppTile, ICONS } from "../parts.jsx";
 import { Crab } from "../../components/Pixel.jsx";
 import "../binman.css";
 import "./memory.css";
@@ -17,20 +16,20 @@ import "./memory.css";
 // `dark-hero`'s. Beats:
 //   1. pressure turns tight on its own: the toolbar's memory gauge goes amber and "Memory" opens to "Memory tight";
 //   2. the gauge is clicked: the Memory panel takes the bin list's place, as it does in the app: his headline, the
-//      breakdown bar, the open apps biggest first; Figma carries his reason (Voice.Memory.reason);
-//   3. Quit on Figma: the button asks ("Asking…"), then the row leaves and the rows below close up;
+//      breakdown bar, the open apps biggest first; Paintbox carries his reason (Voice.Memory.reason);
+//   3. Quit on Paintbox: the button asks ("Asking…"), then the row leaves and the rows below close up;
 //   4. a beat later app memory shrinks in the bar and free grows, the gauge and the panel's tag settle back to
 //      normal, and he says so (Voice.Memory.quitWorked): the payoff, held;
 //   5. "Back to the bins" closes the panel: the visible cause of the reset (the next look is a new one).
 // Real strings: the gauge, his two lines, the panel's title and tag, the legend, the apps, Quit, Back to the bins.
-// The apps are ones the Stageshow kit carries real marks for (references/brands.md): no invented logos.
+// The apps are invented, with neutral tiles (AppTile, in parts.jsx).
 
 const APPS = [
-  { id: "figma", brand: "figma", name: "Figma", details: "+9 helpers · Open 4 days", size: "6.42 GB" },
-  { id: "slack", brand: "slack", name: "Slack", details: "+3 helpers · Open 9 hr", size: "1.38 GB" },
-  { id: "notion", brand: "notion", name: "Notion", details: "+4 helpers · Open 2 days", size: "820 MB" },
-  { id: "zoom", brand: "zoom", name: "zoom.us", details: "+2 helpers · Open 1 hr", size: "410 MB" },
-  { id: "linear", brand: "linear", name: "Linear", details: "+3 helpers · Open 6 hr", size: "290 MB" },
+  { id: "paintbox", name: "Paintbox", details: "+9 helpers · Open 4 days", size: "6.42 GB" },
+  { id: "stargazey", name: "Stargazey", details: "+3 helpers · Open 9 hr", size: "1.38 GB" },
+  { id: "brolly", name: "Brolly", details: "+4 helpers · Open 2 days", size: "820 MB" },
+  { id: "dinghy", name: "Dinghy", details: "+2 helpers · Open 1 hr", size: "410 MB" },
+  { id: "kettle", name: "Kettle", details: "+3 helpers · Open 6 hr", size: "290 MB" },
 ];
 // Voice.Memory.reason(.openForDays(4)), its second variant
 const REASON = "Been open 4 days. Quitting and reopening often shrinks it.";
@@ -51,11 +50,11 @@ const gb = (n) => (n < 1 ? `${Math.round(n * 1000)} MB` : `${n.toFixed(1)} GB`);
 // His lines (Voice.Memory.headline at tight, Voice.Memory.quitWorked), broken where a phone's panel breaks them
 const LINES = {
   head: ["Bit snug in here. One app you're done with would sort it."],
-  gone: ["Figma's gone home. 6.42 GB back in the pot."],
+  gone: ["Paintbox's gone home. 6.42 GB back in the pot."],
 };
 const LINES_COMPACT = {
   head: ["Bit snug in here. One app you're", "done with would sort it."],
-  gone: ["Figma's gone home.", "6.42 GB back in the pot."],
+  gone: ["Paintbox's gone home.", "6.42 GB back in the pot."],
 };
 
 const initial = { level: "normal", open: false, asking: false, gone: false, after: false, line: "head" };
@@ -198,8 +197,8 @@ function Panel({ s, wide, parts }) {
         )}
         <div className="bmm-list" data-crop="">
           {APPS.map((app) => {
-            const figma = app.id === "figma";
-            const quit = figma ? (
+            const biggest = app.id === "paintbox";
+            const quit = biggest ? (
               <span className="bmm-quitslot">
                 <States value={s.asking ? "asking" : "quit"} align="end" states={{
                   quit: <MacButton className="bmm-quit" data-target="quit">Quit</MacButton>,
@@ -210,12 +209,12 @@ function Panel({ s, wide, parts }) {
               <span className="bmm-quitslot"><MacButton className="bmm-quit">Quit</MacButton></span>
             );
             return (
-              <Collapse key={app.id} open={!(figma && s.gone)}>
+              <Collapse key={app.id} open={!(biggest && s.gone)}>
                 <Row className="bmm-row" pad={8} data-target={`row-${app.id}`}
-                  lead={<BrandMark brand={app.brand} size={24} />}
+                  lead={<AppTile name={app.name} size={24} />}
                   title={app.name} subtitle={app.details}
                   meta={wide ? undefined : <span className="bmm-size">{app.size}</span>}
-                  preview={figma ? <span className="bmm-reason"><Eye size={12} strokeWidth={2} aria-hidden="true" /><span>{REASON}</span></span> : undefined}>
+                  preview={biggest ? <span className="bmm-reason"><Eye size={12} strokeWidth={2} aria-hidden="true" /><span>{REASON}</span></span> : undefined}>
                   <span className="bmm-trail">
                     {wide && <span className="bmm-size">{app.size}</span>}
                     {quit}
