@@ -10,6 +10,8 @@ struct ReplyContext {
     var headOfficeBusy = false
     /// A proposal card or the welcome is up.
     var blocked = false
+    /// The welcome is up.
+    var welcome = false
 }
 
 /// Where to take someone who clicked a notification.
@@ -59,6 +61,13 @@ final class BinManModel {
     var holdFirstScan = false
 
     @ObservationIgnored let sounds = SoundBoard()
+    /// Bin Run: the street as a game (his secret).
+    let game = BinRunController()
+    /// One of the window's questions (collect, empty the Trash) is open. Set by the window.
+    var confirmationOpen = false
+    /// The line that nudged towards the game; Space starts it while he's still saying it.
+    @ObservationIgnored private(set) var gameHintLine: String?
+    @ObservationIgnored private var gameHintShown = false
     @ObservationIgnored private var actingTask: Task<Void, Never>?
     @ObservationIgnored private var winced: Set<String> = []
     @ObservationIgnored private var offeredFind = false
@@ -132,6 +141,7 @@ final class BinManModel {
             daysAway = Calendar.current.dateComponents([.day], from: last, to: Date()).day
         }
         speech = Voice.greeting(moment())
+        configureGame()
         if persist {
             settings.character.lastOpened = Date()
             if settings.character.firstLaunch == nil { settings.character.firstLaunch = Date() }
@@ -141,6 +151,8 @@ final class BinManModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self else { return }
+                // Playing: he's busy. (The time counts from when the game goes away.)
+                if self.game.isUp { self.lastActivity = Date(); continue }
                 let idle = Date().timeIntervalSince(self.lastActivity)
                 if !self.sleeping, self.mood == .idle, self.find == nil, self.replies.isEmpty, self.replyPlan.isEmpty,
                    idle > 40, Date().timeIntervalSince(self.sessionStart) > 90, !self.results.isEmpty, self.canOffer(.idle) {
@@ -280,11 +292,26 @@ final class BinManModel {
         character.quietScans = totalReclaimable < 50_000_000 ? character.quietScans + 1 : 0
         settings.character = character
         if !quietScan {
-            speech = Voice.scanDone(total: totalReclaimable, safe: safe, firstScan: firstScan, quietStreak: character.quietScans)
+            sayScanDone(total: totalReclaimable, safe: safe, firstScan: firstScan, quietStreak: character.quietScans)
             offer(.scanFinished)
             offerFindSoon()
         }
         touch()
+    }
+
+    /// His line after a look round. When there's nothing to bin, once a session, a nudge towards the game.
+    private func sayScanDone(total: Int64, safe: Int64, firstScan: Bool, quietStreak: Int) {
+        speech = Voice.scanDone(total: total, safe: safe, firstScan: firstScan, quietStreak: quietStreak)
+        let nothing = total == 0 || safe == 0 && total < 50_000_000
+        guard nothing, !firstScan, !gameHintShown, !game.isUp else { return }
+        gameHintShown = true
+        speech = Voice.Game.hint
+        gameHintLine = speech
+    }
+
+    /// `--ui-smoke`: his line after a look round that found `total`, without scanning anything.
+    func announceScanForSmoke(total: Int64, safe: Int64) {
+        sayScanDone(total: total, safe: safe, firstScan: false, quietStreak: 0)
     }
 
     private func handle(_ event: ScanEvent) {
@@ -336,6 +363,7 @@ final class BinManModel {
 
     /// The toolbar's "Put out everything safe".
     func putOutEverythingSafe() {
+        guard !game.isUp else { return }
         touch()
         var added = 0
         for result in results where result.category.safety == .safe && !result.category.isTrash {
@@ -353,6 +381,7 @@ final class BinManModel {
 
     /// Ticking a row: puts it on the kerb, or takes it back in.
     func toggle(_ item: ScanItem, in category: CleanupCategory) {
+        guard !game.isUp else { return }
         touch()
         if kerb.isOut(item.url) {
             kerb.takeIn([item.url.path])
@@ -365,6 +394,7 @@ final class BinManModel {
 
     /// "Put all out" / "Take all back in" for a bin or one of its sections.
     func setAll(_ on: Bool, items: [ScanItem], in category: CleanupCategory) {
+        guard !game.isUp else { return }
         touch()
         if on {
             putOut(items, in: category)
@@ -403,6 +433,8 @@ final class BinManModel {
     @discardableResult
     func collect(trigger: Haul.Trigger = .manual) async -> Lorry.Summary? {
         guard !kerb.kerb.isEmpty, !isBinning else { return nil }
+        // Real work: the game steps aside (the street's own controls can't get here while it's up).
+        suspendGame()
         if dryRun {
             log.notice("Dry run: collection refused")
             speech = "Dry run. I'm not touching anything."
@@ -477,6 +509,8 @@ final class BinManModel {
     /// that looks there, or the dropped-on-me bin.
     func drop(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
+        // Only the menu bar can drop while the game's up (the street refuses): the street takes over.
+        suspendGame()
         touch()
         guard !kerb.isCollecting else { return }
         let policy = kerb.policy
@@ -548,6 +582,7 @@ final class BinManModel {
     /// Undoes a haul as far as the Trash allows.
     func putBack(_ haulID: UUID) async {
         guard !isBinning, !kerb.isPuttingBack else { return }
+        suspendGame()
         touch()
         let reports = await kerb.putBack(haulID)
         guard !reports.isEmpty else { return }
@@ -583,6 +618,7 @@ final class BinManModel {
     /// confirmed this specific action.
     func emptyTrash() async {
         guard let trash = trashResult, !trash.items.isEmpty, !isBinning else { return }
+        suspendGame()
         touch()
         isEmptyingTrash = true
         speech = Voice.emptyingSkip
@@ -617,6 +653,7 @@ final class BinManModel {
 
     /// "Keep this": never suggested again. Comes off the kerb and out of the scan.
     func keep(_ item: ScanItem) {
+        guard !game.isUp else { return }
         touch()
         guard let entry = kerb.keep(item.url) else { return }
         lastKeptItems = []
@@ -737,6 +774,7 @@ final class BinManModel {
     /// Someone picked a bin (on the street or by its label). He lifts the lid; a bin over 5 GB
     /// gets a wince the first time he sees it.
     func choose(_ binID: String) {
+        guard !game.isUp else { return }
         touch()
         guard selectedCategoryID != binID else { return }
         selectedCategoryID = binID
@@ -824,7 +862,8 @@ final class BinManModel {
         Task { [weak self] in
             let apps = await Task.detached(priority: .utility) { Rummage.installedApps() }.value
             try? await Task.sleep(for: .seconds(2.5))
-            guard let self, !self.isScanning, !self.isBinning, self.find == nil, !self.offeredFind, !self.holdFirstScan else { return }
+            guard let self, !self.isScanning, !self.isBinning, self.find == nil, !self.offeredFind, !self.holdFirstScan,
+                  !self.game.isUp else { return }
             let out = Set(self.kerb.kerb.items.map(\.path))
             guard let pick = Rummage.pick(in: self.results, installedApps: apps, seen: seen,
                                           isOut: { out.contains($0.path) }, turn: character.rummageCount) else { return }
@@ -855,7 +894,7 @@ final class BinManModel {
     }
 
     func putOutFind() {
-        guard let pick = find else { return }
+        guard let pick = find, !game.isUp else { return }
         find = nil
         touch()
         guard let bin = bins.first(where: { $0.id == pick.binID }) else { return }
@@ -916,6 +955,8 @@ final class BinManModel {
             .map { .init(name: $0.name, bytes: $0.bytes, modified: $0.modified) }
         s.talkedAbout = dialogueSession.talkedAbout
         s.dismissals = dialogueSession.dismissals
+        s.gameAvailable = gameRefusal() == nil && !game.isUp
+        s.gameOffered = dialogueSession.offered.contains(Dialogue.gameReplyID)
         s.now = now
         return s
     }
@@ -923,7 +964,7 @@ final class BinManModel {
     /// Whether replies may be offered for `event` now (setting, snooze, nothing else up, not nagging).
     func canOffer(_ event: DialogueEvent) -> Bool {
         Dialogue.shouldOffer(event, session: dialogueSession, enabled: settings.general.offerReplies,
-                             blocked: find != nil || replyContext().blocked)
+                             blocked: find != nil || replyContext().blocked || game.isUp)
     }
 
     /// Offers replies to go with the line he's just said about `event`, if any make sense.
@@ -1002,6 +1043,7 @@ final class BinManModel {
         guard let next = reply.next else { return }
         if case .smallTalk(let talk, 0) = next { dialogueSession.talkedAbout.insert(talk) }
         let line = Dialogue.line(for: next, in: situation())
+        if line.replies.contains(where: { $0.id == Dialogue.gameReplyID }) { dialogueSession.offered.insert(Dialogue.gameReplyID) }
         if case .smallTalk = next { act(.happy, for: 1.2) } else { act(.glancing, for: 0.9) }
         speech = line.text
         if !line.replies.isEmpty { present(line.replies, for: line.text) }
@@ -1046,6 +1088,8 @@ final class BinManModel {
         case .dismiss:
             act(.glancing, for: 0.9)
             speech = Voice.replyDismissed
+        case .playGame:
+            startGame(.reply)
         }
     }
 
@@ -1078,7 +1122,7 @@ final class BinManModel {
     // MARK: Trophies
 
     /// Everything earned so far, from the haul history.
-    var trophies: [TrophyAward] { TrophyShelf.awards(history: kerb.history) }
+    var trophies: [TrophyAward] { TrophyShelf.awards(history: kerb.history, binRun: settings.character.binRun) }
 
     /// Anything new goes on the shelf with a little fuss (when `celebrate`).
     func checkTrophies(celebrate: Bool) {
@@ -1115,6 +1159,65 @@ final class BinManModel {
             celebrating = false
         }
     }
+}
+
+// MARK: - Bin Run
+
+extension BinManModel {
+    fileprivate func configureGame() {
+        game.sounds = sounds
+        game.loadRecord = { [weak self] in self?.settings.character.binRun }
+        game.saveRecord = { [weak self] record in self?.settings.character.binRun = record }
+        game.trophies = { [weak self] record in
+            guard let self else { return [] }
+            return Set(TrophyShelf.awards(history: self.kerb.history, binRun: record).map(\.trophy))
+        }
+        game.almanac = { [weak self] in self?.almanac ?? Almanac(season: .autumn, occasion: nil, weather: .clear) }
+        game.onLeave = { [weak self] in
+            guard let self else { return }
+            self.lastActivity = Date()
+            // Anything the game earned is on the shelf now; mark it seen, quietly (the card showed it).
+            self.checkTrophies(celebrate: false)
+        }
+    }
+
+    /// Why the game can't start right now, in his words; nil when it can.
+    func gameRefusal() -> String? {
+        if isBinning || kerb.isPuttingBack { return Voice.Game.refusedBusy }
+        if replyContext().welcome { return Voice.Game.refusedWelcome }
+        if confirmationOpen || NSApp?.mainWindow?.attachedSheet != nil { return Voice.Game.refusedQuestion }
+        return nil
+    }
+
+    /// Starts the game (or brings a suspended one back, paused). Refused, with a line, during a
+    /// collection, the welcome, or while a question's open. Nothing on the street changes: his
+    /// opening line is said in the game, and leaving puts the street back exactly as it was.
+    @discardableResult
+    func startGame(_ entry: BinRunController.Entry, seed: UInt32? = nil) -> Bool {
+        if let refusal = gameRefusal() {
+            guard !game.isUp else { return false }
+            speech = refusal
+            act(.sheepish, for: 1.2)
+            return false
+        }
+        if game.phase == .suspended {
+            game.resumeSuspended()
+            return true
+        }
+        guard !game.isUp else { return false }
+        lastActivity = Date()
+        game.start(entry, seed: seed)
+        return true
+    }
+
+    /// Space on the street: starts the game while he's still saying the hint.
+    func spaceOnStreet() -> Bool {
+        guard let hint = gameHintLine, speech == hint, !game.isUp else { return false }
+        return startGame(.hint)
+    }
+
+    /// Real work arrived (bin day, a notification, the menu bar): the game pauses and steps aside.
+    func suspendGame() { game.suspend() }
 }
 
 /// `--almanac season/occasion/weather` (debug and renders): pretend it's another day on the street.

@@ -27,7 +27,8 @@ final class SoundBoard {
     private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "sound")
 
     /// Effects that can't overlap themselves: a second lorry while the first is still going is noise.
-    private static let minimumGap: [SoundEffect: Double] = [.lorry: 3.2, .fanfare: 0.8, .jingle: 0.5, .snore: 3, .lid: 0.25]
+    private static let minimumGap: [SoundEffect: Double] = [.lorry: 3.2, .fanfare: 0.8, .jingle: 0.5, .snore: 3, .lid: 0.25,
+                                                                  .land: 0.12, .honk: 1.5, .best: 1]
 
     func play(_ effect: SoundEffect) {
         let (on, volume) = settings()

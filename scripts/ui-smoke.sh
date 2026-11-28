@@ -2,7 +2,7 @@
 # Drives the real app from inside (see Sources/BinMan/Dev/UISmoke.swift) against a throwaway data
 # folder and a stand-in home it builds under ~/binman-e2e-*/, then checks nothing real changed.
 #
-#   scripts/ui-smoke.sh [OUTPUT_DIR] [--keep] [--phase main|relaunch|close-quits] [--binary PATH]
+#   scripts/ui-smoke.sh [OUTPUT_DIR] [--keep] [--phase main|relaunch|close-quits|game] [--binary PATH]
 #
 # Collection runs for real, into your Trash, on files the run made. They're put back by the run
 # itself; anything left (a failed run) is removed here by its exact recorded Trash path, and only if

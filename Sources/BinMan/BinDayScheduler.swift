@@ -107,6 +107,8 @@ final class BinDayScheduler {
             }
             return
         }
+        // Bin day is real work: a game in progress pauses and the street takes over.
+        model.suspendGame()
         if settings.binDay.collectAutomatically {
             await app.collectForBinDay()
         } else {

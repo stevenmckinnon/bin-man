@@ -130,6 +130,16 @@ enum SmokeKit {
         await sleep(0.12)
     }
 
+    /// One key event (down or up) straight to the window, without waiting: for holding keys (Bin Run).
+    static func keyEvent(_ type: NSEvent.EventType, _ characters: String, code: UInt16, in window: NSWindow, isRepeat: Bool = false) {
+        eventNumber += 1
+        guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                       context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                       isARepeat: isRepeat, keyCode: code) else { return }
+        window.sendEvent(e)
+    }
+
     static func type(_ text: String, in window: NSWindow) async {
         for ch in text { await key(String(ch), in: window) }
         await sleep(0.1)

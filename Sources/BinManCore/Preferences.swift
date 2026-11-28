@@ -111,12 +111,14 @@ public struct CharacterState: Codable, Equatable, Sendable {
     public var trophiesSeen: Set<String>?
     /// The first launch he knows of, for his anniversary on your round.
     public var firstLaunch: Date?
+    /// Bin Run: his best and the runs he's had. Nil until the first run.
+    public var binRun: BinRunRecord?
 
     public static let seenCap = 300
 
     public init(onboarded: Bool = false, lastOpened: Date? = nil, scansFinished: Int = 0, quietScans: Int = 0,
                 lastRummage: Date? = nil, rummageCount: Int = 0, rummageSeen: [String] = [], trophiesSeen: Set<String>? = nil,
-                firstLaunch: Date? = nil) {
+                firstLaunch: Date? = nil, binRun: BinRunRecord? = nil) {
         self.onboarded = onboarded
         self.lastOpened = lastOpened
         self.scansFinished = scansFinished
@@ -126,10 +128,12 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.rummageSeen = rummageSeen
         self.trophiesSeen = trophiesSeen
         self.firstLaunch = firstLaunch
+        self.binRun = binRun
     }
 
     private enum Keys: String, CodingKey {
         case onboarded, lastOpened, scansFinished, quietScans, lastRummage, rummageCount, rummageSeen, trophiesSeen, firstLaunch
+        case binRun
     }
 
     public init(from decoder: Decoder) throws {
@@ -137,7 +141,8 @@ public struct CharacterState: Codable, Equatable, Sendable {
         func v<T: Decodable>(_ k: Keys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)).flatMap { $0 } }
         self.init(onboarded: v(.onboarded) ?? false, lastOpened: v(.lastOpened), scansFinished: v(.scansFinished) ?? 0,
                   quietScans: v(.quietScans) ?? 0, lastRummage: v(.lastRummage), rummageCount: v(.rummageCount) ?? 0,
-                  rummageSeen: v(.rummageSeen) ?? [], trophiesSeen: v(.trophiesSeen), firstLaunch: v(.firstLaunch))
+                  rummageSeen: v(.rummageSeen) ?? [], trophiesSeen: v(.trophiesSeen), firstLaunch: v(.firstLaunch),
+                  binRun: v(.binRun))
     }
 
     public mutating func markSeen(_ path: String) {

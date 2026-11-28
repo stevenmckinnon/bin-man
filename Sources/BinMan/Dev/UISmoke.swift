@@ -43,7 +43,7 @@ final class UISmoke {
     /// Before the model exists: build the pretend home for a fresh run.
     static func prepare() {
         guard requested, let home = AppPaths.isolation?.home else { return }
-        if phase == "main" {
+        if phase == "main" || phase == "game" {
             do { try SmokeFixture.build(home: home) } catch {
                 FileHandle.standardError.write(Data("ui-smoke: couldn't build the fixture: \(error)\n".utf8))
                 exit(70)
@@ -163,6 +163,11 @@ final class UISmoke {
         case "perf": await perfPhase()
         case "energy": await energyPhase()
         case "quit-real": await quitRealPhase()
+        case "game":
+            // Just Bin Run, for working on it: the welcome, the first scan, then the game's steps.
+            await welcome()
+            await waitForScan()
+            await binRun()
         default: await mainPhase()
         }
         finish()
@@ -214,6 +219,7 @@ final class UISmoke {
         await chatPane()
         await finds()
         await replies()
+        await binRun()
         await shelfAndAbout()
         await settingsWindow()
         await menuBar()
@@ -1510,6 +1516,343 @@ final class UISmoke {
         window.performClose(nil)
         await SmokeKit.sleep(5)
         check(false, "the app should have quit after its last window closed")
+    }
+
+    // MARK: Bin Run
+
+    /// What "the street exactly as it was" means: these, before and after a game.
+    private struct StreetState: Equatable {
+        let selected: String?
+        let kerb: [String]
+        let replies: [String]
+        let speech: String
+        let bins: Int
+    }
+
+    private var streetState: StreetState {
+        StreetState(selected: model.selectedCategoryID, kerb: model.kerb.kerb.items.map(\.path).sorted(),
+                    replies: model.replies.map(\.label), speech: model.speech, bins: model.results.count)
+    }
+
+    private var game: BinRunController { model.game }
+
+    /// Gives the street the keyboard, the way a person does: a click on the road at the far left.
+    private func focusStreet() async {
+        if let (street, layout) = streetOrigin() {
+            await SmokeKit.click(streetPoint(col: 2, row: Double(layout.kerbRow + 10), street, layout), in: window)
+        }
+    }
+
+    private func press(_ chars: String, _ code: UInt16) { SmokeKit.keyEvent(.keyDown, chars, code: code, in: window) }
+    private func release(_ chars: String, _ code: UInt16) { SmokeKit.keyEvent(.keyUp, chars, code: code, in: window) }
+    private func tap(_ chars: String, _ code: UInt16) async {
+        press(chars, code)
+        await SmokeKit.sleep(0.05)
+        release(chars, code)
+        await SmokeKit.sleep(0.15)
+    }
+
+    private func typeRun() async {
+        for (c, code) in [("r", UInt16(15)), ("u", 32), ("n", 45)] { await tap(c, code) }
+    }
+
+    /// Plays like a careful person: hops what's coming, ducks low gulls, leaves high ones alone.
+    /// Keys go in as real key events. Returns when `seconds` are up or he's crashed.
+    private func botPlay(seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        var jumpDownAt: Date?
+        var ducking = false
+        while Date() < end, game.phase == .playing {
+            let run = game.run
+            let u = BinRun.Rules.U
+            let me = run.crabBox
+            let next = run.obstacles.filter { $0.box.x1 > me.x0 }.min { $0.box.x0 < $1.box.x0 }
+            let wantDuck: Bool
+            if let next {
+                let gap = next.box.x0 - me.x1
+                let ticks = Double(gap) / Double(max(1, run.speed + (next.kind == .cat ? BinRun.Rules.catSpeed : 0)))
+                wantDuck = next.kind == .gullLow && ticks < 26
+                let jumpable = next.kind != .gullLow && next.kind != .gullHigh
+                // Ticks of warning: enough to be well up by the time it arrives (13 cells takes ~13 ticks).
+                let lead: Double = next.kind == .overflowBin ? 20 : next.kind == .bag ? 12 : 17
+                if jumpable, run.grounded, jumpDownAt == nil, ticks < lead, ticks > 2 || gap < 4 * u {
+                    press(" ", 49)
+                    jumpDownAt = Date()
+                }
+            } else {
+                wantDuck = false
+            }
+            // A held jump for the tall ones, a short one otherwise.
+            if let down = jumpDownAt, Date().timeIntervalSince(down) > (next?.kind == .overflowBin ? 0.16 : 0.07) {
+                release(" ", 49)
+                jumpDownAt = nil
+            }
+            if wantDuck != ducking {
+                if wantDuck { press("", 125) } else { release("", 125) }
+                ducking = wantDuck
+            }
+            try? await Task.sleep(for: .milliseconds(6))
+        }
+        if jumpDownAt != nil { release(" ", 49) }
+        if ducking { release("", 125) }
+    }
+
+    /// With the screen asleep (or the window covered) nothing draws, and the game only moves when
+    /// it draws. Then this turns its loop instead, 60 times a second, so the steps can still run.
+    private func pumpWhileHidden() -> Task<Void, Never> {
+        Task { @MainActor [weak self] in
+            var noted = false
+            while !Task.isCancelled {
+                guard let self else { return }
+                if !self.window.occlusionState.contains(.visible) {
+                    if !noted, self.game.isUp {
+                        self.note("  (the window can't be seen, screen asleep or covered: the run turns the game's loop itself)")
+                        noted = true
+                    }
+                    self.game.pump()
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    /// What a frame of the game costs to draw, offscreen at the window's size and scale.
+    private func benchmarkGameFrames() {
+        guard let street = streetOrigin()?.node else { return }
+        let scale = window.backingScaleFactor
+        let size = CGSize(width: street.frame.width, height: StreetView.sceneHeight)
+        guard let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.scaleBy(x: scale, y: scale)
+        let frames = 600
+        let t0 = CACurrentMediaTime()
+        for i in 0..<frames {
+            game.draw(on: CGSurface(ctx), size: size, now: CACurrentMediaTime() + Double(i) / 60)
+        }
+        let ms = (CACurrentMediaTime() - t0) / Double(frames) * 1000
+        measurements["bin run: ms per frame (offscreen, \(Int(size.width))x\(Int(size.height)) @\(Int(scale))x)"] = ms
+        measurements["bin run: drawing at 60 fps, % of one core"] = ms * 60 / 10
+        note(String(format: "  a frame costs %.2f ms to draw (%.0f × %.0f @%.0fx): %.1f%% of a core at 60 fps", ms, size.width, size.height, scale, ms * 6))
+    }
+
+    private func binRun() async {
+        guard let caches = model.results.first(where: { $0.id == "caches" }), let item = caches.items.first else {
+            check(false, "a cache for the Bin Run checks")
+            return
+        }
+        model.resetRepliesForSmoke()
+        model.kerb.clear()
+        if model.find != nil { model.dismissFind() }
+        await ensureActive()
+        // On top, so it can be seen and drawn (it doesn't take the focus from anyone).
+        window.orderFrontRegardless()
+        // Someone typing in the composer keeps the keyboard; for these steps, let it go.
+        window.makeFirstResponder(nil)
+        let pump = pumpWhileHidden()
+        defer { pump.cancel() }
+        note("  screen: window visible \(window.occlusionState.contains(.visible)), key \(window.isKeyWindow)")
+
+        step("bin run: refused while a question is open")
+        model.setAll(true, items: [item], in: caches.category)
+        model.collectRequested += 1
+        let sheet = await SmokeKit.wait(3) { self.window.attachedSheet != nil } ? window.attachedSheet : nil
+        check(sheet != nil && model.confirmationOpen, "the collect question is open")
+        check(!model.startGame(.typed) && !game.isUp, "the game won't start over it")
+        check(Lines.capturing({ _ = Voice.Game.refusedQuestion }).flatMap(\.options).contains(model.speech), "and he says why (\(model.speech))")
+        if let sheet {
+            snap("bin-run-refused-question", window)
+            if !(await click("Cancel", role: .button, in: sheet)) { window.endSheet(sheet) }
+            await SmokeKit.wait(2) { self.window.attachedSheet == nil }
+        }
+        check(model.kerb.history.hauls.isEmpty || model.kerb.kerb.count == 1, "nothing was collected")
+        model.kerb.clear()
+        await SmokeKit.wait(2) { !self.model.confirmationOpen }
+
+        step("bin run: refused during the welcome and while the skip's being emptied")
+        app.showWelcome()
+        await SmokeKit.sleep(0.3)
+        check(!model.startGame(.typed) && !game.isUp, "not during the welcome")
+        app.welcomeStep = nil
+        model.isEmptyingTrash = true
+        check(!model.startGame(.typed) && !game.isUp, "not while the lorry's out")
+        model.isEmptyingTrash = false
+
+        step("bin run: typing run on the street starts it")
+        model.resetRepliesForSmoke()
+        _ = await pokeForReplies()
+        await focusStreet()
+        let before = streetState
+        check(window.firstResponder is StreetKeyView, "the street has the keyboard")
+        await typeRun()
+        check(game.phase == .playing, "r-u-n starts Bin Run (\(game.phase))")
+        await SmokeKit.wait(1) { self.window.firstResponder is BinRunKeyView }
+        check(window.firstResponder is BinRunKeyView, "the game has the keyboard")
+        check(model.replies.isEmpty || replyButton(model.replies[0].label) == nil, "his replies are out of the way")
+        await SmokeKit.sleep(0.6)
+        note("  window occlusion visible: \(window.occlusionState.contains(.visible)), key \(window.isKeyWindow), frames drawn \(game.framesDrawn)")
+        snap("bin-run-playing")
+
+        step("bin run: jump, duck and pause with real keys")
+        // An empty street for these, so nothing gets in the way while the checks take their time.
+        game.replaceRunForSmoke(BinRun(seed: 0, course: []))
+        press(" ", 49)
+        await SmokeKit.sleep(0.08)
+        check(!game.run.grounded && game.run.y > 0, "Space: he's in the air (y \(game.run.y))")
+        release(" ", 49)
+        await SmokeKit.wait(1.5) { self.game.run.grounded }
+        press("", 126)
+        await SmokeKit.sleep(0.08)
+        check(!game.run.grounded, "Up arrow jumps too")
+        release("", 126)
+        await SmokeKit.wait(1.5) { self.game.run.grounded }
+        press("", 125)
+        await SmokeKit.sleep(0.08)
+        check(game.run.ducking, "Down: he ducks")
+        snap("bin-run-ducking")
+        release("", 125)
+        await SmokeKit.sleep(0.08)
+        check(!game.run.ducking, "let go: back up")
+        // Nothing on the street can be touched meanwhile.
+        let kerbBefore = model.kerb.kerb.count
+        model.toggle(item, in: caches.category)
+        model.putOutEverythingSafe()
+        model.choose(model.bins.last?.id ?? "")
+        check(model.kerb.kerb.count == kerbBefore && model.selectedCategoryID == before.selected, "nothing goes on the kerb, no bin is picked")
+        await tap("p", 35)
+        check(game.phase == .paused, "P pauses")
+        let tick = game.run.tick
+        await SmokeKit.sleep(0.5)
+        check(game.run.tick == tick, "nothing moves while paused")
+        check(node("Carry on", role: .button) != nil && node("Back to work", role: .button) != nil, "the pause card has its buttons")
+        snap("bin-run-paused")
+        await tap("p", 35)
+        check(game.phase == .playing, "P carries on")
+        await tap("\u{1b}", 53)
+        check(game.phase == .paused, "Esc pauses")
+        await tap("\u{1b}", 53)
+        check(game.phase == .off, "Esc again leaves")
+        await SmokeKit.sleep(0.3)
+        check(streetState == before, "the street is exactly as it was (\(streetState) vs \(before))")
+        check(window.firstResponder is StreetKeyView, "and has the keyboard back")
+
+        step("bin run: a bot plays, the score climbs; a hit ends it; Again; Back to work")
+        // The game's own clock is real time, so the course is fixed and the bot plays it live.
+        check(model.startGame(.typed, seed: 20_261_127), "started (pinned course)")
+        await SmokeKit.wait(1) { self.window.firstResponder is BinRunKeyView }
+        let drawnBefore = game.framesDrawn
+        let c0 = Self.cpuSeconds(), t0 = Date()
+        await botPlay(seconds: 14)
+        let playedFor = Date().timeIntervalSince(t0)
+        measurements["cpu % bin run, playing (bot)"] = (Self.cpuSeconds() - c0) / playedFor * 100
+        note(String(format: "  bot: %.1f s, %@, %d actions, phase %@", playedFor, BinRun.scoreLabel(game.run.score), game.actions.count, String(describing: game.phase)))
+        check(game.run.score > 120, "the score climbs (\(BinRun.scoreLabel(game.run.score)) after \(Int(playedFor)) s)")
+        note("  frames drawn while the bot played: \(game.framesDrawn - drawnBefore) (window visible \(window.occlusionState.contains(.visible)))")
+        snap("bin-run-bot")
+        // The game the app played is the game the rules say: replaying its inputs gives the same state.
+        let replay = BinRun.replay(seed: game.run.seed, actions: game.actions, ticks: game.run.tick)
+        check(replay.stateHash == game.run.stateHash || (game.run.crashed && replay.crashed && replay.score == game.run.score),
+              "replaying the recorded keys reproduces the run exactly (tick \(game.run.tick))")
+        if game.phase == .playing {
+            await tap("p", 35)
+            let c1 = Self.cpuSeconds(), t1 = Date()
+            await SmokeKit.sleep(5)
+            measurements["cpu % bin run, paused"] = (Self.cpuSeconds() - c1) / Date().timeIntervalSince(t1) * 100
+            await tap("p", 35)
+        }
+        // Hands off: the next thing hits him.
+        let over = await SmokeKit.wait(12) { if case .over = self.game.phase { true } else { false } }
+        check(over, "a hit ends the run with the card (\(game.phase))")
+        await SmokeKit.sleep(0.3)
+        check(node("Again", role: .button) != nil && node("Back to work", role: .button) != nil, "the card offers Again and Back to work")
+        snap("bin-run-over")
+        let best = app.settings.character.binRun?.best ?? 0
+        check(best == game.run.score || best > game.run.score, "his best is kept (\(BinRun.scoreLabel(best)))")
+        let hadPlaster = model.trophies.contains { $0.trophy == .faceplant }
+        await tap(" ", 49)
+        check(game.phase == .playing && game.run.tick < 60, "Space: Again")
+        // Straight into the very first bin: the silly trophy.
+        let first = await SmokeKit.wait(8) { if case .over = self.game.phase { true } else { false } }
+        check(first, "into the first bin")
+        if case .over(let summary) = game.phase {
+            check(summary.verdict == .faceplant && (hadPlaster || summary.trophy == .faceplant),
+                  "the very first bin: \(summary.line) (\(summary.trophy?.name ?? "no new trophy"))")
+        }
+        check(model.trophies.contains { $0.trophy == .faceplant }, "the plaster's on the shelf")
+        snap("bin-run-faceplant")
+        await click("Back to work", role: .button)
+        check(game.phase == .off, "Back to work (a real click) leaves")
+        // The cost of a frame, measured whether or not the screen is awake.
+        model.startGame(.typed, seed: 7)
+        benchmarkGameFrames()
+        game.leave()
+        let c2 = Self.cpuSeconds(), t2 = Date()
+        await SmokeKit.sleep(5)
+        measurements["cpu % after leaving Bin Run"] = (Self.cpuSeconds() - c2) / Date().timeIntervalSince(t2) * 100
+        check(model.kerb.kerb.isEmpty && model.selectedCategoryID == before.selected, "the street's as it was")
+
+        step("bin run: nothing to bin → his hint, and Space starts it (once a session)")
+        model.announceScanForSmoke(total: 0, safe: 0)
+        check(model.gameHintLine == model.speech, "the hint (\(model.speech))")
+        snap("bin-run-hint")
+        await focusStreet()
+        await tap(" ", 49)
+        check(game.phase == .playing, "Space on the street starts it")
+        await tap("\u{1b}", 53); await tap("\u{1b}", 53)
+        check(game.phase == .off, "and Esc, Esc leaves")
+        model.announceScanForSmoke(total: 0, safe: 0)
+        check(model.speech != model.gameHintLine, "the hint doesn't come twice")
+        await focusStreet()
+        await tap(" ", 49)
+        check(game.phase == .off, "Space does nothing without the hint")
+
+        step("bin run: Fancy a game? in his small talk")
+        model.resetRepliesForSmoke()
+        // A rummage find from the first look round can turn up late; it would keep replies away.
+        if model.find != nil { model.dismissFind() }
+        _ = await pokeForReplies()
+        await clickReply("Got a minute?")
+        check(await waitForReplies(), "the chat menu (\(model.replies.map(\.label)))")
+        check(!model.replies.contains { $0.action == .playGame }, "not on the first chat")
+        if let topic = model.replies.first(where: { if case .smallTalk = $0.next { true } else { false } }) {
+            await clickReply(topic.label)
+            _ = await waitForReplies()
+            var hops = 0
+            while !model.replies.contains(where: { $0.label == "Something else?" }), hops < 4,
+                  let branch = model.replies.first(where: { if case .smallTalk = $0.next { true } else { false } }) {
+                await clickReply(branch.label)
+                _ = await waitForReplies()
+                hops += 1
+            }
+            await clickReply("Something else?")
+            _ = await waitForReplies()
+        }
+        check(model.replies.contains { $0.action == .playGame }, "the second menu offers it (\(model.replies.map(\.label)))")
+        snap("bin-run-reply")
+        let streetBefore = model.selectedCategoryID
+        await clickReply("Fancy a game?")
+        check(game.phase == .playing, "Fancy a game? starts it")
+
+        step("bin run: real work takes over; a scan carries on underneath")
+        Task { await self.model.scan() }
+        await SmokeKit.wait(3) { self.model.isScanning }
+        let scanned = await SmokeKit.wait(30) { !self.model.isScanning }
+        check(scanned && game.isUp, "a scan finished while he played, and the game's still up")
+        check(model.replies.isEmpty, "no replies popped up over the game")
+        // A notification's "open the kerb" (the same path as clicking one): the game steps aside.
+        app.showMainWindow(route: .kerb)
+        check(game.phase == .suspended && !game.isUp, "a notification pauses it and the street takes over")
+        await SmokeKit.sleep(0.4)
+        snap("bin-run-suspended")
+        model.route = nil
+        check(model.selectedCategoryID == streetBefore, "the street's selection is untouched")
+        await focusStreet()
+        await typeRun()
+        check(game.phase == .paused, "run brings it back, paused")
+        await tap("\u{1b}", 53)
+        check(game.phase == .off, "Esc leaves")
+        model.kerb.clear()
+        model.resetRepliesForSmoke()
     }
 
     // MARK: Helpers

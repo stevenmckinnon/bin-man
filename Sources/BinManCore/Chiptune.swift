@@ -26,6 +26,18 @@ public enum SoundEffect: String, CaseIterable, Sendable {
     case squawk
     /// A rummage find held up.
     case find
+    /// Bin Run: a hop.
+    case hop
+    /// Bin Run: feet back on the ground. Barely there.
+    case land
+    /// Bin Run: a floating bag grabbed.
+    case grab
+    /// Bin Run: ran into something.
+    case bump
+    /// Bin Run: the lorry going past at a milestone.
+    case honk
+    /// Bin Run: a new best.
+    case best
 
     /// How loud it may get, before the user's volume. Nothing is ever near full scale.
     public var peak: Float {
@@ -41,6 +53,12 @@ public enum SoundEffect: String, CaseIterable, Sendable {
         case .oi: 0.26
         case .squawk: 0.20
         case .find: 0.24
+        case .hop: 0.16
+        case .land: 0.11
+        case .grab: 0.20
+        case .bump: 0.26
+        case .honk: 0.20
+        case .best: 0.28
         }
     }
 }
@@ -110,6 +128,35 @@ public enum Chiptune {
                 s.triangle(at: Double(i) * 0.06, length: 0.16, from: f, to: f, gain: 0.7, decay: 12)
             }
             s.square(at: 0.26, length: 0.12, from: 2637, to: 2637, gain: 0.12, duty: 0.5, decay: 25)
+        case .hop:
+            // A quick upward blip.
+            s.square(at: 0, length: 0.07, from: 380, to: 760, gain: 0.5, duty: 0.25, attack: 0.002, release: 0.02)
+        case .land:
+            // A soft tick, like a claw on a paving slab.
+            s.noise(at: 0, length: 0.04, gain: 0.5, decay: 90, lowpass: 0.25)
+            s.triangle(at: 0, length: 0.05, from: 180, to: 120, gain: 0.5, decay: 60)
+        case .grab:
+            // Two bright notes: got it.
+            s.square(at: 0, length: 0.05, from: 988, to: 988, gain: 0.4, duty: 0.25, decay: 20)
+            s.square(at: 0.05, length: 0.09, from: 1319, to: 1319, gain: 0.4, duty: 0.25, decay: 14)
+        case .bump:
+            // A thud and a sad slide down.
+            s.noise(at: 0, length: 0.08, gain: 0.7, decay: 35, lowpass: 0.12)
+            s.triangle(at: 0, length: 0.1, from: 140, to: 70, gain: 0.8, decay: 18)
+            s.square(at: 0.08, length: 0.32, from: 520, to: 180, gain: 0.3, duty: 0.5, attack: 0.01, release: 0.08)
+        case .honk:
+            // The lorry's two-tone horn, short and polite.
+            for (at, len) in [(0.0, 0.14), (0.2, 0.22)] {
+                s.square(at: at, length: len, from: 311, to: 311, gain: 0.35, duty: 0.4, attack: 0.01, release: 0.04)
+                s.square(at: at, length: len, from: 392, to: 392, gain: 0.3, duty: 0.4, attack: 0.01, release: 0.04)
+            }
+        case .best:
+            // A little climb and a held note.
+            let notes: [(Double, Double, Double)] = [(523.25, 0, 0.08), (659.25, 0.09, 0.08), (783.99, 0.18, 0.08), (1046.5, 0.27, 0.36)]
+            for (f, at, len) in notes {
+                s.square(at: at, length: len, from: f, to: f, gain: 0.3, duty: 0.25, decay: len > 0.2 ? 3 : 9)
+                s.triangle(at: at, length: len, from: f / 2, to: f / 2, gain: 0.5, decay: 4)
+            }
         }
         return s.finish(peak: effect.peak)
     }

@@ -42,6 +42,8 @@ Sources/
     BinDay.swift, Preferences.swift   schedule maths, settings and their storage
     Rummage.swift, Trophies.swift, Almanac.swift, LorryRoute.swift, Chiptune.swift, Lines.swift, Voice.swift
     Dialogue.swift           reply choices: what you can say back, small talk, validity (pure)
+    BinRun.swift             Bin Run, the easter egg: the whole game as a value (simulation, course
+                             generator, clock, his record); specified exactly in docs/GAME.md
     Chat/                    chat logic and the streaming-aware markdown parser
     Claude/                  ClaudeCLI, ClaudeSession, ClaudeStream, ChatEvent, HeadOffice (prompt),
                              MCPServer, MCPTools, ToolEnvironment, AppLeftovers, ChildProcess
@@ -50,6 +52,8 @@ Sources/
     BinManApp.swift, AppModel, BinManModel, KerbModel, AppSettings, BinDayScheduler, Notifier, LoginItem,
     SingleInstance, ContentView, StreetView, ReplyViews, CrabView, PixelSurface, KerbViews, MenuBarView, FileDrop
     Chat/ Settings/ Character/ Sound/
+    Game/                    Bin Run: BinRunController (clock, keys, hand-off), BinRunScene (drawing),
+                             BinRunView (canvas, keys, cards), GameRender (--render-game and friends)
     Updater.swift            loads BinManUpdates (Sparkle) at run time in a released app only
     Dev/                     --ui-smoke: SmokeFixture, SmokeKit (events, accessibility walk, snapshots), UISmoke;
                              DMGBackground (--render-dmg-background)
@@ -127,7 +131,7 @@ How it's built (Task 5): tokens in `Chat/ChatTheme.swift`; the pane is our own s
 - **Trophies**: `TrophyShelf.awards(history:)` works everything out from `HaulHistory`, including its new `events` (skip emptied, finds); put-back items don't count. `CharacterState.trophiesSeen` is nil until the first launch with the shelf, so long-time users get theirs quietly.
 - **Rummage finds**: `Rummage` picks installers for apps already installed, funny names, the oldest download and the biggest file, from Downloads, Big files and Backups only, never twice (`CharacterState.rummageSeen`), at most once a session.
 - **First run**: `WelcomeView` over the street. The first scan waits until the welcome is done, so macOS's folder prompts come after he's explained them. `--no-welcome` skips it for one launch without saving anything.
-- **Dev renders**: `--render-moods`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street` (the live Core Graphics path), and `--almanac season/occasion/weather` to pretend it's another day.
+- **Dev renders**: `--render-game` (Bin Run, see below), `--render-moods`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street` (the live Core Graphics path), and `--almanac season/occasion/weather` to pretend it's another day.
 
 ## Reply choices (Task 8)
 
@@ -146,6 +150,19 @@ When he speaks, he sometimes offers up to three things to say back, game-style: 
 ## More lines (Task 8)
 
 Roughly 1.8 times the lines (string literals in `Voice.swift`: 373 before, about 665 after, plus the small talk), weighted towards what people see most (scan results, greetings, pokes, putting out, taking in, collection, empty states). New situations: his opinion of each bin the first time you open it in a session (`binOpinion`), files untouched for five years or more (`ancientFile`), single files of 10 GB or more (`enormousFile`), the tidy streak, long absences (90 days and more), the small hours, Monday mornings, "payday" hauls of 10 GB or more, the street's weather in his greeting, and his anniversary on your round (`Moment.anniversary`, from `CharacterState.firstLaunch`). A bin picked before it's measured shows "having a look" (`measuringBin`) rather than "Pick a bin". Sizes shown on their own say "Empty", never "Zero KB" (`Int64.sizeLabel`; tool headlines use `ToolFormat.spoken`).
+
+## Bin Run (Task 10)
+
+The easter egg: the street becomes an endless runner. No menu item and no setting; it's found three ways: "Fancy a game?" in his small talk (once a session, never on the first chat: `Dialogue.offersGame`), his hint after a look round that found nothing (once a session; Space on the street starts it while he's saying it), and typing `run` with the street focused (`StreetKeyView` keeps the last few letters; letters on the street no longer beep). `docs/GAME.md` is the exact specification, written for a port: read it before changing any rule.
+
+- **Core (`BinRun.swift`, pure, tested in `BinRunTests`).** `BinRun` is the whole game as a value: integer fixed point (1,200 units a cell, 120 ticks a second), `step(_ input:)` per tick, the seeded course generator (mulberry32, four rolls per obstacle), hit boxes smaller than the sprites, bins you can land on and run along, speed worked out from distance so every gap is sized for the speed he'll be doing there. Same seed and inputs, same game, bit for bit (`stateHash`, three recorded test vectors shared with GAME.md). `BinRunClock` is the fixed-timestep clock (pause, resume, at most 0.25 s caught up at once). `BinRunRecord` (his best, runs, and the two trophy dates) lives in `CharacterState.binRun`, not the haul history, so an older Bin Man never meets an event kind it can't decode. `TrophyShelf.awards(history:binRun:)` adds "Trainers" (a best of 2 GB) and "Sticking plaster" (the very first bin).
+- **Fairness is proved, not hoped.** `IdealPlayer` (tests) searches inputs at 20 decisions a second; every pair of kinds at the tightest gap at every speed on the curve, and 24 whole courses of 150 s, are clearable.
+- **App.** `BinRunController` (owned by `BinManModel`, only `phase` observed) feeds the simulation from the frame clock, runs the ticks owed before registering a key so a press lands on the right tick, records inputs (the smoke run replays them through `BinRun` and checks the hash), plays the sounds (`hop`, `land`, `grab`, `bump`, `honk`, `best`) and finishes a run (record, line, trophy). `BinRunView` lays a `PixelCanvas` over the street at 60 fps while playing and none while paused or on the card; the street's own canvas stops underneath. `BinRunScene` draws it with the street's pieces (`StreetScene.drawBackdrop` scrolled, lamps, the lorry along the far side at each GB) and `PixelCrab`'s new poses (`run`, `jump`, `fall`, `duck`, `tumble`, shown in `--render-moods`). The cards are SwiftUI in the street's paper-and-ink style.
+- **It never touches real work.** While it's up, the detail column, kerb bar, chat pane, street labels, drops and toolbar actions are disabled, the model's kerb entry points refuse, replies and rummage finds aren't offered, and he doesn't nod off. A scan carries on underneath. Real work arriving (a collection from anywhere, a menu-bar drop, a put-back, bin day, a notification, the welcome, a notification's route) suspends it: paused, out of the way, back (paused) the next time it's started. It won't start during a collection, put-back or emptying of the skip, the welcome, or while one of the window's questions is open (`confirmationOpen`, or any sheet), and says so. Leaving puts the street back exactly as it was (his line, replies, selection, kerb).
+- **Pausing.** P or Esc; the window losing key status, being minimised or being covered pauses it too.
+- **Reduce Motion.** It still plays; no shake, no flash, no rooftop parallax, no weather, still wings.
+- **Cost.** Nothing at all when it's not up (no view, no timer). A frame costs about 0.3 ms to draw on the live Core Graphics path (`--bench-game`, release build, 900 × 236 pt at 2x), so about 2% of a core at 60 fps. Making that true meant two changes to the street's drawing, which help it at night too: the evening dimming is blended into the ground's colours rather than laid over them (a full-width translucent fill costs Core Graphics about 1.8 ms), and `CGSurface.glow` draws each glow once into an image and reuses it.
+- **Dev.** `--render-game out.png` (a strip of frames from real game states: every pose, every obstacle, a bag, standing on a bin, the lorry at a milestone, dusk, night, dawn in the rain, a bump, both cards, the narrowest street; each frame also as its own PNG in `out.frames/`), `--print-game-sprites` (every sprite as a letter grid with its palette, for GAME.md), `--bench-game` (frame cost, whole and in parts). The smoke run's `binRun` step (also on its own as `--phase game`) starts it all three ways, jumps, ducks and pauses with real key events, lets a bot play a pinned course for 14 s, replays the bot's recorded keys through `BinRun` and compares the state hash, takes a hit, uses Again and Back to work, checks it refuses over a question, the welcome and a busy lorry, that nothing reaches the kerb, that a scan carries on, that a notification suspends it, and that the street is exactly as before. With the screen asleep or the window covered nothing draws (so nothing moves); the run then turns the game's loop itself (`BinRunController.pump`) and says so in the report.
 
 ## Where things live, and isolation (Task 7)
 
@@ -219,3 +236,4 @@ CI (`.github/workflows/ci.yml`): build with no warnings, tests, tests under Thre
 | 7 | Production pass | In-process UI smoke driver, isolation, safety fixes, accessibility, performance, packaging, docs (done) |
 | 8 | Reply choices and more lines | Game-style replies on the street, small talk, about 1.8× the lines (done) |
 | 9 | Updates, installer, releases | Sparkle, the DMG, `release.sh`, the public repository (done) |
+| 10 | Bin Run | The easter egg: an endless runner on the street, specified exactly in `docs/GAME.md` (done) |

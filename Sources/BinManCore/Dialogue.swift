@@ -24,6 +24,8 @@ public enum ReplyAction: Hashable, Sendable {
     /// No more replies this session.
     case snooze
     case dismiss
+    /// The game (his secret). Offered rarely, in the chat menu.
+    case playGame
 }
 
 /// A question for head office: what's sent, and what the transcript shows.
@@ -173,6 +175,10 @@ public struct Situation: Sendable {
     public var talkedAbout: Set<SmallTalk> = []
     /// "Not now"s this session.
     public var dismissals = 0
+    /// The game can start now (no welcome, collection or question in the way).
+    public var gameAvailable = false
+    /// "Fancy a game?" has been offered this session already.
+    public var gameOffered = false
     public var now = Date()
 
     public init() {}
@@ -312,10 +318,10 @@ public enum Dialogue {
             if left.isEmpty {
                 built = DialogueLine(text: Voice.Talk.talkedOut, replies: [])
             } else {
-                let picks = menuPicks(left, in: s)
-                built = DialogueLine(text: Voice.Talk.menu,
-                                     replies: picks.map { Reply("talk.\($0.rawValue)", menuLabel($0), next: .smallTalk($0, 0)) }
-                                         + [Reply("endChat", "Never mind", action: .dismiss)])
+                var picks = menuPicks(left, in: s).map { Reply("talk.\($0.rawValue)", menuLabel($0), next: .smallTalk($0, 0)) }
+                // Once a session, from the second chat on, the game takes the second topic's place.
+                if offersGame(in: s), !picks.isEmpty { picks = [picks[0], Reply(gameReplyID, "Fancy a game?", action: .playGame)] }
+                built = DialogueLine(text: Voice.Talk.menu, replies: picks + [Reply("endChat", "Never mind", action: .dismiss)])
             }
 
         case .anythingToDo:
@@ -355,7 +361,17 @@ public enum Dialogue {
         case .openSettings, .openShelf, .snooze, .dismiss: return true
         case .rescan: return !s.busy
         case .showBiggestBin: return s.biggestBin != nil
+        case .playGame: return !s.busy && s.gameAvailable
         }
+    }
+
+    /// The game reply's id, so the app can tell it's been offered.
+    public static let gameReplyID = "game"
+
+    /// "Fancy a game?" in the chat menu: rarely. Once a session, never on the first chat, and only
+    /// when it could start.
+    public static func offersGame(in s: Situation) -> Bool {
+        !s.gameOffered && !s.talkedAbout.isEmpty && s.gameAvailable && !s.busy
     }
 
     /// A reply clicked now: is it still something he'd offer? Stale ones are refused.

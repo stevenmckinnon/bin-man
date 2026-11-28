@@ -57,7 +57,8 @@ final class AppModel {
         model.replyContext = { [weak self] in
             guard let self else { return ReplyContext() }
             return ReplyContext(headOfficeAvailable: self.chat.isAvailable, headOfficeBusy: self.chat.isRunning,
-                                blocked: self.welcomeStep != nil || self.chat.hasOpenProposal)
+                                blocked: self.welcomeStep != nil || self.chat.hasOpenProposal,
+                                welcome: self.welcomeStep != nil)
         }
         model.performAppAction = { [weak self] in self?.perform($0) }
         model.sounds.audible = { [weak self] in
@@ -97,6 +98,7 @@ final class AppModel {
 
     /// "Meet the Bin Man again" in Settings.
     func showWelcome() {
+        model.suspendGame()
         model.clearReplies()
         welcomeStep = .hello
         showMainWindow()
@@ -159,7 +161,10 @@ final class AppModel {
             }
         }
         NSApp.activate()
-        if let route { model.route = route }
+        if let route {
+            model.suspendGame()
+            model.route = route
+        }
     }
 
     func showSettings(_ tab: SettingsTab? = nil) {
@@ -257,6 +262,8 @@ final class AppModel {
 
     private func handle(_ response: Notifier.Response) {
         log.notice("Notification response: \(String(describing: response), privacy: .public)")
+        // A notification is real work: the game (if it's up) pauses and the street takes over.
+        model.suspendGame()
         switch response {
         case .opened(let kind):
             switch kind {
@@ -278,7 +285,7 @@ final class AppModel {
     /// Sparkle is about to show a new version: he mentions it on the street (Sparkle's window has
     /// the details and the buttons).
     func updateFound(_ version: String) {
-        guard !model.isBinning else { return }
+        guard !model.isBinning, !model.game.isUp else { return }
         model.clearReplies()
         model.speech = Voice.updateAvailable(version)
         model.act(.waving, for: 2)

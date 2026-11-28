@@ -11,6 +11,8 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var chat = chat
+        // While Bin Run is up, the real work below the street waits: nothing to tick, drop or collect.
+        let gameUp = model.game.isUp
         ChatSplit(open: $chat.paneOpen) {
             VStack(spacing: 0) {
                 StreetView()
@@ -24,7 +26,7 @@ struct ContentView: View {
                     }
                     .overlay(alignment: findOnLeft ? .leading : .trailing) {
                         // On the other side of the street from him, so you can see him holding it up.
-                        if let find = model.find, app.welcomeStep == nil {
+                        if let find = model.find, app.welcomeStep == nil, !gameUp {
                             RummageCard(find: find)
                                 .padding(findOnLeft ? .leading : .trailing, 14)
                                 .padding(.top, 44)
@@ -44,12 +46,17 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: model.newTrophy)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.welcomeStep)
                 Divider()
-                DetailView(confirmEmptyTrash: $confirmEmptyTrash)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                KerbBar(confirm: $confirmCollect)
+                Group {
+                    DetailView(confirmEmptyTrash: $confirmEmptyTrash)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    KerbBar(confirm: $confirmCollect)
+                }
+                .disabled(gameUp)
+                .opacity(gameUp ? 0.55 : 1)
             }
         } side: {
             ChatPanel()
+                .disabled(gameUp)
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -63,7 +70,7 @@ struct ContentView: View {
                 } label: {
                     Label("Scan", systemImage: "magnifyingglass")
                 }
-                .disabled(model.isScanning || model.isBinning)
+                .disabled(model.isScanning || model.isBinning || gameUp)
                 .help("Scan again (⌘R)")
 
                 Button {
@@ -71,7 +78,7 @@ struct ContentView: View {
                 } label: {
                     Label("Put out everything safe", systemImage: "checkmark.circle")
                 }
-                .disabled(model.results.isEmpty || model.isBinning)
+                .disabled(model.results.isEmpty || model.isBinning || gameUp)
                 .help("Put everything that's safe to bin on the kerb. Nothing moves until you collect.")
 
                 Button {
@@ -104,8 +111,10 @@ struct ContentView: View {
         }
         // "Collect now, then" from his replies: the same question as the button.
         .onChange(of: model.collectRequested) {
-            if !model.kerb.kerb.isEmpty, !model.isBinning { confirmCollect = true }
+            if !model.kerb.kerb.isEmpty, !model.isBinning, !model.game.isUp { confirmCollect = true }
         }
+        // The game won't start over one of these questions.
+        .onChange(of: confirmCollect || confirmEmptyTrash) { _, open in model.confirmationOpen = open }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.windowBecameActive() }
         }

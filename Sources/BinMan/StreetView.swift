@@ -28,7 +28,8 @@ struct StreetView: View {
             // Replies: the bubble keeps room for them from the moment the line starts, and holds still
             // over where he's going while they're up, so the buttons beside it never drift.
             let plan = model.offersReplies ? model.replyPlan : []
-            let replies = model.offersReplies && model.find == nil ? model.replies : []
+            let gameUp = model.game.isUp
+            let replies = model.offersReplies && model.find == nil && !gameUp ? model.replies : []
             let anchor = plan.isEmpty ? nil : Int(walk.to.rounded())
 
             VStack(spacing: 0) {
@@ -39,12 +40,17 @@ struct StreetView: View {
                     makeScene(layout: layout, categories: categories, now: now).draw(on: surface, speech: false)
                 }, interval: frames.street)
                 .background(StreetKeys(target: keys) { key in
-                    guard !model.replies.isEmpty else { return false }
                     switch key {
-                    case .reply(let index): model.pickReply(at: index)
-                    case .escape: model.dismissReplies()
+                    case .space:
+                        return model.spaceOnStreet()
+                    case .secret:
+                        model.startGame(.typed)
+                        return true
+                    case .reply, .escape:
+                        guard !model.replies.isEmpty else { return false }
+                        if case .reply(let index) = key { model.pickReply(at: index) } else { model.dismissReplies() }
+                        return true
                     }
-                    return true
                 })
                 .overlay {
                     // The speech bubble at full resolution, on its own layer: it only redraws while
@@ -74,8 +80,14 @@ struct StreetView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: replies)
+                // Bin Run, over the street. The street below stops drawing while it's up.
+                .overlay {
+                    if gameUp { BinRunView(game: model.game) }
+                }
 
                 labels(layout: layout, categories: categories)
+                    .disabled(gameUp)
+                    .opacity(gameUp ? 0.4 : 1)
             }
             .onAppear {
                 let x = target(layout: layout, categories: categories)
@@ -87,10 +99,12 @@ struct StreetView: View {
             .onChange(of: model.speech) { speechAt = .now }
             .onChange(of: model.bins.count) { retarget(layout, categories) }
             .onChange(of: model.replies) { if !model.replies.isEmpty { keys.focus() } }
+            // Back from the game: the street has the keyboard again.
+            .onChange(of: model.game.isUp) { if !model.game.isUp { keys.focus() } }
         }
         .frame(height: Self.sceneHeight + Self.labelHeight)
         .overlay {
-            if dropTargeted {
+            if dropTargeted && !model.game.isUp {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 5]))
                     .padding(3)
@@ -99,6 +113,8 @@ struct StreetView: View {
         }
         // Drag files or folders from Finder onto the street to put them on the kerb.
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            // Nothing goes on the kerb mid-game.
+            guard !model.game.isUp else { return false }
             FileDrop.load(providers) { urls in Task { await model.drop(urls) } }
             return true
         }
@@ -116,7 +132,8 @@ struct StreetView: View {
         let busyUntil = walk.patrol ? .distantFuture
             : max(walkEnds, typingEnds, lorryEnds, model.actingUntil ?? .distantPast, model.seagullUntil ?? .distantPast)
         let bubbleBusyUntil = walk.patrol ? .distantFuture : max(walkEnds, typingEnds)
-        let frozen = reduceMotion
+        // Frozen with Reduce Motion, and while Bin Run is over the top of it.
+        let frozen = reduceMotion || model.game.isUp
         return ({ now in frozen ? nil : now < busyUntil ? 1.0 / 30 : 1.0 / 5 },
                 { now in frozen || now >= bubbleBusyUntil ? nil : 1.0 / 30 })
     }
@@ -184,6 +201,7 @@ struct StreetView: View {
     }
 
     private func handleTap(at point: CGPoint, layout: StreetLayout, categories: [CleanupCategory]) {
+        guard !model.game.isUp else { return }
         // The street takes the keyboard (1, 2, 3 and Esc for replies) when you click it, unless
         // you're typing somewhere (Esc in the composer hands it back).
         keys.focus()
@@ -377,6 +395,10 @@ struct StreetScene {
     var replyLabels: [String] = []
     /// Where the bubble is centred, when not on him (it holds still while replies are up).
     var speechAnchorX: Int?
+    /// Bin Run: how far the ground (wall, pavement, road) has scrolled, in cells, and the far
+    /// rooftops (they move slower: parallax).
+    var scroll: Double = 0
+    var skylineScroll: Double = 0
 
     static func level(for bytes: Int64) -> Int {
         switch bytes {
@@ -436,21 +458,9 @@ struct StreetScene {
             surface.fill(CGRect(x: Double(x) * cell, y: Double(y) * cell, width: Double(w) * cell, height: Double(h) * cell), color)
         }
 
-        // Evening falls over the street; lights and the cast stay bright.
-        let dim: Color? = switch phase {
-        case .day: almanac.weather == .rain ? Color(hex: 0x3A4250).opacity(0.14) : nil
-        case .dawn: Color(hex: 0xFFB37A).opacity(0.12)
-        case .dusk: Color(hex: 0x3B2E6E).opacity(0.30)
-        case .night: Color(hex: 0x0B1030).opacity(0.50)
-        }
-
-        drawSky(px)
-        drawFireworks(px)
-        drawSkyline(px)
-        drawGround(px)
-        drawWallDecorations(px)
-        if let dim { px(0, layout.wallTop, layout.cols, layout.rows, dim) }
-        drawLights(ctx, px)
+        // Evening falls over the street (in the backdrop); lights and the cast stay bright.
+        drawBackdrop(px)
+        drawLights(ctx, px, columns: lampColumns)
 
         let lorryState = lorryElapsed.flatMap { frozen ? nil : lorryRoute.state(at: $0) }
         if life { drawCat(px) }
@@ -474,6 +484,63 @@ struct StreetScene {
         if life { drawBirds(px) }
         drawWeather(px)
         if withSpeech { drawSpeech(ctx) }
+    }
+
+    /// Sky, rooftops, wall, pavement and road, and evening falling over them: everything behind
+    /// the bins. Shared with Bin Run, which scrolls it.
+    func drawBackdrop(on surface: PixelSurface) {
+        let cell = layout.cell
+        drawBackdrop { x, y, w, h, color in
+            guard w > 0, h > 0 else { return }
+            surface.fill(CGRect(x: Double(x) * cell, y: Double(y) * cell, width: Double(w) * cell, height: Double(h) * cell), color)
+        }
+    }
+
+    private func drawBackdrop(_ px: Px) {
+        let dim: Color? = switch phase {
+        case .day: almanac.weather == .rain ? Color(hex: 0x3A4250).opacity(0.14) : nil
+        case .dawn: Color(hex: 0xFFB37A).opacity(0.12)
+        case .dusk: Color(hex: 0x3B2E6E).opacity(0.30)
+        case .night: Color(hex: 0x0B1030).opacity(0.50)
+        }
+        drawSky(px)
+        drawFireworks(px)
+        drawSkyline(px)
+        // Evening over the wall, pavement and road: blended into their colours rather than laid on
+        // top as a see-through sheet, which costs Core Graphics far more (milliseconds a frame).
+        guard let dim else {
+            drawGround(px)
+            drawWallDecorations(px)
+            return
+        }
+        let dimmed: Px = { x, y, w, h, c in px(x, y, w, h, Self.blend(dim, over: c)) }
+        drawGround(dimmed)
+        drawWallDecorations(dimmed)
+    }
+
+    /// `top` (translucent) composited over `base`, as one colour. Remembered, since the same few
+    /// colours come round every frame.
+    nonisolated(unsafe) private static var blends: [Color: [Color: Color]] = [:]
+    static func blend(_ top: Color, over base: Color) -> Color {
+        if let known = blends[top]?[base] { return known }
+        guard let t = NSColor(top).usingColorSpace(.sRGB), let b = NSColor(base).usingColorSpace(.sRGB) else { return base }
+        let a = t.alphaComponent
+        func mix(_ x: CGFloat, _ y: CGFloat) -> Double { Double(x * a + y * (1 - a)) }
+        let made = Color(.sRGB, red: mix(t.redComponent, b.redComponent), green: mix(t.greenComponent, b.greenComponent),
+                         blue: mix(t.blueComponent, b.blueComponent), opacity: Double(b.alphaComponent + a * (1 - b.alphaComponent)))
+        if blends.count > 16 { blends = [:] }
+        if (blends[top]?.count ?? 0) > 400 { blends[top] = [:] }
+        blends[top, default: [:]][base] = made
+        return made
+    }
+
+    /// Rain, snow, leaves or blossom over everything (Bin Run uses it too).
+    func drawWeather(on surface: PixelSurface) {
+        let cell = layout.cell
+        drawWeather { x, y, w, h, color in
+            guard w > 0, h > 0 else { return }
+            surface.fill(CGRect(x: Double(x) * cell, y: Double(y) * cell, width: Double(w) * cell, height: Double(h) * cell), color)
+        }
     }
 
     // MARK: Time
@@ -549,8 +616,10 @@ struct StreetScene {
         let evening = phase == .dusk ? (hour - 17) * 60 + minute : phase == .night ? 999 : -1
         let base = layout.wallTop
         let width = 22
-        var index = 0
-        var x = -6
+        // Scrolled (Bin Run): start from whichever house is at the left edge now.
+        let scrolled = max(0, skylineScroll)
+        var index = Int(scrolled) / width
+        var x = -6 - Int(scrolled) % width
         while x < layout.cols {
             let height = 9 + (index * 7) % 3 * 2
             let top = base - height
@@ -581,12 +650,23 @@ struct StreetScene {
         px(0, wall, layout.cols, 1, Color(hex: 0xF3EDE1))
         var row = wall + 3
         while row < pave { px(0, row, layout.cols, 1, Color(hex: 0xD8CFBF)); row += 3 }
+        let sx = Int(max(0, scroll))
+        if scroll > 0 {
+            // On the move, the wall's piers and the paving joints show it going by.
+            var pier = -(sx % 40)
+            while pier < layout.cols {
+                px(pier, wall, 3, pave - wall, Color(hex: 0xD3C9B8)); px(pier, wall, 3, 1, Color(hex: 0xF3EDE1))
+                pier += 40
+            }
+            var joint = -(sx % 10)
+            while joint < layout.cols { px(joint, pave + 2, 1, kerb - pave - 3, Color(hex: 0xBDC2C7)); joint += 10 }
+        }
         // Pavement, kerb, road.
         px(0, pave, layout.cols, kerb - pave, Color(hex: 0xC9CDD1))
         px(0, pave, layout.cols, 1, Color(hex: 0xB4B9BE))
         px(0, kerb - 1, layout.cols, 1, Color(hex: 0x9198A0))
         px(0, kerb, layout.cols, layout.rows - kerb + 1, Color(hex: almanac.weather == .rain ? 0x40434C : 0x4A4D56))
-        var x = 2
+        var x = 2 - sx % 14
         while x < layout.cols { px(x, kerb + 5, 6, 1, Color(hex: 0x6A6E78)); x += 14 }
         if almanac.weather == .snow {
             px(0, wall, layout.cols, 1, Color(hex: 0xFAFCFF))
@@ -596,16 +676,15 @@ struct StreetScene {
         if almanac.weather == .rain {
             // Puddles that catch the sky.
             for i in 0..<max(1, layout.cols / 60) {
-                let px0 = (i * 97 + 23) % max(1, layout.cols - 10)
+                let px0 = ((i * 97 + 23 - sx) % max(1, layout.cols - 10) + max(1, layout.cols - 10)) % max(1, layout.cols - 10)
                 px(px0, kerb + 9, 9, 1, Color(hex: 0x6C7686))
             }
         }
     }
 
     /// Street lamps in the gaps between bins; they glow once it gets dark.
-    private func drawLights(_ ctx: PixelSurface, _ px: Px) {
-        guard bins.count > 1 else { return }
-        for x in lampColumns {
+    func drawLights(_ ctx: PixelSurface, _ px: Px, columns: [Int]) {
+        for x in columns {
             let top = layout.wallTop - 9
             let pole = Color(hex: dark ? 0x2E3138 : 0x7D858E)
             px(x, top, 1, layout.paveTop - top + 1, pole)
@@ -769,12 +848,13 @@ struct StreetScene {
 
     // MARK: Lorry
 
-    private func drawLorry(_ state: LorryRoute.State, _ px: Px) {
+    /// `top`: Bin Run sends it along the far side of the road instead.
+    func drawLorry(_ state: LorryRoute.State, top fixedTop: Int? = nil, _ px: Px) {
         guard !state.finished else { return }
         let x = Int(state.x.rounded())
         let moving = state.parkedAt == nil
         let bounce = moving ? f8 % 2 : 0
-        let top = layout.rows - 22 + bounce
+        let top = (fixedTop ?? layout.rows - 22) + bounce
         let panel = Color(hex: 0xE9EDF0), dark = Color(hex: 0x2E3138), green = Color(hex: 0x2F7D5B)
 
         // Hopper at the back; its lid lifts while it's parked and loading.
@@ -981,11 +1061,13 @@ struct StreetScene {
             let wire = Color(hex: 0x2E3A2E)
             let sag = [0, 1, 2, 2, 1, 0]
             let bulbs: [UInt32] = [0xFF4D4D, 0x5BD45B, 0xFFD34D, 0x4DA6FF]
+            let sx = Int(max(0, scroll))
             for x in 0..<layout.cols {
-                let y = layout.wallTop + 1 + sag[x % 6]
+                let wx = x + sx
+                let y = layout.wallTop + 1 + sag[wx % 6]
                 px(x, y, 1, 1, wire)
-                if x % 6 == 3 {
-                    let n = x / 6
+                if wx % 6 == 3 {
+                    let n = wx / 6
                     let on = frozen || (Int(t * 1.5) + n) % 4 != 0
                     let c = Color(hex: bulbs[n % bulbs.count])
                     px(x, y + 1, 1, 2, on ? c : c.opacity(0.35))
@@ -1009,11 +1091,13 @@ struct StreetScene {
     private func drawBunting(_ px: Px) {
         let colours: [UInt32] = [0xE84A4A, 0xF2F2F2, 0x3A6FD8, 0xF2C14E, 0x3BA55C]
         let y = layout.wallTop - 13
+        let sx = Int(max(0, scroll))
         for x in 0..<layout.cols {
-            let dip = [0, 0, 1, 1, 1, 0][(x / 4) % 6]
+            let wx = x + sx
+            let dip = [0, 0, 1, 1, 1, 0][(wx / 4) % 6]
             px(x, y + dip, 1, 1, Color(hex: 0x6A5A4A))
-            if x % 4 == 0 {
-                let c = Color(hex: colours[(x / 4) % colours.count])
+            if wx % 4 == 0 {
+                let c = Color(hex: colours[(wx / 4) % colours.count])
                 px(x, y + dip + 1, 3, 1, c); px(x + 1, y + dip + 2, 1, 1, c)
             }
         }

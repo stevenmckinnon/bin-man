@@ -18,6 +18,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
     case nightShift
     case skipTipper
     case treasure
+    case binRunner
+    case faceplant
 
     public var id: String { rawValue }
 
@@ -47,6 +49,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Torch"
         case .skipTipper: "Tiny skip"
         case .treasure: "Message in a bottle"
+        case .binRunner: "Trainers"
+        case .faceplant: "Sticking plaster"
         }
     }
 
@@ -66,6 +70,9 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Collect between midnight and 5 in the morning."
         case .skipTipper: "Empty the skip (the Trash) from Bin Man."
         case .treasure: "Put out something he found on a rummage."
+        // He likes his secrets: these say just enough.
+        case .binRunner: "Run. Properly. For a good while."
+        case .faceplant: "Trip over the very first thing."
         }
     }
 
@@ -85,6 +92,8 @@ public enum Trophy: String, CaseIterable, Sendable, Codable, Identifiable {
         case .nightShift: "Collecting after midnight. Even the seagulls were asleep."
         case .skipTipper: "Tipped the skip. Gone for good, and the space with it."
         case .treasure: "Something I dug out on a rummage. Best find of the round."
+        case .binRunner: "Two gigs without stopping, bins flying past. Not bad for a crab with a bad back."
+        case .faceplant: "Ran straight into the very first bin. We've all been there. Well, I have now."
         }
     }
 
@@ -108,7 +117,7 @@ public struct TrophyAward: Sendable, Equatable {
 
 public enum TrophyShelf {
     /// Every trophy earned so far, in shelf order.
-    public static func awards(history: HaulHistory, calendar: Calendar = .current) -> [TrophyAward] {
+    public static func awards(history: HaulHistory, binRun: BinRunRecord? = nil, calendar: Calendar = .current) -> [TrophyAward] {
         var won: [Trophy: TrophyAward] = [:]
         func award(_ t: Trophy, _ date: Date?, _ detail: String? = nil) {
             if won[t] == nil { won[t] = TrophyAward(trophy: t, date: date, detail: detail) }
@@ -154,6 +163,10 @@ public enum TrophyShelf {
             case .findPutOut: award(.treasure, event.date, event.name)
             case .findKept: break
             }
+        }
+        if let binRun {
+            if let date = binRun.runnerDate { award(.binRunner, date, BinRun.scoreLabel(binRun.best)) }
+            if let date = binRun.faceplantDate { award(.faceplant, date) }
         }
         return Trophy.allCases.compactMap { won[$0] }
     }

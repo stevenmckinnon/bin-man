@@ -37,7 +37,8 @@ struct ShelfView: View {
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
                 .padding(12)
         }
-        .frame(width: 520)
+        // Eight trophies a shelf.
+        .frame(width: 580)
         .onAppear { summary = Voice.shelfSummary(won: awards.count, of: Trophy.allCases.count) }
     }
 
@@ -79,7 +80,7 @@ private struct ShelfBoards: View {
 
     var body: some View {
         let all = Trophy.allCases
-        let rows = [Array(all.prefix(7)), Array(all.dropFirst(7))]
+        let rows = [Array(all.prefix(8)), Array(all.dropFirst(8))]
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(spacing: 0) {

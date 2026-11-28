@@ -64,15 +64,40 @@ final class CGSurface: PixelSurface {
     }
 
     func glow(_ rect: CGRect, _ color: Color) {
-        let inner = cgColor(color)
-        guard let clear = inner.copy(alpha: 0),
-              let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [inner, clear] as CFArray,
-                                        locations: [0, 1]) else { return }
-        cg.saveGState()
-        cg.setShouldAntialias(true)
-        let centre = CGPoint(x: rect.midX, y: rect.midY)
-        cg.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: rect.width / 2, options: [])
-        cg.restoreGState()
+        // A radial gradient is dear to draw; the same glow comes round every frame, so it's drawn
+        // once into an image and stamped after that.
+        let scale = max(1, cg.userSpaceToDeviceSpaceTransform.a)
+        let key = GlowKey(color: color, size: rect.size, scale: scale)
+        let image: CGImage
+        if let known = Self.glows[key] {
+            image = known
+        } else {
+            guard let made = renderGlow(key) else { return }
+            if Self.glows.count > 32 { Self.glows.removeAll() }
+            Self.glows[key] = made
+            image = made
+        }
+        cg.draw(image, in: rect)
+    }
+
+    private struct GlowKey: Hashable {
+        let color: Color, size: CGSize, scale: CGFloat
+        func hash(into h: inout Hasher) { h.combine(color); h.combine(size.width); h.combine(size.height); h.combine(scale) }
+    }
+    private static var glows: [GlowKey: CGImage] = [:]
+
+    private func renderGlow(_ key: GlowKey) -> CGImage? {
+        let width = Int(ceil(key.size.width * key.scale)), height = Int(ceil(key.size.height * key.scale))
+        let inner = cgColor(key.color)
+        guard width > 0, height > 0, let clear = inner.copy(alpha: 0),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let gradient = CGGradient(colorsSpace: space, colors: [inner, clear] as CFArray, locations: [0, 1]),
+              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let centre = CGPoint(x: Double(width) / 2, y: Double(height) / 2)
+        bitmap.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre,
+                                  endRadius: Double(width) / 2, options: [])
+        return bitmap.makeImage()
     }
 
     private func attributed(_ text: String, _ size: CGFloat, _ color: Color) -> NSAttributedString {

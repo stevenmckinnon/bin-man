@@ -12,6 +12,7 @@ enum TrophySprite {
         "o": 0xF08A24, "O": 0xB85E14, "r": 0xD9483B, "R": 0x99302A,
         "b": 0x3A6FD8, "B": 0xA9DDF2, "e": 0x3BA55C, "E": 0x2E7A3F,
         "c": 0x8A5A2E, "t": 0xEFE3C2, "p": 0xF07A9A,
+        "s": 0xE8B48C, "S": 0xB98560, "v": 0xCDED33,
     ]
 
     static func rows(_ trophy: Trophy) -> [String] {
@@ -184,6 +185,32 @@ enum TrophySprite {
             ".BBB........",
             "............",
             "BBBBBBBBBBBB",
+            "............"]
+        case .binRunner: [
+            "............",
+            "............",
+            "...kkk......",
+            "..kbbbk.....",
+            "..kbwbbk....",
+            "..kbbwbbkk..",
+            ".kbbbbbbbbk.",
+            ".kvvvvvvvvbk",
+            "kwwwwwwwwwwk",
+            "kGgGgGgGgGgk",
+            ".kkkkkkkkkk.",
+            "............"]
+        case .faceplant: [
+            "........SS..",
+            ".......SssS.",
+            "......SsssS.",
+            ".....SsssS..",
+            "....StttS...",
+            "...SttttS...",
+            "..StttS.....",
+            ".SsssS......",
+            ".SsssS......",
+            "..SSS.......",
+            "............",
             "............"]
         }
     }

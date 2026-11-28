@@ -2,6 +2,12 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## Unreleased
+
+- New: the street has a secret. He's been dodging bins for twenty years; on a quiet day, ask him what he does for fun. Two new trophies for the shelf go with it.
+- Faster drawing after dark: the street's evening dimming is blended into its colours instead of laid over them, and lamp glows are drawn once and reused, so a frame after dark costs far less to draw (Bin Run's frames went from about 1.9 ms to 0.3 ms).
+- For developers: `docs/GAME.md` specifies the game exactly (constants, the tick, the course generator, hit boxes, test vectors) for a port; `--render-game`, `--print-game-sprites` and `--bench-game`; the smoke run plays it with real key events (`--phase game` runs just that).
+
 ## 0.10.0 (2026-11-27)
 
 The first public release, and the first that updates itself.

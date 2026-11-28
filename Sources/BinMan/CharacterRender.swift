@@ -16,6 +16,7 @@ import SwiftUI
 /// - `--render-about out.png`: the About window.
 /// - `--render-icon-sizes out.png`: the app icon at 16, 32, 64, 128 and 1024.
 /// - `--render-sound DIR`: every sound effect as a WAV, with a summary printed.
+/// - `--render-game out.png`: Bin Run as a strip of frames (see `GameRender`).
 /// - `--render-replies out.png`: his bubble with 1, 2 and 3 replies, at the narrowest street (940 pt
 ///   window, chat open) and wide, day and night, light and dark, short and long labels.
 @MainActor
@@ -27,11 +28,13 @@ enum CharacterRender {
         }
         if let url = path("--render-sound") { renderSound(to: url); return true }
         if let url = path("--render-cg-street") { cgStreet(to: url); return true }
+        if args.contains("--bench-game") { GameRender.bench(); return true }
+        if args.contains("--print-game-sprites") { GameRender.printSprites(); return true }
         let renders: [(String, (URL) -> Void)] = [
             ("--render-staging", staging), ("--render-seasons", seasons), ("--render-life", life),
             ("--render-lorry", lorry), ("--render-onboarding", onboarding), ("--render-find", find),
             ("--render-shelf", shelf), ("--render-about", about), ("--render-icon-sizes", iconSizes),
-            ("--render-replies", replies),
+            ("--render-replies", replies), ("--render-game", GameRender.strip),
         ]
         for (flag, render) in renders {
             if let url = path(flag) { render(url); return true }
@@ -52,6 +55,27 @@ enum CharacterRender {
                             CrabView(mood: mood, still: true).frame(width: 208, height: 160)
                             Text(String(describing: mood)).font(.system(size: 18, design: .monospaced)).foregroundStyle(.white)
                         }
+                    }
+                }
+            }
+            // Bin Run: running (both steps), jumping, falling, ducking, and on his back after a bump.
+            HStack(spacing: 12) {
+                let poses: [(PixelCrab.Pose, Int, Bool, String)] = [(.run, 0, false, "run 1"), (.run, 1, false, "run 2"),
+                                                                    (.run, 0, true, "landing"), (.jump, 0, false, "jump"),
+                                                                    (.fall, 0, false, "fall"), (.duck, 0, false, "duck"),
+                                                                    (.tumble, 0, false, "tumble")]
+                ForEach(Array(poses.enumerated()), id: \.offset) { _, p in
+                    VStack {
+                        Canvas { ctx, _ in
+                            var crab = PixelCrab(t: 0.4, mood: .idle, frozen: true)
+                            crab.pose = p.0
+                            crab.runFrame = p.1
+                            crab.squash = p.2
+                            crab.outlined = true
+                            crab.draw(in: &ctx, cell: 6, origin: CGPoint(x: 12, y: 30))
+                        }
+                        .frame(width: 168, height: 140)
+                        Text(p.3).font(.system(size: 18, design: .monospaced)).foregroundStyle(.white)
                     }
                 }
             }
@@ -388,6 +412,8 @@ enum CharacterRender {
             haul([300_000_000], day(9, 3)), haul([6 * gb, 2 * gb], day(9, 10), .binDay),
             haul([3 * gb, 3 * gb], day(10, 1), bin: "xcode"), haul(Array(repeating: 20_000_000, count: 140), day(10, 8, 1)),
         ], restorable: [], events: [HaulEvent(kind: .skipEmptied, date: day(10, 9), bytes: 4 * gb)])
+        // And a few runs of the game (in memory only).
+        some.settings.character.binRun = BinRunRecord(best: 2350, runs: 12, runnerDate: day(10, 12), faceplantDate: day(10, 11))
         func panel(_ app: AppModel) -> some View {
             ShelfView().environment(app.model)
                 .background(Color(nsColor: .windowBackgroundColor))

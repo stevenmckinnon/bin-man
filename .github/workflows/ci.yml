@@ -31,7 +31,7 @@ jobs:
       - name: Offscreen renders
         run: |
           mkdir -p renders
-          for r in street moods kerb chat settings menubar; do .build/debug/BinMan --render-$r renders/$r.png; done
+          for r in street moods kerb chat settings menubar game; do .build/debug/BinMan --render-$r renders/$r.png; done
       - name: Offscreen renders (installer background)
         run: .build/debug/BinMan --render-dmg-background renders/dmg-background.png
       - name: App bundle

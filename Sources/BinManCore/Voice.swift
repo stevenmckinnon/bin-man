@@ -1002,6 +1002,72 @@ public enum Voice {
         }
     }
 
+    // MARK: Bin Run (the street as a game)
+
+    /// Everything he says about the game. Kept out of menus and notes on purpose: it's his secret.
+    public enum Game {
+        /// Starting a run.
+        public static var start: String {
+            say(["Right. Twenty years of dodging bins. Watch this.",
+                 "Hold my clipboard. I've been practising.",
+                 "Stand back. Bin day reflexes, these.",
+                 "Gloves on, laces tied. Well, I've no laces. Let's go.",
+                 "Bins in the road? Leave it to me.",
+                 "One lap of the street. How hard can it be?"])
+        }
+
+        /// A scan found nothing: once a session, a nudge towards the game.
+        public static var hint: String {
+            say(["Nothing to bin. Press space if you're bored.",
+                 "Spotless. Press space if you fancy a run.",
+                 "Not a crumb. Bored? Press space."])
+        }
+
+        /// Not now: the lorry's out (a collection, a put-back or the skip being emptied).
+        public static var refusedBusy: String {
+            say(["Not while the lorry's out. Work first, games after.",
+                 "Busy, sorry. Real bins first.",
+                 "Hang on, I'm on the clock. After this."])
+        }
+
+        /// Not now: he's still introducing himself.
+        public static var refusedWelcome: String {
+            say(["Let's get introduced first. Games after."])
+        }
+
+        /// Not now: a question's waiting for an answer.
+        public static var refusedQuestion: String {
+            say(["Answer the question first. Then we'll play.",
+                 "One thing at a time. That question's waiting."])
+        }
+
+        /// The end of a run, depending how it went. `score` is already worded ("1.24 GB").
+        public static func over(_ verdict: BinRunRecord.Verdict, score: String) -> String {
+            switch verdict {
+            case .faceplant:
+                return say(["The very first bin. Twenty years, and the very first bin.",
+                            "Straight into it. Don't tell head office.",
+                            "That bin wasn't there yesterday. I'm sure of it.",
+                            "Ow. Right on the lid. Again?"])
+            case .dreadful:
+                return say(["\(score). The bins are winning.",
+                            "Ow. \(score). That one came out of nowhere.",
+                            "\(score). My shell's had worse. Not much worse.",
+                            "\(score). Warm-up lap, that. Doesn't count."])
+            case .decent:
+                return say(["\(score). Not bad for a crab with a bad back.",
+                            "\(score) hauled. The seagulls are taking notes.",
+                            "\(score). Proper effort, that.",
+                            "\(score). I'll feel that in my legs tomorrow. All ten of them."])
+            case .newBest:
+                return say(["\(score)! New best. I'm framing that.",
+                            "\(score). Best I've ever done. Don't tell the lorry.",
+                            "\(score)! Personal best. Twenty years in the making.",
+                            "New record: \(score). Somebody fetch a rosette."])
+            }
+        }
+    }
+
     // MARK: Bin day
 
     /// A notification: a short plain title and his line underneath.

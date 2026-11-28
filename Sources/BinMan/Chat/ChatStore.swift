@@ -322,7 +322,7 @@ final class ChatStore {
     /// looks there, else "Dropped on Bin Man"), with this proposal as their origin. Every item is
     /// checked again by `KerbStore` (policy, keep list, Trash). Uses the sizes the tool measured.
     func putOnKerb(_ proposalID: String, ticked: Set<String>? = nil) {
-        guard let block = proposalBlock(proposalID), block.status == .proposed else { return }
+        guard let block = proposalBlock(proposalID), block.status == .proposed, !model.game.isUp else { return }
         let chosen = ticked ?? block.ticked
         var added: [String] = [], addedBytes: Int64 = 0
         var notes = block.notes

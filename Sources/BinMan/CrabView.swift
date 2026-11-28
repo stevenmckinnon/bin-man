@@ -88,6 +88,26 @@ struct PixelCrab {
     var facing = 0
     /// Reaching up with the claw on this side (-1 left, 1 right) to hold a bin.
     var reach = 0
+    /// Bin Run poses. They override the mood's body language.
+    var pose: Pose = .normal
+    /// Which step of the run he's on (it follows the distance, so faster running is faster legs).
+    var runFrame = 0
+    /// Just landed: squashed down a row.
+    var squash = false
+
+    enum Pose: Equatable, CaseIterable {
+        case normal
+        /// Running in place, legs going, fists pumping.
+        case run
+        /// Going up: claws in the air, legs tucked.
+        case jump
+        /// Coming down: claws out for balance.
+        case fall
+        /// Flat to the ground, eyes down on the shell.
+        case duck
+        /// Ran into something: on his back, legs in the air, seeing stars.
+        case tumble
+    }
 
     /// Colour layers, painted in this order.
     enum Tone: CaseIterable {
@@ -130,6 +150,13 @@ struct PixelCrab {
     }
 
     var dy: Int {
+        switch pose {
+        case .run: return squash ? 1 : (runFrame % 2 == 0 ? 0 : -1)
+        case .jump, .fall, .tumble: return 0
+        case .duck: return 3
+        case .normal: break
+        }
+        if squash { return 1 }
         if frozen { return 0 }
         switch mood {
         case .happy: return [0, -1, -3, -4, -3, -1, 0, 0][Int(t * 10) % 8]
@@ -150,23 +177,44 @@ struct PixelCrab {
         // Each pixel block is filled on its own: one combined path per colour can mis-fill
         // the gaps between far-apart blocks when antialiasing is off.
         var blocks: [Tone: [CGRect]] = [:]
+        // On his back (a tumble), everything but the shadow is drawn upside down.
+        let flipped = pose == .tumble
         func px(_ x: Int, _ y: Int, _ w: Int = 1, _ h: Int = 1, _ tone: Tone) {
             guard w > 0, h > 0 else { return }
+            let row = flipped && tone != .shadow ? Self.rows - 1 - y - (h - 1) : y
             blocks[tone, default: []].append(CGRect(
-                x: origin.x + Double(x) * cell, y: origin.y + Double(y) * cell,
+                x: origin.x + Double(x) * cell, y: origin.y + Double(row) * cell,
                 width: Double(w) * cell, height: Double(h) * cell))
         }
 
         let dx = dx, dy = dy
 
-        // Shadow, shrinking while he's in the air.
+        // Shadow, shrinking while he's in the air. In the game the shadow is drawn on the road.
         let shrink = dy < -1 ? 2 : 0
-        px(6 + dx + shrink, 15, 12 - shrink * 2, 1, .shadow)
+        if pose == .normal { px(6 + dx + shrink, 15, 12 - shrink * 2, 1, .shadow) }
 
         // Legs: three a side, alternating while he scuttles.
         let bodyBottom = 12 + dy
-        let airborne = dy < -1
+        let airborne = dy < -1 || pose == .jump || pose == .fall
         for (i, x) in [6, 8, 10, 13, 15, 17].enumerated() {
+            switch pose {
+            case .duck:
+                // Splayed out flat either side.
+                px(i < 3 ? x - 1 - (2 - i) : x + 1 + (i - 3), 15, 2, 1, .shade)
+                continue
+            case .tumble:
+                // Kicking at the sky.
+                let kick = frozen ? 0 : (i + f8) % 2
+                px(x + dx, bodyBottom + 1, 1, 2 + kick, .shade)
+                continue
+            case .run:
+                // A proper stride: legs reach forward and back in turn.
+                let stride = (i + runFrame) % 2
+                px(x + dx + (stride == 0 ? 1 : 0), bodyBottom + 1, 1, max(1, 14 - bodyBottom - stride), .shade)
+                continue
+            default:
+                break
+            }
             var length = airborne ? 2 : 14 - bodyBottom
             if mood == .scanning || walking, (i + f8) % 2 == 0 { length -= 1 }
             px(x + dx, bodyBottom + 1, 1, length, .shade)
@@ -189,7 +237,14 @@ struct PixelCrab {
 
         drawMouth(dx: dx, dy: dy, px: px)
 
-        switch mood {
+        if pose == .tumble {
+            // Stars going round above him (rows past the bottom, which the flip puts up top).
+            let turn = frozen ? 0 : f4 % 4
+            let spots = [(4, 16), (11, 17), (19, 16), (11, 15)]
+            for (k, (x, y)) in spots.enumerated() where k != turn { px(x, y, 1, 1, .sparkle) }
+        }
+        let moodProps = pose == .normal
+        switch moodProps ? mood : .idle {
         case .thinking:
             for i in 0..<(Int(t * 3) % 4) { px(19 + i * 2, 1 + dy, 1, 1, .dots) }
         case .happy:
@@ -344,8 +399,32 @@ struct PixelCrab {
             top = side == 1 ? 0 : 4
             open = side == 0
         }
+        switch pose {
+        case .normal: break
+        case .run:
+            // Fists pumping, one up as the other comes down.
+            top = 4 + (runFrame + side) % 2
+            open = false
+            shift = 0
+        case .jump:
+            top = 1
+            open = true
+            shift = -1
+        case .fall:
+            top = 3
+            open = true
+            shift = -1
+        case .duck:
+            top = 7
+            open = false
+            shift = -1
+        case .tumble:
+            top = 4
+            open = true
+            shift = 0
+        }
         // Reaching for a bin: that claw goes up and out, arm and all.
-        let reaching = reach != 0 && (reach < 0 ? side == 0 : side == 1)
+        let reaching = pose == .normal && reach != 0 && (reach < 0 ? side == 0 : side == 1)
         if reaching {
             top = -3
             open = false
@@ -374,6 +453,10 @@ struct PixelCrab {
     }
 
     private func drawStalksAndEyes(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
+        if pose != .normal {
+            drawGameEyes(dx: dx, dy: dy, px: px)
+            return
+        }
         let droop = (mood == .worried || mood == .sleeping || mood == .sheepish) ? 1 : 0
         let sway = (mood == .idle && !frozen) ? [0, 0, 1, 0, 0, -1][Int(t * 1.2) % 6] : 0
         let eyeY = 1 + dy + droop
@@ -440,8 +523,55 @@ struct PixelCrab {
         }
     }
 
+    /// Eyes for the game: always on the job, looking where he's going.
+    private func drawGameEyes(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
+        // Ducking, the stalks fold away and the eyes sit right on the shell.
+        let eyeY = pose == .duck ? 3 + dy : 1 + dy
+        let eyeX = [7 + dx, 14 + dx]
+        if pose != .duck {
+            for x in eyeX { px(x + 1, eyeY + 3, 1, 6 - (eyeY + 3 - dy), .shade) }
+        }
+        if pose == .tumble {
+            // Seeing stars: an x for each eye.
+            for x in eyeX {
+                px(x, eyeY, 3, 3, .white)
+                px(x, eyeY, 1, 1, .ink); px(x + 2, eyeY, 1, 1, .ink); px(x + 1, eyeY + 1, 1, 1, .ink)
+                px(x, eyeY + 2, 1, 1, .ink); px(x + 2, eyeY + 2, 1, 1, .ink)
+            }
+            return
+        }
+        let look: (x: Int, y: Int) = switch pose {
+        case .jump: (1, -1)
+        case .fall: (1, 1)
+        case .duck: (1, 0)
+        default: (1, 0)
+        }
+        for x in eyeX {
+            px(x, eyeY, 3, 3, .white)
+            px(x + 1 + look.x, eyeY + 1 + look.y, 1, 1, .ink)
+        }
+        // Determined brows while he runs.
+        if pose == .run || pose == .duck {
+            px(eyeX[0], eyeY - 1, 2, 1, .ink); px(eyeX[1] + 1, eyeY - 1, 2, 1, .ink)
+        }
+    }
+
     private func drawMouth(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
         let y = 7 + dy
+        switch pose {
+        case .jump:
+            // "Whee."
+            px(11 + dx, y, 2, 2, .ink)
+            return
+        case .fall, .run, .duck:
+            px(10 + dx, y, 4, 1, .ink)
+            return
+        case .tumble:
+            px(10 + dx, y + 1, 1, 1, .ink); px(11 + dx, y, 2, 1, .ink); px(13 + dx, y + 1, 1, 1, .ink)
+            return
+        case .normal:
+            break
+        }
         switch mood {
         case .happy:
             px(10 + dx, y, 4, 1, .ink); px(11 + dx, y + 1, 2, 1, .blush)

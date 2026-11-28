@@ -59,7 +59,7 @@ private struct ReplyLabel: View {
 
 /// Paper, ink and pixels. Hover warms the paper, a press darkens it and drops the label a pixel,
 /// keyboard focus adds a hi-vis ring.
-private struct PixelReplyStyle: ButtonStyle {
+struct PixelReplyStyle: ButtonStyle {
     let border: Double
 
     func makeBody(configuration: Configuration) -> some View {
@@ -142,8 +142,18 @@ final class StreetKeyTarget {
 }
 
 final class StreetKeyView: NSView {
-    enum Key { case reply(Int), escape }
+    enum Key {
+        case reply(Int), escape
+        /// Space: starts Bin Run while he's dropping his hint.
+        case space
+        /// "run", typed on the street.
+        case secret
+    }
     var handle: ((Key) -> Bool)?
+    /// The last few letters typed on the street, for the secret word.
+    private var typed = ""
+    private var lastTyped = 0.0
+    static let secret = "run"
 
     override var acceptsFirstResponder: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -153,6 +163,19 @@ final class StreetKeyView: NSView {
         if plain, event.keyCode == 53, handle?(.escape) == true { return }
         if plain, let c = event.charactersIgnoringModifiers, let n = Int(c), (1...Dialogue.maxReplies).contains(n),
            handle?(.reply(n - 1)) == true { return }
+        if plain, event.keyCode == 49, !event.isARepeat, handle?(.space) == true { return }
+        if plain, let c = event.charactersIgnoringModifiers?.lowercased(), c.count == 1, let ch = c.first, ch.isLetter {
+            // Letters on the street do nothing (no beep), except spell the secret.
+            let now = event.timestamp
+            if now - lastTyped > 1.5 { typed = "" }
+            lastTyped = now
+            typed = String((typed + c).suffix(Self.secret.count))
+            if typed == Self.secret {
+                typed = ""
+                _ = handle?(.secret)
+            }
+            return
+        }
         super.keyDown(with: event)
     }
 }
