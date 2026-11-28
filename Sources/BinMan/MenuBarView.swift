@@ -7,6 +7,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(AppModel.self) private var app
     @Environment(BinManModel.self) private var model
+    @Environment(MemoryStore.self) private var memory
     @State private var confirming = false
     @State private var dropTargeted = false
 
@@ -45,6 +46,7 @@ struct MenuBarView: View {
                     }
                 }
                 row("Last haul", lastHaul)
+                MemoryGlanceRows()
             }
             .font(.callout)
             .monospacedDigit()
@@ -122,6 +124,9 @@ struct MenuBarView: View {
         }
         .background(ActionBridge())
         .onChange(of: model.kerb.kerb.isEmpty) { if model.kerb.kerb.isEmpty { confirming = false } }
+        // Counted only while it's showing: the glance is the other place memory is looked at.
+        .onAppear { memory.glanceOpen = true }
+        .onDisappear { memory.glanceOpen = false }
     }
 
     private func row(_ label: String, _ value: String) -> some View {

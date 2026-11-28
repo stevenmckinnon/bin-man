@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(BinManModel.self) private var model
     @Environment(AppModel.self) private var app
     @Environment(ChatStore.self) private var chat
+    @Environment(MemoryStore.self) private var memory
     @State private var confirmCollect = false
     @State private var confirmEmptyTrash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -47,8 +48,14 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.welcomeStep)
                 Divider()
                 Group {
-                    DetailView(confirmEmptyTrash: $confirmEmptyTrash)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The Memory panel takes the bin list's place; it isn't a bin.
+                    if memory.panelOpen {
+                        MemoryPanel()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        DetailView(confirmEmptyTrash: $confirmEmptyTrash)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                     KerbBar(confirm: $confirmCollect)
                 }
                 .disabled(gameUp)
@@ -60,8 +67,13 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if let disk = model.disk {
-                    DiskGauge(disk: disk)
+                HStack(spacing: 10) {
+                    if let disk = model.disk {
+                        DiskGauge(disk: disk)
+                    }
+                    if app.settings.memory.showGauge {
+                        MemoryGauge()
+                    }
                 }
             }
             ToolbarItemGroup {
@@ -113,6 +125,8 @@ struct ContentView: View {
         .onChange(of: model.collectRequested) {
             if !model.kerb.kerb.isEmpty, !model.isBinning, !model.game.isUp { confirmCollect = true }
         }
+        // Picking a bin (on the street or by its label) goes back to the bins.
+        .onChange(of: model.selectedCategoryID) { memory.panelOpen = false }
         // The game won't start over one of these questions.
         .onChange(of: confirmCollect || confirmEmptyTrash) { _, open in model.confirmationOpen = open }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

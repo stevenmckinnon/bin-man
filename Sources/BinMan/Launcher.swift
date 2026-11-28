@@ -26,6 +26,10 @@ enum Launcher {
         if let i = args.firstIndex(of: "--chat-probe") {
             exit(ChatProbe.run(arguments: Array(args[(i + 1)...])))
         }
+        // `BinMan --memory-probe`: the real memory census on this Mac, read-only, as a table.
+        if args.contains("--memory-probe") {
+            exit(MainActor.assumeIsolated { MemoryProbe.run() })
+        }
         // `--ui-smoke DIR` drives the real app from inside and must never see the real records.
         if let i = args.firstIndex(of: "--ui-smoke") {
             guard i + 1 < args.count else {

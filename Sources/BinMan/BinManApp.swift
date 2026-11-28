@@ -85,6 +85,12 @@ struct BinManApp: App {
             DevRender.settings(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
+        // `BinMan --render-memory out.png`: the Memory panel in each pressure state, light and dark,
+        // at the narrowest window, plus the glance's line and the toolbar gauge (a pretend Mac).
+        if let i = args.firstIndex(of: "--render-memory"), i + 1 < args.count {
+            MemoryRender.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
         if let i = args.firstIndex(of: "--render-menubar"), i + 1 < args.count {
             DevRender.menuBar(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
@@ -123,6 +129,7 @@ struct BinManApp: App {
                 .environment(app.settings)
                 .environment(app.chat)
                 .environment(app.notifier)
+                .environment(app.memory)
                 .frame(minWidth: 940, minHeight: 660)
                 .defaultAppStorage(AppPaths.defaults)
         }
@@ -157,6 +164,7 @@ struct BinManApp: App {
             MenuBarView()
                 .environment(app)
                 .environment(app.model)
+                .environment(app.memory)
         } label: {
             MenuBarLabel()
                 .environment(app)

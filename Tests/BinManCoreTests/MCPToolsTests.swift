@@ -501,7 +501,8 @@ extension MCPTools.Outcome {
 
     @Test func everyToolHasAnObjectSchemaAndADescription() {
         #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
-                                                    "find_dev_leftovers", "find_app_leftovers", "propose_cleanup"])
+                                                    "find_dev_leftovers", "find_app_leftovers", "memory_overview",
+                                                    "propose_cleanup"])
         for d in MCPTools.definitions {
             #expect(d.inputSchema["type"] == "object", "\(d.name)")
             #expect(d.description.count > 80, "\(d.name)")

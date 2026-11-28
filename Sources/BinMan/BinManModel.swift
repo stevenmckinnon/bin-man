@@ -989,6 +989,16 @@ final class BinManModel {
     /// Bin day with things out, and he's been asked to wait (the scheduler's line).
     func offerBinDay() { offer(.binDayToday) }
 
+    /// Memory turned tight while the window's open: one line, "Show me" / "Not now". Never over a
+    /// find, the game or a collection; the episode rules (`MemoryEpisodes`) keep it to one.
+    func sayMemoryLine(_ line: String) {
+        guard !game.isUp, !isBinning, find == nil else { return }
+        touch()
+        act(.glancing, for: 1.2)
+        speech = line
+        offer(.memoryTight)
+    }
+
     /// Shows `options` once `line` has finished typing (at once with Reduce Motion); they go when he
     /// says something else, when one's picked, or after a while.
     private func present(_ options: [Reply], for line: String) {
@@ -1068,7 +1078,7 @@ final class BinManModel {
         case .putBackLast:
             guard let haul = kerb.latestHaul else { return }
             Task { await putBack(haul.id) }
-        case .ask, .openSettings:
+        case .ask, .openSettings, .showMemory:
             act(.clipboard, for: 1.2)
             performAppAction?(action)
         case .openShelf:

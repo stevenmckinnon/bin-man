@@ -39,6 +39,7 @@ enum DevRender {
             VStack(alignment: .leading, spacing: 16) {
                 tab("Keep list", KeepListSettings())
                 tab("General", GeneralSettingsView().frame(height: 640))
+                tab("Memory", MemorySettingsView().frame(height: 380))
             }
             tab("Scanning", ScanningSettings().frame(height: 820))
         }
@@ -61,6 +62,7 @@ enum DevRender {
             MenuBarView()
                 .environment(app)
                 .environment(app.model)
+                .environment(app.memory)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }

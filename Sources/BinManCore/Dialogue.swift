@@ -26,6 +26,8 @@ public enum ReplyAction: Hashable, Sendable {
     case dismiss
     /// The game (his secret). Offered rarely, in the chat menu.
     case playGame
+    /// Opens the Memory panel. Quits nothing: quitting is always the user's own click on an app.
+    case showMemory
 }
 
 /// A question for head office: what's sent, and what the transcript shows.
@@ -107,6 +109,8 @@ public enum DialogueEvent: Hashable, Sendable {
     case poked
     /// Nothing's happened for a while.
     case idle
+    /// Memory pressure turned tight while the window was open (once an episode: `MemoryEpisodes`).
+    case memoryTight
 
     /// For "offer this kind at most once a session".
     public var kind: String {
@@ -119,6 +123,7 @@ public enum DialogueEvent: Hashable, Sendable {
         case .putBack: "putback"
         case .poked: "poked"
         case .idle: "idle"
+        case .memoryTight: "memory"
         }
     }
 }
@@ -230,6 +235,9 @@ public enum Dialogue {
         switch event {
         case .poked, .bigBin, .collected, .putBack:
             return true
+        case .memoryTight:
+            // How often is decided by the pressure episode, not here: at most once an episode.
+            return true
         case .scanFinished:
             // Every look round you asked for, but not twice inside a couple of minutes.
             guard let last = session.lastOffered else { return true }
@@ -301,6 +309,10 @@ public enum Dialogue {
             out.append(Reply("todo", "Anything need doing?", next: .anythingToDo))
             out.append(notNow(s, "Sorry, carry on"))
 
+        case .memoryTight:
+            out.append(Reply("showMemory", "Show me", action: .showMemory))
+            out.append(notNow(s, "Not now"))
+
         case .idle:
             out.append(Reply("chat", "Go on then", next: .chatMenu))
             out.append(Reply(Reply.notNowID, "Not now", action: .dismiss))
@@ -362,6 +374,7 @@ public enum Dialogue {
         case .rescan: return !s.busy
         case .showBiggestBin: return s.biggestBin != nil
         case .playGame: return !s.busy && s.gameAvailable
+        case .showMemory: return true
         }
     }
 

@@ -223,6 +223,7 @@ final class UISmoke {
         await shelfAndAbout()
         await settingsWindow()
         await menuBar()
+        await memoryPanel()
         await keyboard()
         await accessibilityAudit()
         await appearances()
@@ -1092,7 +1093,7 @@ final class UISmoke {
         guard let settingsWin = SmokeKit.settingsWindow else { return }
         settingsWin.makeKeyAndOrderFront(nil)
         let s = app.settings
-        for tab in [SettingsTab.binDay, .keepList, .scanning, .headOffice, .general] {
+        for tab in [SettingsTab.binDay, .keepList, .scanning, .headOffice, .memory, .general] {
             s.tab = tab
             await SmokeKit.sleep(0.6)
             snap("settings-\(tab.rawValue)", settingsWin)
@@ -1190,7 +1191,7 @@ final class UISmoke {
             // AppKit won't take a synthetic click on the status item (it isn't one of the app's own
             // windows' views), so the same view goes in a window of ours, with the real model.
             note("  (status item click not deliverable; hosting the glance in a test window)")
-            let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model)
+            let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(app.memory)
                 .defaultAppStorage(AppPaths.defaults))
             let panel = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 320, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
             panel.title = "Glance (test)"
@@ -1216,6 +1217,190 @@ final class UISmoke {
         await click("Cancel", role: .button, in: glance)
         check(!hasText("Move to Trash", in: glance), "Cancel backs out")
         glance.close()
+    }
+
+    // MARK: Memory
+
+    /// The Memory panel on a pretend Mac with a pretend terminator: nothing real is read or quit.
+    private func memoryPanel() async {
+        let memory = app.memory
+        guard let world = app.memoryFixture, let fake = memory.sources.terminator as? FakeTerminator else {
+            check(false, "the smoke run uses the fixture census and the fake terminator")
+            return
+        }
+        step("memory: fixture and fake terminator; quiet while pressure is normal")
+        check(memory.sources.terminatorKind.hasPrefix("fake"), "the terminator is the fake one (\(memory.sources.terminatorKind))")
+        if app.welcomeStep != nil { app.finishWelcome() }
+        model.resetRepliesForSmoke()
+        memory.resetEpisodesForSmoke()
+        model.speech = "Smoke: before memory"
+        memory.simulate(.normal)
+        await SmokeKit.sleep(0.5)
+        check(model.speech == "Smoke: before memory" && model.replyPlan.isEmpty, "normal pressure: nothing said on the street")
+        check(node("Memory pressure, Normal", role: .button) != nil, "the toolbar gauge shows Normal")
+
+        step("memory: open the panel from the toolbar gauge")
+        await click("Memory pressure, Normal", role: .button)
+        await SmokeKit.wait(3) { memory.panelOpen && !memory.rows.isEmpty }
+        check(memory.panelOpen, "the gauge opens the panel")
+        let names = memory.rows.map(\.name)
+        check(names.first == "Google Chrome" && names.contains("Slack") && names.contains("Xcode"), "the list renders, biggest first (\(names))")
+        check(!names.contains("Finder") && !names.contains("Bin Man"), "Finder and Bin Man are never listed")
+        check(memory.rows.first?.helpers == 40, "Chrome's 40 helpers are one row")
+        check(memory.census.background > 0 && hasText("macOS and background items"), "the quiet background line is there")
+        check(node("Quit Google Chrome", role: .button) != nil, "each row has its Quit button")
+        snap("memory-panel-normal")
+
+        // What the panel costs while it's open (the 3 s census clock and redraws) and once it's closed.
+        await measureCPU("memory panel open", seconds: 9)
+        memory.panelOpen = false
+        await SmokeKit.sleep(1)
+        await measureCPU("memory panel closed", seconds: 9)
+        note("  censuses taken so far: \(memory.censusCount), last \(String(format: "%.2f", memory.lastCensusSeconds * 1000)) ms")
+        memory.panelOpen = true
+        await SmokeKit.sleep(1)
+
+        step("memory: rows update in place")
+        let before = memory.rows.map(\.id)
+        let xcodeBefore = memory.rows.first { $0.pid == 503 }?.footprint ?? 0
+        world.grow(503, by: 300 << 20)
+        await memory.refresh()
+        await SmokeKit.sleep(0.3)
+        check(memory.rows.first { $0.pid == 503 }?.footprint == xcodeBefore + (300 << 20), "Xcode's total moved")
+        check(memory.rows.map(\.id) == before, "and nothing jumped")
+
+        step("memory: Quit asks the right app, and only that one")
+        await click("Quit Preview", role: .button)
+        await SmokeKit.wait(4) { !memory.rows.contains { $0.pid == 504 } }
+        check(fake.log.map { "\($0.kind) \($0.pid)" } == ["quit 504"], "the terminator was asked to quit Preview only (\(fake.log.map { "\($0.kind) \($0.pid)" }))")
+        check(!memory.rows.contains { $0.pid == 504 }, "Preview's row is gone")
+        check(model.speech.contains("Preview"), "he says so (\(model.speech))")
+        snap("memory-quit-worked")
+
+        step("memory: an app asking to save, then Force Quit only through its confirmation")
+        check(node("Force quit Slack", role: .button) == nil, "no Force Quit before a polite quit")
+        await click("Quit Slack", role: .button)
+        await SmokeKit.wait(4) { memory.quits[memory.rows.first { $0.pid == 502 }?.id ?? ""] == .stillRunning }
+        check(memory.rows.contains { $0.pid == 502 }, "Slack is still open")
+        check(hasText("may be asking you to save"), "the row says it may be asking to save")
+        check(!fake.log.contains { $0.kind == "force" }, "nothing forced yet")
+        snap("memory-asking-to-save")
+        await click("Force quit Slack", role: .button)
+        await SmokeKit.wait(3) { self.window.attachedSheet != nil }
+        check(window.attachedSheet != nil, "Force Quit asks first")
+        snap("memory-force-confirm")
+        if let sheet = window.attachedSheet {
+            check(hasText("anything you haven't saved", in: sheet) || hasText("haven't saved"), "in plain words about unsaved work")
+            await click("Cancel", role: .button, in: sheet)
+        }
+        await SmokeKit.sleep(0.4)
+        check(!fake.log.contains { $0.kind == "force" } && memory.rows.contains { $0.pid == 502 }, "Cancel forces nothing")
+        await click("Force quit Slack", role: .button)
+        await SmokeKit.wait(3) { self.window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { await click("Force Quit", role: .button, in: sheet) }
+        await SmokeKit.wait(4) { !memory.rows.contains { $0.pid == 502 } }
+        check(fake.log.last.map { "\($0.kind) \($0.pid)" } == "force 502", "confirmed: Slack is forced, and only Slack")
+        check(fake.log.filter { $0.kind == "force" }.count == 1, "one force quit in all")
+
+        step("memory: a refused quit")
+        await SmokeKit.sleep(0.8) // let the list settle after Slack's row went
+        await click("Quit Notes", role: .button)
+        await SmokeKit.wait(6) { memory.quits[memory.rows.first { $0.pid == 505 }?.id ?? ""] == .refused }
+        check(memory.quits[memory.rows.first { $0.pid == 505 }?.id ?? ""] == .refused, "Notes refused: the row says so")
+        check(node("Force quit Notes", role: .button) == nil, "and no Force Quit for a refusal")
+        snap("memory-refused")
+
+        step("memory: back to the bins, and from the menu bar glance")
+        await click("Back to the bins", role: .button)
+        check(!memory.panelOpen, "Back to the bins closes it")
+        let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(memory)
+            .defaultAppStorage(AppPaths.defaults))
+        let panel = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 320, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        panel.makeKeyAndOrderFront(nil)
+        await SmokeKit.sleep(0.6)
+        check(memory.glanceOpen, "the glance counts as looking")
+        check(hasText("Memory", in: panel), "the glance has its memory line")
+        snap("memory-glance", panel)
+        dump(panel, "memory-glance")
+        await click("Show what's using memory", in: panel)
+        await SmokeKit.sleep(0.5)
+        check(memory.panelOpen, "Details… in the glance opens the panel")
+        panel.close()
+        await SmokeKit.sleep(0.3)
+        if let bin = model.results.first(where: { $0.id != model.selectedCategoryID })?.id { model.choose(bin) }
+        // (He has a word about a bin he's just opened, 0.6 s later; let him finish.)
+        await SmokeKit.sleep(1.5)
+        check(!memory.panelOpen, "picking a bin goes back to the bins")
+
+        step("memory: pressure turns tight with the window open: one line, with replies")
+        model.resetRepliesForSmoke()
+        memory.resetEpisodesForSmoke()
+        model.speech = "Smoke: quiet"
+        await SmokeKit.sleep(0.2)
+        memory.simulate(.warning)
+        await SmokeKit.sleep(0.3)
+        let lines = Lines.capturing { _ = Voice.Memory.streetLine(.warning) }.flatMap(\.options)
+        check(lines.contains(model.speech), "he says one memory line (\(model.speech))")
+        check(await waitForReplies(), "with replies")
+        check(model.replies.map(\.label) == ["Show me", "Not now"], "Show me / Not now (\(model.replies.map(\.label)))")
+        snap("memory-street-line")
+        await clickReply("Not now")
+        let afterNotNow = model.speech
+        memory.simulate(.critical)
+        await SmokeKit.sleep(0.5)
+        check(model.speech == afterNotNow && model.replyPlan.isEmpty, "worse in the same episode: no second line")
+        check(node("Memory pressure, Critical", role: .button) != nil, "the gauge says Critical")
+        memory.simulate(.normal)
+        memory.resetEpisodesForSmoke()
+        model.resetRepliesForSmoke()
+        memory.simulate(.warning)
+        await SmokeKit.sleep(0.3)
+        _ = await waitForReplies()
+        await clickReply("Show me")
+        await SmokeKit.sleep(0.5)
+        check(memory.panelOpen, "Show me opens the panel")
+        memory.panelOpen = false
+
+        step("memory: the Settings toggles")
+        let s = app.settings
+        await SmokeKit.key(",", code: 43, flags: .command, in: window)
+        _ = await SmokeKit.wait(3) { SmokeKit.settingsWindow != nil }
+        if let settingsWin = SmokeKit.settingsWindow {
+            settingsWin.makeKeyAndOrderFront(nil)
+            s.tab = .memory
+            await SmokeKit.sleep(0.6)
+            snap("settings-memory", settingsWin)
+            check(!s.memory.notifyCritical, "critical notifications are off by default")
+            await click("Show memory pressure in the toolbar", role: .checkBox, in: settingsWin, exact: false)
+            check(!s.memory.showGauge, "the gauge toggle switches it off")
+            await SmokeKit.sleep(0.4)
+            check(node("Memory pressure, Critical", role: .button) == nil && node("Memory pressure, Tight", role: .button) == nil,
+                  "and the gauge leaves the toolbar")
+            await click("Show memory pressure in the toolbar", role: .checkBox, in: settingsWin, exact: false)
+            check(s.memory.showGauge, "and back on")
+            await click("Notify me when memory is critical", role: .checkBox, in: settingsWin, exact: false)
+            check(s.memory.notifyCritical, "the notification toggle switches on")
+            await click("Notify me when memory is critical", role: .checkBox, in: settingsWin, exact: false)
+            await click("Mention it on the street", role: .checkBox, in: settingsWin, exact: false)
+            check(!s.memory.mentionOnStreet, "the street toggle switches off")
+            settingsWin.close()
+        } else {
+            check(false, "Settings opened")
+        }
+        window.makeKeyAndOrderFront(nil)
+        memory.simulate(.normal)
+        memory.resetEpisodesForSmoke()
+        model.speech = "Smoke: street off"
+        memory.simulate(.critical)
+        await SmokeKit.sleep(0.4)
+        check(model.speech == "Smoke: street off", "with it off, he says nothing on the street")
+        s.memory.mentionOnStreet = true
+        memory.simulate(.normal)
+        model.resetRepliesForSmoke()
+        check(fake.log.allSatisfy { [504, 502, 505].contains($0.pid) }, "the terminator only ever heard about the apps clicked")
     }
 
     private static func firstButton(in view: NSView) -> NSStatusBarButton? {

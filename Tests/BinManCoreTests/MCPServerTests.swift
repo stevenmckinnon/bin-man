@@ -60,7 +60,7 @@ import Testing
         #expect(initialize["serverInfo"]?["version"] == "9.9.9")
 
         let tools = try #require(replies[1]["result"]?["tools"]?.array)
-        #expect(tools.count == 7)
+        #expect(tools.count == 8)
         for tool in tools {
             #expect(tool["name"]?.string != nil)
             #expect(tool["description"]?.string != nil)

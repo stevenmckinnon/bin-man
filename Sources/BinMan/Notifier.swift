@@ -28,6 +28,8 @@ final class Notifier: NSObject {
         case result
         /// Anything else ("nothing out", "still here").
         case info
+        /// Memory turned critical (only if the user asked for it): opens the Memory panel.
+        case memory
     }
 
     /// What the user did with a notification.
@@ -74,6 +76,7 @@ final class Notifier: NSObject {
                 UNNotificationAction(identifier: Action.putBack, title: "Put it back", options: []),
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: Kind.info.rawValue, actions: [], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Kind.memory.rawValue, actions: [], intentIdentifiers: []),
         ])
         Task { await refresh() }
     }

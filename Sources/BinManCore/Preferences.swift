@@ -152,6 +152,34 @@ public struct CharacterState: Codable, Equatable, Sendable {
     }
 }
 
+/// The Memory panel and what he says about memory. He's quiet about it by default: the gauge is
+/// there to look at, a line on the street only when memory turns tight, and no notification at all
+/// unless asked for.
+public struct MemorySettings: Codable, Equatable, Sendable {
+    /// The pressure gauge in the toolbar.
+    public var showGauge: Bool
+    /// One line on the street when memory turns tight (at most once an episode).
+    public var mentionOnStreet: Bool
+    /// A notification when pressure turns critical (at most once an episode). Off by default.
+    public var notifyCritical: Bool
+
+    public init(showGauge: Bool = true, mentionOnStreet: Bool = true, notifyCritical: Bool = false) {
+        self.showGauge = showGauge
+        self.mentionOnStreet = mentionOnStreet
+        self.notifyCritical = notifyCritical
+    }
+
+    private enum Keys: String, CodingKey { case showGauge, mentionOnStreet, notifyCritical }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let d = MemorySettings()
+        func v(_ k: Keys, _ fallback: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)).flatMap { $0 } ?? fallback }
+        self.init(showGauge: v(.showGauge, d.showGauge), mentionOnStreet: v(.mentionOnStreet, d.mentionOnStreet),
+                  notifyCritical: v(.notifyCritical, d.notifyCritical))
+    }
+}
+
 /// Head office (the chat).
 public struct ChatSettings: Codable, Equatable, Sendable {
     public var model: HeadOfficeModel
@@ -188,6 +216,7 @@ public struct PreferencesStore: @unchecked Sendable {
         static let general = "general.settings"
         static let chat = "chat.settings"
         static let character = "character.state"
+        static let memory = "memory.settings"
     }
 
     public init(defaults: UserDefaults = AppPaths.defaults) {
@@ -217,6 +246,11 @@ public struct PreferencesStore: @unchecked Sendable {
     public var character: CharacterState {
         get { read(Key.character) ?? CharacterState() }
         nonmutating set { write(newValue, Key.character) }
+    }
+
+    public var memory: MemorySettings {
+        get { read(Key.memory) ?? MemorySettings() }
+        nonmutating set { write(newValue, Key.memory) }
     }
 
     public var binDayState: BinDayState {

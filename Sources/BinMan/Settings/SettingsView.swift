@@ -22,6 +22,9 @@ struct SettingsView: View {
             HeadOfficeSettings()
                 .tabItem { Label("Head office", systemImage: "antenna.radiowaves.left.and.right") }
                 .tag(SettingsTab.headOffice)
+            MemorySettingsView()
+                .tabItem { Label("Memory", systemImage: "memorychip") }
+                .tag(SettingsTab.memory)
             GeneralSettingsView()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
@@ -307,6 +310,39 @@ struct ScanningSettings: View {
                 Text("Bins")
             } footer: {
                 Text("Switched-off bins leave the street and aren't scanned. Anything already on the kerb from them stays there until you take it in.")
+                    .formFooter()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Memory
+
+/// Settings › Memory: the gauge, the street line and the critical notification. Quiet by default.
+struct MemorySettingsView: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Toggle(isOn: $settings.memory.showGauge) {
+                    Text("Show memory pressure in the toolbar")
+                    Text("A word and a colour beside free space. Click it to see which apps are using memory and quit any you've finished with.")
+                }
+                Toggle(isOn: $settings.memory.mentionOnStreet) {
+                    Text("Mention it on the street when memory's tight")
+                    Text("One line when macOS says memory is tight, at most once each time. Nothing while it's normal.")
+                }
+                Toggle(isOn: $settings.memory.notifyCritical) {
+                    Text("Notify me when memory is critical")
+                    Text("One notification when macOS is properly short of memory, not repeated while it lasts. Uses the same notification permission as bin day.")
+                }
+            } header: {
+                Text("Memory")
+            } footer: {
+                Text("Bin Man shows memory pressure, the same signal macOS and Activity Monitor use. Memory that looks full is normal: macOS keeps spare memory busy with cached files and hands it back when it's needed. The only real fix for tight memory is quitting apps you're not using, and Bin Man only ever does that when you click Quit.")
                     .formFooter()
             }
         }

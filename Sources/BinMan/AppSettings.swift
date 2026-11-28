@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 enum SettingsTab: String, Hashable {
-    case binDay, keepList, scanning, headOffice, general
+    case binDay, keepList, scanning, headOffice, memory, general
 }
 
 /// Every preference, live: each change is saved at once and anyone who cares is told, so nothing
@@ -40,6 +40,11 @@ final class AppSettings {
         didSet { if chat != oldValue { store?.chat = chat } }
     }
 
+    /// The Memory panel's settings.
+    var memory: MemorySettings {
+        didSet { if memory != oldValue { store?.memory = memory } }
+    }
+
     /// What he remembers about you (met yet, last visit, finds shown, trophies celebrated).
     var character: CharacterState {
         didSet { if character != oldValue { store?.character = character } }
@@ -68,6 +73,7 @@ final class AppSettings {
         general = store?.general ?? GeneralSettings()
         chat = store?.chat ?? ChatSettings()
         character = store?.character ?? CharacterState()
+        memory = store?.memory ?? MemorySettings()
     }
 
     func now() -> Date { Date().addingTimeInterval(nowOffset) }

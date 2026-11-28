@@ -130,6 +130,17 @@ public struct MCPTools: Sendable {
             """,
             inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
         Definition(
+            name: "memory_overview",
+            description: """
+            How the Mac is doing for memory (RAM), read-only. Memory pressure (normal, warning or critical: \
+            the system's own signal, the one Activity Monitor graphs), the breakdown (app memory, wired, \
+            compressed, cached files, free), swap in use, and the user's biggest open apps with their total \
+            size including helper processes, process count, how long they've been open, and a reason when one \
+            is worth a look. Cached files are memory macOS hands back the moment it's needed, not waste. \
+            Nothing can be quit through this or any tool: the user quits apps from Bin Man's Memory panel.
+            """,
+            inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
+        Definition(
             name: "propose_cleanup",
             description: """
             The only way to recommend binning things. Touches nothing on disk: Bin Man checks every path \
@@ -180,6 +191,7 @@ public struct MCPTools: Sendable {
         case "find_dev_leftovers": return findDevLeftovers(args)
         case "find_app_leftovers": return AppLeftovers(environment: environment).find()
         case "propose_cleanup": return proposeCleanup(args)
+        case "memory_overview": return memoryOverview()
         default: return nil
         }
     }
@@ -542,6 +554,70 @@ public struct MCPTools: Sendable {
             }
         }
         return newest
+    }
+
+    // MARK: memory_overview
+
+    /// Apps listed at most. The rest are summed in one line.
+    static let memoryAppLimit = 12
+
+    func memoryOverview() -> Outcome {
+        guard let look = environment.memory() else {
+            return Self.refusal("Bin Man couldn't read the memory figures on this Mac just now.", headline: "Couldn't read the memory")
+        }
+        let now = environment.now()
+        let b = look.reading.breakdown, level = look.reading.level
+        let advice = MemoryAdvice.make(level: level, census: look.census,
+                                       context: MemoryAdvice.Context(installed: b.physical, now: now))
+        func mem(_ bytes: Int64) -> JSONValue { .string(bytes.memoryString) }
+        let explained: String = switch level {
+        case .normal: "Normal: macOS has room. Big apps and full-looking memory are fine; there's nothing to do."
+        case .warning: "Warning: macOS is compressing memory to make room. Quitting an app the user isn't using would help."
+        case .critical: "Critical: macOS is short of room and swapping to disk. Quitting an app the user can spare is the fix."
+        }
+        let shown = look.census.apps.prefix(Self.memoryAppLimit)
+        let apps: [JSONValue] = shown.map { app in
+            var f: [String: JSONValue] = [
+                "name": .string(app.name), "size": mem(app.footprint), "bytes": .int(app.footprint),
+                "processes": .int(Int64(app.processCount)),
+            ]
+            if let open = MemoryFormat.openFor(app.launched, now: now) { f["open_for"] = .string(open) }
+            if let launched = app.launched { f["launched_iso"] = .string(ToolFormat.iso.string(from: launched)) }
+            if app.isActive { f["frontmost"] = true }
+            if app.kind == .menuBar { f["menu_bar_app"] = true }
+            if let reason = advice.reason(for: app.id) { f["worth_a_look"] = .string(MemoryFormat.reason(reason)) }
+            return .object(f)
+        }
+        let rest = look.census.apps.dropFirst(Self.memoryAppLimit)
+        var out: [String: JSONValue] = [
+            "pressure": .string(level.rawValue),
+            "pressure_explained": .string(explained),
+            "installed": mem(b.physical), "installed_bytes": .int(b.physical),
+            "breakdown": [
+                "app_memory": mem(b.app), "app_memory_bytes": .int(b.app),
+                "wired": mem(b.wired), "wired_bytes": .int(b.wired),
+                "compressed": mem(b.compressed), "compressed_bytes": .int(b.compressed),
+                "cached_files": mem(b.cachedFiles), "cached_files_bytes": .int(b.cachedFiles),
+                "free": mem(b.free), "free_bytes": .int(b.free),
+                "cached_files_note": "macOS hands cached files back the moment anything needs the room. Not waste, nothing to clear.",
+            ],
+            "swap_used": mem(b.swapUsed), "swap_used_bytes": .int(b.swapUsed),
+            "apps": .array(apps),
+            "background": [
+                "size": mem(look.census.background), "bytes": .int(look.census.background),
+                "processes": .int(Int64(look.census.backgroundProcesses)),
+                "note": "The user's processes that aren't part of a listed app: helpers, menu bar extras, macOS's own services running as the user, and Bin Man. Not offered for quitting.",
+            ],
+            "advice": .string(advice.nothingToDo ? "Nothing to do." : "Worth a look: " + advice.picks.map(\.name).joined(separator: ", ") + "."),
+            "note": "Read-only. Neither Bin Man nor head office can quit anything; the user quits apps from the Memory panel (the gauge in the toolbar). Never suggest purging or \"freeing\" memory.",
+        ]
+        if !rest.isEmpty {
+            out["more_apps"] = .string("\(rest.count) smaller app\(rest.count == 1 ? "" : "s"), \(rest.reduce(Int64(0)) { $0 + $1.footprint }.memoryString) in all")
+        }
+        var headline = "Checked the memory · pressure \(level.word.lowercased())"
+        if let top = look.census.apps.first { headline += " · biggest is \(top.name) (\(top.footprint.memoryString))" }
+        out["headline"] = .string(headline)
+        return Self.success(out)
     }
 
     // MARK: propose_cleanup

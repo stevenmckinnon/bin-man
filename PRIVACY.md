@@ -14,6 +14,7 @@ Bin Man is a Mac app that finds things you can safely bin. It works on your Mac,
 - **Scanning:** the names, sizes, modification dates and "date added" of items in the places its bins look: `~/Library/Caches`, `~/Library/Logs`, Xcode's folders in `~/Library/Developer`, package-manager caches (`~/.npm`, Homebrew, pip, Cargo, Gradle and others), `~/Downloads`, big old files in `~/Movies`, `~/Documents` and `~/Desktop`, Xcode archives and iPhone backups, and `~/.Trash`.
 - **Never looked into:** SSH and GPG keys, cloud credentials, your keychains, iCloud Drive and other synced storage, Mail, Messages, Calendars, Contacts, Safari and other browser profiles, password managers, Photos and Music libraries, and Bin Man's own records. These are refused in one place in the code (`PathPolicy`), for the scanner, the kerb, the Trash and head office alike.
 - **Things you drag onto him:** the name and size of what you dropped.
+- **Memory:** the system's memory pressure and totals, and, while the Memory panel or the menu bar glance is showing (or slowly while memory is tight), the names, icons, sizes in memory and launch times of the apps running in your account. This is read on your Mac from macOS's own process information, kept only in memory while the app runs, and never saved or sent anywhere, except to Claude if you ask head office about memory (below). Bin Man only asks an app to quit when you click Quit on it.
 
 macOS asks your permission before Bin Man reads Downloads, Documents or Desktop. Full Disk Access is optional; it lets Bin Man see the Trash and iPhone backups.
 
@@ -53,7 +54,8 @@ Head office runs your installed `claude` command in a restricted mode: its own t
    - the largest things under a folder;
    - old project build folders (`node_modules`, `.build`, `DerivedData`…) with their project's name and last activity;
    - leftovers of uninstalled apps: folder names in `~/Library` and the app or bundle id they seem to belong to;
-   - the disk overview and the last scan's per-bin totals.
+   - the disk overview and the last scan's per-bin totals;
+   - if you ask about memory: the memory pressure and totals, and the names, memory sizes, process counts and how long they've been open of the apps running in your account.
 5. **Proposals** Claude writes are checked and measured by Bin Man, and the result (paths, sizes, and why anything was turned down) goes back to Claude so it can tell you.
 
 What never goes: the contents of any file; anything inside the private places listed above; your keep list's paths; your preferences; anything at all when you don't use the chat.
@@ -62,8 +64,8 @@ Anthropic's handling of what is sent is covered by the terms and privacy policy 
 
 ## What Claude can and can't do
 
-Claude can only look (names, sizes, dates) and suggest. It cannot delete, move, open or change anything, and it cannot change Bin Man's settings, your keep list or the kerb. A suggestion becomes a card in the chat; nothing goes on the kerb until you tick it and press "Put on the kerb", and nothing goes to the Trash until you collect.
+Claude can only look (names, sizes, dates) and suggest. It cannot delete, move, open or change anything, it cannot quit apps, and it cannot change Bin Man's settings, your keep list or the kerb. A suggestion becomes a card in the chat; nothing goes on the kerb until you tick it and press "Put on the kerb", and nothing goes to the Trash until you collect.
 
 ## Notifications and login
 
-Bin day notifications are local notifications from your Mac; they go nowhere else. "Open at login" uses macOS's own login items. Both are off until you turn them on.
+Bin day notifications, and the optional critical-memory notification, are local notifications from your Mac; they go nowhere else. "Open at login" uses macOS's own login items. Both are off until you turn them on.

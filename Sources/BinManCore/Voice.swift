@@ -1206,6 +1206,7 @@ public enum Voice {
         case "find_dev_leftovers": return "Looking for builder's rubble in \(place ?? "~")…"
         case "find_app_leftovers": return "Looking for what removed apps left behind…"
         case "propose_cleanup": return "Writing up a proposal…"
+        case "memory_overview": return "Checking how the memory's doing…"
         default: return "Using \(name.replacingOccurrences(of: "_", with: " "))…"
         }
     }
@@ -1326,6 +1327,152 @@ public enum Voice {
     public static func aboutLine(lifetime: Int64) -> String {
         lifetime > 0 ? "\(lifetime.bytesString) hauled together so far. Not bad for a crab."
             : "Nothing hauled yet. The lorry's ready when you are."
+    }
+
+    // MARK: Memory
+
+    /// Memory, honestly. He talks about pressure (how hard macOS is working to find room), never a
+    /// percentage; cache isn't waste; the only fix is quitting something, and the user does that.
+    /// He never says he freed, cleaned or sped up anything (`MemoryVoiceTests` scans every line).
+    public enum Memory {
+        /// His headline at the top of the Memory panel.
+        public static func headline(_ level: MemoryPressureLevel) -> String {
+            switch level {
+            case .normal:
+                return say(["Memory's fine. Nothing to do here.",
+                            "All normal. Nothing worth quitting.",
+                            "Plenty of room. macOS keeps spare memory busy as cache; that's what it's for.",
+                            "Memory's doing its job. Leave it be.",
+                            "No pressure. Lovely. Nothing for you to do."])
+            case .warning:
+                return say(["Memory's getting tight. Quitting something you've finished with would help.",
+                            "Bit snug in here. One app you're done with would sort it.",
+                            "Memory's tight. Worth closing something you're not using."])
+            case .critical:
+                return say(["Memory's very tight. Your Mac's working hard to cope. Quit something you're not using.",
+                            "Proper squeeze on memory. Quit an app you can spare and it'll ease off.",
+                            "Memory's at full stretch. Close something you can do without."])
+            }
+        }
+
+        /// One plain sentence under his headline: what the state means. UI text, so no variants.
+        public static func explanation(_ level: MemoryPressureLevel) -> String {
+            switch level {
+            case .normal:
+                "Memory pressure is how hard macOS is working to find room. Normal means there's plenty, even if memory looks full: spare memory holds cached files, which macOS hands back the moment it's needed."
+            case .warning:
+                "macOS is compressing memory to make room. Quitting an app you're not using gives it room back."
+            case .critical:
+                "macOS is short of room and using the disk as memory, which slows things down. Quitting an app you can spare is the fix."
+            }
+        }
+
+        /// Pressure turned tight while the window's open: one line on the street per episode.
+        public static func streetLine(_ level: MemoryPressureLevel) -> String {
+            switch level {
+            case .normal:
+                return nothingToDo
+            case .warning:
+                return say(["Memory's getting tight. Want to see what's using it?",
+                            "Bit of a squeeze on memory. Shall I show you who's hogging it?",
+                            "Memory's tight. I can show you what's open, if you like."])
+            case .critical:
+                return say(["Memory's very tight now. Want to see what you could quit?",
+                            "Your Mac's short of memory. Shall I show you the big ones?",
+                            "Proper squeeze on memory. Let's see what you can spare?"])
+            }
+        }
+
+        /// Asked about memory when there's nothing to do.
+        public static var nothingToDo: String {
+            say(["Memory's fine. Nothing needs quitting.",
+                 "Nothing to do. Big apps are fine when there's room.",
+                 "All normal. Leave the apps be.",
+                 "No pressure on memory. Nothing for me to point at.",
+                 "Memory's ticking over nicely. Carry on."])
+        }
+
+        /// Why an app is worth a look, in his words. Picked by `seed` (the app's id) rather than
+        /// at random, so a row that redraws every few seconds keeps saying the same thing.
+        public static func reason(_ reason: MemoryAdvice.Reason, seed: Int) -> String {
+            switch reason {
+            case .grown(let bytes):
+                return fixed(["Grown by \(bytes.memoryString) since I first saw it. Might be a leak.",
+                              "Up \(bytes.memoryString) since I started watching. Could be leaking."], seed, "Memory.reason.grown")
+            case .openForDays(let days):
+                return fixed(["Open \(days) days and holding a lot. A restart might do it good.",
+                              "Been open \(days) days. Quitting and reopening often shrinks it."], seed, "Memory.reason.days")
+            case .unlookedForHours(let hours):
+                return fixed(["Not looked at in \(hours) hours, and holding a lot.",
+                              "Sat in the background \(hours) hours, holding a lot."], seed, "Memory.reason.hours")
+            case .biggest:
+                return fixed(["The biggest one going, and memory's tight.",
+                              "Holding the most memory right now."], seed, "Memory.reason.biggest")
+            }
+        }
+
+        /// The user's quit worked.
+        public static func quitWorked(_ name: String, bytes: Int64) -> String {
+            let n = short(name, 24), b = bytes.memoryString
+            return say(["\(n)'s gone home. \(b) back in the pot.",
+                        "\(n) has knocked off for the day. That's \(b) back for everyone else.",
+                        "Off it goes. \(n) was holding \(b).",
+                        "\(n) quit nicely. \(b) back to the rest of the Mac."])
+        }
+
+        /// Still running after a polite quit: probably asking about unsaved work.
+        public static func askingToSave(_ name: String) -> String {
+            let n = short(name, 24)
+            return say(["\(n)'s still open. It might be asking about saving; have a look at its window.",
+                        "\(n) hasn't gone yet. Probably wants to know about unsaved work.",
+                        "\(n)'s hanging on. Check its window: it may be asking you something."])
+        }
+
+        /// The quit request couldn't be sent.
+        public static func refused(_ name: String) -> String {
+            let n = short(name, 24)
+            return say(["\(n) wouldn't take the message. Try quitting it from its own menu.",
+                        "Couldn't get through to \(n). Its own Quit menu might work."])
+        }
+
+        /// It had already gone by the time he asked.
+        public static func alreadyGone(_ name: String) -> String {
+            "\(short(name, 24))'s already gone. Nothing to do."
+        }
+
+        /// On the exclusion list: he won't touch it.
+        public static func notAllowed(_ name: String, why: String) -> String {
+            "Not \(short(name, 24)). \(why)"
+        }
+
+        /// Force quit, after the user confirmed it.
+        public static func forceQuitDone(_ name: String) -> String {
+            let n = short(name, 24)
+            return say(["\(n)'s been stopped. Anything unsaved in it is gone, I'm afraid.",
+                        "Done. \(n) is closed. Open it again when you need it."])
+        }
+
+        public static func forceQuitFailed(_ name: String) -> String {
+            "\(short(name, 24)) still won't budge. A restart of the Mac will sort it."
+        }
+
+        /// The one notification, at critical pressure (off unless the user turns it on).
+        public static var criticalNote: Note {
+            Note(title: "Memory's very tight", body: say([
+                "Your Mac's short of memory. Quit an app you're not using; open Bin Man to see the big ones.",
+                "Memory's at full stretch. Quitting something you can spare will ease it. Bin Man can show you what's open.",
+            ]))
+        }
+
+        /// The quiet last line: everything that isn't a listed app.
+        public static let backgroundExplained = "Helpers, menu bar extras and macOS's own services running as you, plus Bin Man. Nothing here to quit."
+
+        /// A fixed pick among variants (still captured, so tests check every one).
+        static func fixed(_ options: [String], _ seed: Int, _ key: String) -> String {
+            Lines.capture?.add(key, options)
+            guard !options.isEmpty else { return "" }
+            return options[Int(UInt(bitPattern: seed) % UInt(options.count))]
+        }
     }
 
     // MARK: Helpers

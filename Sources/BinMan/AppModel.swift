@@ -16,6 +16,10 @@ final class AppModel {
     let loginItem: LoginItem
     /// The conversation with head office.
     let chat: ChatStore
+    /// Memory pressure and the Memory panel.
+    let memory: MemoryStore
+    /// The Memory panel's pretend Mac, when it's on one (smoke run, renders, `--memory-fixture`).
+    let memoryFixture: MemoryFixtureWorld?
 
     private(set) var mainWindowOpen = false
     /// The first-run welcome, when it's showing.
@@ -48,6 +52,12 @@ final class AppModel {
         // `--fake-chat`: head office replaced by a scripted turn, for working on the chat for free.
         chat = ChatStore(model: model, settings: settings, live: persist,
                          transport: persist && CommandLine.arguments.contains("--fake-chat") ? FakeHeadOffice.transport() : nil)
+        // Real figures on a real run; a pretend Mac (and a terminator that only pretends) for renders,
+        // the smoke run and `--memory-fixture`. Any isolated run gets the pretend terminator anyway.
+        let args = CommandLine.arguments
+        let fixture = !persist || UISmoke.requested || args.contains("--memory-fixture") ? MemoryFixtureWorld() : nil
+        memoryFixture = fixture
+        memory = MemoryStore(sources: fixture.map(MemorySources.fixture) ?? .live())
         settings.onBinDayChange = { [weak self] in self?.scheduler?.evaluate(reason: "schedule changed") }
         settings.onScanChange = { [weak self] in self?.model.applyScanSettings() }
         notifier.onResponse = { [weak self] in self?.handle($0) }
@@ -61,6 +71,16 @@ final class AppModel {
                                 welcome: self.welcomeStep != nil)
         }
         model.performAppAction = { [weak self] in self?.perform($0) }
+        memory.lineAllowed = { [weak self] in
+            guard let self else { return false }
+            return self.settings.memory.mentionOnStreet && self.mainWindowOpen && self.model.streetVisible
+                && self.welcomeStep == nil && !self.model.game.isUp && !self.model.isBinning
+        }
+        memory.onEvents = { [weak self] in self?.memoryEvents($0) }
+        memory.say = { [weak self] line in
+            guard let self, !self.model.game.isUp else { return }
+            self.model.speech = line
+        }
         model.sounds.audible = { [weak self] in
             guard let self else { return false }
             return self.mainWindowOpen && self.model.streetVisible
@@ -78,6 +98,7 @@ final class AppModel {
             welcomeStep = .hello
         }
         keepDockBadgeUpToDate()
+        memory.start()
         let scheduler = BinDayScheduler(app: self)
         self.scheduler = scheduler
         scheduler.start()
@@ -115,8 +136,34 @@ final class AppModel {
             chat.send(question.prompt, display: question.display)
         case .openSettings(let page):
             showSettings(SettingsTab(rawValue: page.rawValue) ?? .binDay)
+        case .showMemory:
+            showMemory()
         default:
             break
+        }
+    }
+
+    // MARK: Memory
+
+    /// Opens the Memory panel in the main window (the toolbar gauge, the glance, "Show me").
+    func showMemory() {
+        model.suspendGame()
+        showMainWindow()
+        memory.panelOpen = true
+    }
+
+    /// A pressure episode's events: at most one line on the street (with "Show me" / "Not now")
+    /// and, only if the user turned it on, one notification at critical.
+    private func memoryEvents(_ events: [MemoryEpisodes.Event]) {
+        for event in events {
+            switch event {
+            case .streetLine(let level):
+                guard memory.lineAllowed() else { continue }
+                model.sayMemoryLine(Voice.Memory.streetLine(level))
+            case .notifyCritical:
+                guard settings.memory.notifyCritical else { continue }
+                notifier.post(Voice.Memory.criticalNote, kind: .memory, sound: false)
+            }
         }
     }
 
@@ -270,6 +317,7 @@ final class AppModel {
             case .binDay, .reminder: showMainWindow(route: .kerb)
             case .result: showMainWindow(route: .hauls)
             case .info: showMainWindow()
+            case .memory: showMemory()
             }
         case .collectNow:
             Task { await collectForBinDay() }

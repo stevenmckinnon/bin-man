@@ -18,11 +18,14 @@ public struct ToolEnvironment: Sendable {
     public var timeBudget: TimeInterval
     public var now: @Sendable () -> Date
     public var disk: @Sendable () -> DiskStats?
+    /// Memory pressure and who's using memory, for `memory_overview`. Nil: not available.
+    public var memory: @Sendable () -> MemoryLook?
 
     public init(home: URL, supportDirectory: URL?, appFolders: [URL], commandFolders: [URL] = [],
                 preferences: PreferencesStore? = nil, timeBudget: TimeInterval = 12,
                 now: @escaping @Sendable () -> Date = { Date() },
-                disk: @escaping @Sendable () -> DiskStats? = { DiskStats.current() }) {
+                disk: @escaping @Sendable () -> DiskStats? = { DiskStats.current() },
+                memory: @escaping @Sendable () -> MemoryLook? = { nil }) {
         self.home = home
         self.supportDirectory = supportDirectory
         self.appFolders = appFolders
@@ -31,6 +34,7 @@ public struct ToolEnvironment: Sendable {
         self.timeBudget = timeBudget
         self.now = now
         self.disk = disk
+        self.memory = memory
     }
 
     /// The real Mac, for `BinMan --mcp`.
@@ -51,7 +55,8 @@ public struct ToolEnvironment: Sendable {
             "/opt/homebrew/Cellar", "/usr/local/Cellar",
         ].map { URL(fileURLWithPath: $0, isDirectory: true) }
         return ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: apps,
-                               commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults))
+                               commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults),
+                               memory: { MemoryLook.live() })
     }
 
     // MARK: Records (read fresh on every call: the user may keep something mid-conversation)
