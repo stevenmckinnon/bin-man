@@ -11,13 +11,15 @@ A quieter week on the street, and a few things to show for it.
 
 As always, nothing moves until you say, and you can put any collection back while it's still in the Trash.
 
-## Unreleased
+## 0.12.0 (unreleased)
 
 - Fixed: the secret on the street could freeze. After a pause (including switching to another app, which pauses it) or Again, the picture often stopped moving while the game went on underneath; only leaving and starting again got it going. Carrying on and Again now always pick up where they should.
 - New: memory, honestly. A second gauge in the toolbar shows memory pressure (normal, tight, critical: the signal macOS and Activity Monitor use) as a word and a colour, never a percentage. Click it for the Memory panel: what pressure means, where the memory is (app memory, wired, compressed, cached files, free, swap), and your open apps biggest first, each app with all its helper processes counted in one total. Quit asks an app to close normally, so it can ask about saving; Force Quit is only offered, behind a plain-words confirmation, for an app that was asked and didn't go. There's no "free up RAM" button and never will be: macOS uses spare memory as cache on purpose. When pressure is normal he has nothing to say about it.
 - New: when memory turns tight with the window open he says one line about it ("Show me" / "Not now"), once per episode. A notification for critical pressure is available, off by default. Settings › Memory has all three switches. The menu bar glance shows the pressure, and when it's tight, the one app most worth a look with a Quit button.
 - New: head office can look at memory (`memory_overview`, read-only) and explains it honestly: pressure, not percent; cache isn't waste; the fix is quitting something, which only you can do, from the Memory panel. No tool can quit anything.
 - For developers: `--memory-probe` prints the real census on this Mac (read-only); `--render-memory out.png` draws the panel in each state, light and dark; `--memory-fixture` runs the app on a pretend Mac. Any isolated run (`--data-dir`) quits nothing for real, and the smoke run drives the panel with a fake terminator.
+## 0.11.0 (2026-11-28)
+
 - New: the street has a secret. He's been dodging bins for twenty years; on a quiet day, ask him what he does for fun. Two new trophies for the shelf go with it.
 - Faster drawing after dark: the street's evening dimming is blended into its colours instead of laid over them, and lamp glows are drawn once and reused, so a frame after dark costs far less to draw (Bin Run's frames went from about 1.9 ms to 0.3 ms).
 - For developers: `docs/GAME.md` specifies the game exactly (constants, the tick, the course generator, hit boxes, test vectors) for a port; `--render-game`, `--print-game-sprites` and `--bench-game`; the smoke run plays it with real key events (`--phase game` runs just that).
