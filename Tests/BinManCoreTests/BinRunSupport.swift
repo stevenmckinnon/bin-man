@@ -1,8 +1,8 @@
 import Foundation
 
-/// Running under Thread Sanitizer (CI's second test pass). The ideal-player searches are pure,
-/// single-threaded and some ten times slower there, and they'd starve the timing-sensitive tests
-/// running alongside, so they run only in the ordinary pass.
+/// Running under Thread Sanitizer (CI's second test pass), where everything is some ten times
+/// slower. The ideal-player searches (pure and single-threaded) run only in the ordinary pass, and
+/// wall-clock bounds (the scanner's cancellation) are checked only there.
 let underThreadSanitizer: Bool = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__tsan_init") != nil
 @testable import BinManCore
 
