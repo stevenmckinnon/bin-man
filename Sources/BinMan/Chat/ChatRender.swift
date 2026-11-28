@@ -63,7 +63,7 @@ enum ChatRender {
         app.chat.loadSample([], available: available)
         setUp(app.chat)
         return ChatPanel()
-            .environment(app).environment(app.model).environment(app.settings).environment(app.chat)
+            .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)
     }
 
@@ -72,7 +72,7 @@ enum ChatRender {
         app.chat.loadSample(messages)
         return TranscriptStack(messages: messages)
             .environment(\.chatExpandActivity, expand)
-            .environment(app).environment(app.model).environment(app.settings).environment(app.chat)
+            .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width)
             .background(ChatTheme.pane)
     }
@@ -82,7 +82,7 @@ enum ChatRender {
         app.model.selectedCategoryID = "caches"
         app.chat.loadSample(ChatSamples.fullAnswer)
         return ContentView()
-            .environment(app).environment(app.model).environment(app.settings).environment(app.chat)
+            .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)
     }
 
