@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.13.1 (unreleased)
+## 0.13.1 (2026-11-28)
 
 - Fixed: "Open Bin Man at login" was greyed out in the released app, with a note meant only for developers ("Only available in the built app"). macOS reports a never-registered app as "not found", and Bin Man took that to mean it couldn't be done. The switch now works, and if macOS refuses, the real reason is shown with a button to Login Items. Present since 0.10.0.
 

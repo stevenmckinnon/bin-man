@@ -3,6 +3,19 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.13.1</title>
+            <pubDate>Sat, 28 Nov 2026 22:39:50 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.1</link>
+            <sparkle:version>0.13.1</sparkle:version>
+            <sparkle:shortVersionString>0.13.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[A small fix.
+
+- **Open at login works.** The switch in Settings › Bin day was greyed out, with a note that made no sense outside development. You can now turn it on, and if macOS says no, Bin Man tells you why.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.13.1/Bin-Man-0.13.1.dmg" length="10616996" type="application/octet-stream" sparkle:edSignature="q0fWJDOJg4X1fcROhLBh80vnHz3/11gHNvJRUMOab5ZhMbSy9TDQJCpMQu+jErNkjU3rVecnARJ38vstBOOSAQ=="/>
+        </item>
+        <item>
             <title>0.13.0</title>
             <pubDate>Sat, 28 Nov 2026 22:22:00 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.0</link>
