@@ -69,6 +69,60 @@ enum GameRender {
         print(out.joined(separator: "\n"))
     }
 
+    /// `--check-game-loop`: the controller's contract with its canvas, without a screen. Every time
+    /// the game starts wanting frames again (a new run, carrying on after a pause, the tumble after
+    /// a hit, Again) the canvas must be told to start: in 0.11.0 nothing told it, and the picture
+    /// froze after a pause or Again. Also checks the clock: 120 ticks for a second, whoever asks.
+    /// Exits 0 if all's well. CI runs it.
+    static func checkLoop() -> Bool {
+        var failures: [String] = []
+        func check(_ ok: Bool, _ what: String) {
+            print((ok ? "  ok   " : "  FAIL ") + what)
+            if !ok { failures.append(what) }
+        }
+        let game = BinRunController()
+        var woken = 0
+        game.wakeCanvas = { woken += 1 }
+        var now = 1000.0
+        game.start(.typed, seed: 7, at: now)
+        check(woken == 1 && game.phase == .playing, "a new run wakes the canvas (\(woken))")
+        game.replaceRunForSmoke(BinRun(seed: 0, course: []), at: now)
+        // Frames and key presses both catch the clock up; asking twice for the same moment never
+        // runs extra ticks, and a second of real time is 120 ticks.
+        for _ in 0..<60 { now += 1.0 / 60; game.pump(at: now); game.pump(at: now) }
+        check(game.run.tick == 120, "a second is 120 ticks, however often it's asked (\(game.run.tick))")
+        game.keyDown(.p, at: now)
+        check(game.phase == .paused && game.frameInterval == nil, "P pauses; the canvas rests")
+        now += 30
+        game.pump(at: now)
+        check(game.run.tick == 120, "nothing moves while paused (\(game.run.tick))")
+        let beforeResume = woken
+        game.keyDown(.p, at: now)
+        check(game.phase == .playing && woken == beforeResume + 1, "carrying on wakes the canvas")
+        for _ in 0..<30 { now += 1.0 / 60; game.pump(at: now) }
+        check(game.run.tick == 180, "and picks up where it left off, not 30 s later (\(game.run.tick))")
+        now += 5
+        game.pump(at: now)
+        check(game.run.tick == 210, "a stall (5 s with no frame) is caught up by a quarter of a second at most (\(game.run.tick))")
+        // A bin just ahead: the hit, the tumble, the card.
+        let bin = BinRun.Obstacle(kind: .bin, x: game.run.distance + 30 * BinRun.Rules.U, id: 0)
+        game.replaceRunForSmoke(BinRun(seed: 0, startDistance: game.run.distance, course: [bin]), at: now)
+        for _ in 0..<60 { now += 1.0 / 60; game.pump(at: now) }
+        check(game.phase == .crashed, "a hit: the tumble (\(game.phase))")
+        now += BinRunController.overDelay
+        game.pump(at: now)
+        var over = false
+        if case .over = game.phase { over = true }
+        check(over && game.frameInterval == nil, "then the card, and the canvas rests")
+        let beforeAgain = woken
+        game.keyDown(.space, at: now)
+        check(game.phase == .playing && woken == beforeAgain + 1, "Again wakes the canvas")
+        game.leave()
+        check(game.phase == .off, "Back to work leaves")
+        print(failures.isEmpty ? "game loop: PASSED" : "game loop: FAILED (\(failures.count))")
+        return failures.isEmpty
+    }
+
     /// `--bench-game`: what a frame costs on the live (Core Graphics) path, whole and in parts.
     static func bench() {
         let width = 900.0, scale = 2.0

@@ -40,7 +40,19 @@ final class BinRunController {
         case reply, hint, typed
     }
 
-    private(set) var phase: Phase = .off
+    private(set) var phase: Phase = .off {
+        didSet {
+            // Paused → playing, over → playing (Again), playing → crashed: the canvas went to rest
+            // (or may have), and nothing else will start it again. 0.11.0 relied on SwiftUI
+            // updating the canvas when `phase` changed, which it doesn't do, so carrying on after
+            // a pause, or Again, left the picture frozen.
+            if phase != oldValue, frameInterval != nil { wakes += 1; wakeCanvas?() }
+        }
+    }
+    /// How many times the canvas has been told to start again (the smoke run checks it).
+    @ObservationIgnored private(set) var wakes = 0
+    /// Set by the view: starts the game's canvas drawing again.
+    @ObservationIgnored var wakeCanvas: (() -> Void)?
 
     /// The game is over the street (anything but off or suspended).
     var isUp: Bool { phase != .off && phase != .suspended }

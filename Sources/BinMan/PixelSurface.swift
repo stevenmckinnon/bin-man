@@ -164,11 +164,16 @@ struct PixelCanvas: NSViewRepresentable {
     let draw: (PixelSurface, CGSize, Date) -> Void
     /// Seconds to the next frame, given the time now; nil to hold the current frame.
     let interval: (Date) -> Double?
+    /// Handed the view once it's made, for an owner that needs to start its clock again itself
+    /// (SwiftUI skips `updateNSView` when nothing it can compare has changed, so a canvas that
+    /// went to rest isn't woken by its parent redrawing).
+    var made: ((PixelCanvasView) -> Void)?
 
     func makeNSView(context: Context) -> PixelCanvasView {
         let view = PixelCanvasView()
         view.drawer = draw
         view.interval = interval
+        made?(view)
         return view
     }
 
@@ -183,6 +188,12 @@ struct PixelCanvas: NSViewRepresentable {
 final class PixelCanvasView: NSView {
     var drawer: ((PixelSurface, CGSize, Date) -> Void)?
     var interval: ((Date) -> Double?)?
+
+    /// Starts the clock again after it came to rest (and draws now).
+    func wake() {
+        needsDisplay = true
+        schedule()
+    }
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
 

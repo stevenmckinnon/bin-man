@@ -29,6 +29,7 @@ enum CharacterRender {
         if let url = path("--render-sound") { renderSound(to: url); return true }
         if let url = path("--render-cg-street") { cgStreet(to: url); return true }
         if args.contains("--bench-game") { GameRender.bench(); return true }
+        if args.contains("--check-game-loop") { exit(GameRender.checkLoop() ? 0 : 1) }
         if args.contains("--print-game-sprites") { GameRender.printSprites(); return true }
         let renders: [(String, (URL) -> Void)] = [
             ("--render-staging", staging), ("--render-seasons", seasons), ("--render-life", life),

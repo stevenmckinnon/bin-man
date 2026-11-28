@@ -28,6 +28,8 @@ jobs:
       # not here.)
       - name: Stream check
         run: .build/debug/BinMan --stream-check
+      - name: Game loop check
+        run: .build/debug/BinMan --check-game-loop
       - name: Offscreen renders
         run: |
           mkdir -p renders

@@ -12,7 +12,9 @@ struct BinRunView: View {
         ZStack {
             PixelCanvas(draw: { surface, size, _ in
                 game.draw(on: surface, size: size)
-            }, interval: { _ in game.frameInterval })
+            }, interval: { _ in game.frameInterval }, made: { [weak game] view in
+                game?.wakeCanvas = { [weak view] in view?.wake() }
+            })
             .background(BinRunKeys(game: game))
             .accessibilityElement()
             .accessibilityLabel("Bin Run")

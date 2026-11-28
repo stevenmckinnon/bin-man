@@ -1821,6 +1821,38 @@ final class UISmoke {
         note(String(format: "  a frame costs %.2f ms to draw (%.0f × %.0f @%.0fx): %.1f%% of a core at 60 fps", ms, size.width, size.height, scale, ms * 6))
     }
 
+    /// After a pause or Again: the game really moves again, at the right rate. On screen the
+    /// canvas draws it; with the window hidden (screen locked) the run turns the loop, and what's
+    /// checked instead is that the canvas was told to start again (which is what 0.11.0 missed).
+    private func checkLoopRuns(_ what: String, wakesBefore: Int) async {
+        let t0 = game.run.tick, f0 = game.framesDrawn, started = Date()
+        await SmokeKit.sleep(0.5)
+        let elapsed = Date().timeIntervalSince(started)
+        check(game.wakes > wakesBefore, "\(what): the canvas was told to start again")
+        let ticks = game.run.tick - t0
+        check(ticks > Int(elapsed * 120 * 0.8) || game.run.crashed,
+              "\(what): the game moves (\(ticks) ticks in \(String(format: "%.2f", elapsed)) s)")
+        if window.occlusionState.contains(.visible) {
+            check(game.framesDrawn - f0 > 15, "\(what): and it's drawn on screen (\(game.framesDrawn - f0) frames)")
+        }
+    }
+
+    /// A real capture of the window as it is on screen (`screencapture -l`), when it is on screen
+    /// and this Mac allows capturing. The usual snapshots draw the window offscreen; these show
+    /// what a person would see.
+    private func screenCapture(_ name: String) {
+        guard window.occlusionState.contains(.visible), CGPreflightScreenCaptureAccess() else {
+            note("  (no screen capture for \(name): the window isn't on screen)")
+            return
+        }
+        let file = out.appendingPathComponent("screen-\(name).png")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        p.arguments = ["-x", "-o", "-l\(window.windowNumber)", file.path]
+        do { try p.run(); p.waitUntilExit() } catch { note("  (screen capture failed: \(error))") }
+        note("  screen capture: \(file.lastPathComponent)")
+    }
+
     private func binRun() async {
         guard let caches = model.results.first(where: { $0.id == "caches" }), let item = caches.items.first else {
             check(false, "a cache for the Bin Run checks")
@@ -1884,6 +1916,7 @@ final class UISmoke {
         press(" ", 49)
         await SmokeKit.sleep(0.08)
         check(!game.run.grounded && game.run.y > 0, "Space: he's in the air (y \(game.run.y))")
+        screenCapture("jump")
         release(" ", 49)
         await SmokeKit.wait(1.5) { self.game.run.grounded }
         press("", 126)
@@ -1911,8 +1944,10 @@ final class UISmoke {
         check(game.run.tick == tick, "nothing moves while paused")
         check(node("Carry on", role: .button) != nil && node("Back to work", role: .button) != nil, "the pause card has its buttons")
         snap("bin-run-paused")
+        let wakesAtPause = game.wakes
         await tap("p", 35)
         check(game.phase == .playing, "P carries on")
+        await checkLoopRuns("carrying on after P", wakesBefore: wakesAtPause)
         await tap("\u{1b}", 53)
         check(game.phase == .paused, "Esc pauses")
         await tap("\u{1b}", 53)
@@ -1926,9 +1961,14 @@ final class UISmoke {
         check(model.startGame(.typed, seed: 20_261_127), "started (pinned course)")
         await SmokeKit.wait(1) { self.window.firstResponder is BinRunKeyView }
         let drawnBefore = game.framesDrawn
+        let ticksBefore = game.run.tick
         let c0 = Self.cpuSeconds(), t0 = Date()
+        await SmokeKit.sleep(1)
+        screenCapture("running")
         await botPlay(seconds: 14)
         let playedFor = Date().timeIntervalSince(t0)
+        let rate = Double(game.run.tick - ticksBefore) / playedFor
+        check(game.run.crashed || abs(rate - 120) < 6, "the game runs at 120 ticks a second (\(String(format: "%.1f", rate)))")
         measurements["cpu % bin run, playing (bot)"] = (Self.cpuSeconds() - c0) / playedFor * 100
         note(String(format: "  bot: %.1f s, %@, %d actions, phase %@", playedFor, BinRun.scoreLabel(game.run.score), game.actions.count, String(describing: game.phase)))
         check(game.run.score > 120, "the score climbs (\(BinRun.scoreLabel(game.run.score)) after \(Int(playedFor)) s)")
@@ -1943,7 +1983,9 @@ final class UISmoke {
             let c1 = Self.cpuSeconds(), t1 = Date()
             await SmokeKit.sleep(5)
             measurements["cpu % bin run, paused"] = (Self.cpuSeconds() - c1) / Date().timeIntervalSince(t1) * 100
+            let wakesAtPause = game.wakes
             await tap("p", 35)
+            await checkLoopRuns("carrying on after the bot", wakesBefore: wakesAtPause)
         }
         // Hands off: the next thing hits him.
         let over = await SmokeKit.wait(12) { if case .over = self.game.phase { true } else { false } }
@@ -1951,11 +1993,14 @@ final class UISmoke {
         await SmokeKit.sleep(0.3)
         check(node("Again", role: .button) != nil && node("Back to work", role: .button) != nil, "the card offers Again and Back to work")
         snap("bin-run-over")
+        screenCapture("game-over")
         let best = app.settings.character.binRun?.best ?? 0
         check(best == game.run.score || best > game.run.score, "his best is kept (\(BinRun.scoreLabel(best)))")
         let hadPlaster = model.trophies.contains { $0.trophy == .faceplant }
+        let wakesAtOver = game.wakes
         await tap(" ", 49)
         check(game.phase == .playing && game.run.tick < 60, "Space: Again")
+        await checkLoopRuns("Again", wakesBefore: wakesAtOver)
         // Straight into the very first bin: the silly trophy.
         let first = await SmokeKit.wait(8) { if case .over = self.game.phase { true } else { false } }
         check(first, "into the first bin")
