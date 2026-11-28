@@ -34,13 +34,16 @@
 .bm-binday .bmd-note__head span { font-size: 12px; color: #a1a1a6; }
 .bm-binday .bmd-note__body { font-size: 13px; line-height: 1.3; color: #e5e5ea; }
 
-/* The glance (MenuBarView): his line, four rows, three buttons, hung from the menu bar */
+/* The glance (MenuBarView): his line, five rows (memory since 0.12.0), three buttons, hung from the menu bar */
 .bm-binday .bmd-glance { top: 44px; right: 44px; width: 330px; padding: 16px; --ss-popover-bg: #2f2f33; --ss-popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 16px 40px rgba(0, 0, 0, 0.45); border-radius: 14px; }
 .bm-binday .bmd-glance__top { display: flex; gap: 12px; align-items: center; padding-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 13px; line-height: 1.35; }
 .bm-binday .bmd-glance__crab { width: 52px; height: 40px; flex: none; }
 .bm-binday .bmd-glance__rows { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 6px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 13px; white-space: nowrap; }
 .bm-binday .bmd-glance__rows span:nth-child(odd) { color: #a1a1a6; }
 .bm-binday .bmd-glance__rows span:nth-child(even) { font-variant-numeric: tabular-nums; }
+.bm-binday .bmd-glance__rows .bmd-mem { display: flex; align-items: center; gap: 6px; color: var(--ss-text-strong); }
+.bm-binday .bmd-mem i { width: 7px; height: 7px; border-radius: 50%; background: var(--ss-success); flex: none; }
+.bm-binday .bmd-glance__rows .bmd-details { margin-left: auto; font-size: 12px; color: #3f9bff; }
 .bm-binday .bmd-glance__buttons { display: flex; gap: 8px; padding-top: 12px; }
 .bm-binday .bmd-glance__buttons .bm-btn { height: 24px; padding: 0 10px; }
 .bm-binday .bmd-open { margin-left: auto; }

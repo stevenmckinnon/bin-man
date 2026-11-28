@@ -99,7 +99,7 @@ export default function CollectDemo() {
         // His bubble hangs from a tail over his head (he stands at the Xcode bin, the third)
         const crabX = (crabCentre(L.strip.cols, L.strip.rows, L.bins, 2, true) * (wide ? 780 : 342)) / L.strip.cols;
         return (
-          <Window className="bmc-win" lead={<ToolbarLead />} toolbar={wide ? <ToolbarIcons /> : undefined}>
+          <Window className="bmc-win" lead={<ToolbarLead title={wide} />} toolbar={wide ? <ToolbarIcons /> : undefined}>
             <div className="bmc-split">
               <div className="bmc-main">
                 <div className="bmc-strip">

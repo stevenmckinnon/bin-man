@@ -17,3 +17,5 @@ Review (fresh eye): the cursor sat on the word Undo as it pressed (beat-undo 0.1
 Assumptions: "Taxes 2019.zip" as a big file (Big files lists files over 500 MB); the brief's "Keeping Taxes 2019 · Undo" is shown in the app's own form.
 
 Not checked: Safari, Firefox, a real phone.
+
+0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); unchanged otherwise. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.

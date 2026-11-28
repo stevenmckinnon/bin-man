@@ -3,7 +3,7 @@
 // the look is binman.css. The street strip is the site's own port of the app's pixel art.
 
 import { useEffect, useMemo, useState } from "react";
-import { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight } from "lucide-react";
+import { Folder, File, Truck, Hand, Undo2, Calendar, History, Trophy, Search, CircleCheck, PanelRight, MemoryStick } from "lucide-react";
 import { clock } from "./kit/clock";
 import { streetRuns } from "../street/svg.js";
 import { StreetLayout } from "../street/scene.js";
@@ -37,12 +37,30 @@ export function MacButton({ children, icon: Glyph, primary, disabled, className 
 }
 
 /** The free-space gauge and title in the window's toolbar. */
-export function ToolbarLead({ free = "49.5 GB free", title = true }) {
+export function ToolbarLead({ free = "49.5 GB free", title = true, memory }) {
   return (
     <span className="bm-lead">
       <span className="bm-gauge"><span className="bm-gauge__fill" /></span>
-      <span className="bm-free">{free}</span>
+      {free && <span className="bm-free">{free}</span>}
+      <MemoryGauge {...memory} />
       {title && <span className="bm-title">Bin Man</span>}
+    </span>
+  );
+}
+
+/**
+ * The toolbar's second gauge (MemoryViews.swift, MemoryGauge), on by default since 0.12.0: a chip, a dot in the
+ * pressure's colour and a word, never a percentage. "Memory" in the secondary ink when pressure is normal;
+ * "Memory tight" in the primary ink when it isn't, the extra word opening in place so the title beside it glides.
+ * `open` is the pressed look it keeps while the Memory panel is showing.
+ */
+export function MemoryGauge({ level = "normal", open = false, ...rest }) {
+  const tight = level !== "normal";
+  return (
+    <span className="bm-mem" data-level={level} data-open={open || undefined} {...rest}>
+      <MemoryStick className="bm-mem__chip" size={13} strokeWidth={1.75} aria-hidden="true" />
+      <i className="bm-mem__dot" />
+      <span className="bm-mem__label">Memory<span className="bm-mem__more" aria-hidden={!tight || undefined}><span>{level === "critical" ? "\u00a0critical" : "\u00a0tight"}</span></span></span>
     </span>
   );
 }

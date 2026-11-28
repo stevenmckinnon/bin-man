@@ -13,9 +13,10 @@ import "./binday.css";
 // banner's motion follows `dynamic-island`'s system-surface rules (true size, its own entrance and exit). Beats:
 //   1. the evening before, his notification slides in from the screen's edge, as macOS brings one in;
 //   2. it goes, the way banners do, back out to the right; the pointer goes to his crab in the menu bar;
-//   3. payoff: the menu bar glance opens: his line, free space, what's on the kerb, the next bin day, Collect now;
+//   3. payoff: the menu bar glance opens: his line, free space, what's on the kerb, the next bin day, memory, Collect now;
 //   4. a click on the desktop closes it: the visible cause of the reset.
-// Real strings: the notification (Voice.binDayReminder), the glance's rows and buttons (MenuBarView.swift).
+// Real strings: the notification (Voice.binDayReminder), the glance's rows and buttons (MenuBarView.swift,
+// MemoryGlanceRows in MemoryViews.swift).
 
 const initial = { note: false, glance: false };
 const poster = { note: false, glance: true };
@@ -89,6 +90,9 @@ export default function BinDayDemo() {
               <span>On the kerb</span><span>3 items · 7.91 GB</span>
               <span>Bin day</span><span>Thursday at 9:00</span>
               {layout === "wide" && <><span>Last haul</span><span>4.2 GB, last Thursday</span></>}
+              {/* Since 0.12.0 the glance shows memory pressure too, as a word and a dot (MemoryGlanceRows); the phone's
+                  shorter glance keeps the three rows bin day is about, as it already leaves out the last haul */}
+              {layout === "wide" && <><span>Memory</span><span className="bmd-mem"><i />Normal<span className="bmd-details">Details…</span></span></>}
             </div>
             <div className="bmd-glance__buttons">
               <MacButton>Scan</MacButton>

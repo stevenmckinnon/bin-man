@@ -10,13 +10,13 @@ export { SITE_URL, REPO, DOWNLOAD_URL };
 
 export const TITLE = "Bin Man: a bin man for your Mac";
 export const DESCRIPTION =
-  "A free Mac app with a hermit crab in a hi-vis vest who finds the clutter that's safe to delete: app caches, old logs, Xcode's leftovers, forgotten downloads. You tick what goes, and it only ever goes to the Trash.";
+  "A free Mac app with a hermit crab in a hi-vis vest who finds the clutter that's safe to delete: app caches, old logs, Xcode's leftovers, forgotten downloads. You tick what goes, and it only ever goes to the Trash. He's honest about memory too, and shows you what's using it.";
 
 export const HERO = {
   kicker: "Free for macOS 14 and later",
   headline: "A bin man for your Mac.",
   lede:
-    "Bin Man finds the clutter on your Mac that's safe to delete: app caches, old logs, Xcode's leftovers, package caches and forgotten downloads. You tick what goes. Collection only ever moves things to the Trash, so anything can be put back.",
+    "Bin Man finds the clutter on your Mac that's safe to delete: app caches, old logs, Xcode's leftovers, package caches and forgotten downloads. You tick what goes. Collection only ever moves things to the Trash, so anything can be put back. And when memory gets tight, he tells you straight what's using it.",
 };
 
 /** The eight bins, in the app's order (Catalog.swift). Demo sizes are made up but typical. */
@@ -72,8 +72,24 @@ export const BIN_DAY = {
     "Pick a day and a time in Settings, like real bin day. Thursday at 9 in the morning, unless you choose another.",
     "The evening before, a notification: \"Bin day tomorrow. Anything to put out?\"",
     "On the day he asks before collecting. Or, if you turn it on, he collects by himself and tells you what went.",
-    "The menu bar shows free space, what's on the kerb, the next bin day and the last haul.",
+    "The menu bar shows free space, what's on the kerb, the next bin day, the last haul and memory pressure.",
   ],
+};
+
+/** Memory (0.12.0): MemoryViews.swift, Voice.Memory, docs/ARCHITECTURE.md (Memory), release-notes/0.12.0.md. */
+export const MEMORY = {
+  heading: "Memory's tight? He'll show you who's hogging it.",
+  lede: "Most Mac cleaners sell you a button that makes your Mac slower. He tells you the truth and shows you what to close.",
+  beats: [
+    { title: "Pressure, not percent",
+      text: "A word and a colour in the toolbar: normal, tight or critical, the same signal macOS and Activity Monitor use. Memory that looks full is fine: your Mac keeps spare memory busy with cached files and hands it back the moment it's needed." },
+    { title: "Who's using it",
+      text: "Click it for your open apps, biggest first, each with its helper processes counted in one total, so a browser with forty helpers is one row. When memory's tight, he points out the ones worth a look and says why." },
+    { title: "A polite Quit",
+      text: "Quit asks an app to close the normal way, so it can ask you about saving. Force Quit is only offered, after you confirm it, for an app that was asked and didn't go." },
+  ],
+  quiet: "When pressure's normal he has nothing to say about it. If it turns tight while his window's open, he mentions it once. A notification for critical pressure is in Settings, off unless you turn it on.",
+  wont: "What he won't do: there's no \"free up RAM\" button, and there never will be. macOS uses spare memory as cache on purpose, and clearing it out makes a Mac slower. He never quits anything by himself.",
 };
 
 export const HEAD_OFFICE = {
@@ -83,14 +99,16 @@ export const HEAD_OFFICE = {
     "What you type, and the question behind any button you press.",
     "Names, paths, sizes and dates from the read-only tools head office uses, all inside your home folder.",
     "Bin Man's checks on any suggestion (paths, sizes, and why anything was turned down).",
+    "Only if you ask about memory: memory pressure and where it's going, and your open apps' names, sizes and how long they've been open.",
   ],
   notSent: [
     "What's inside any file. Ever.",
     "Anything in the private places listed above.",
     "Your keep list's paths or your settings.",
+    "Your apps' memory, unless you ask head office about memory.",
     "Anything at all when you're not using the chat.",
   ],
-  can: "Head office can look (names, sizes, dates) and suggest. It can't delete, move, open or change anything, and it can't change your settings, your keep list or the kerb. A suggestion arrives as a card: you untick what you disagree with and press \"Put on the kerb\".",
+  can: "Head office can look (names, sizes, dates) and suggest. It can't delete, move, open or change anything, it can't quit an app, and it can't change your settings, your keep list or the kerb. A suggestion arrives as a card: you untick what you disagree with and press \"Put on the kerb\".",
 };
 
 export const INSTALL = [
@@ -103,13 +121,17 @@ export const INSTALL = [
 
 export const FAQ = [
   { q: "Is it safe?",
-    a: "He only suggests things from places junk is known to collect, rates every bin (safe to bin, or have a look first), and nothing moves until you tick it and collect. Collecting moves things to the Trash, so you can put them back. Private places like your keys, Mail, Photos and iCloud Drive are never looked into." },
+    a: "He only suggests things from places junk is known to collect, rates every bin (safe to bin, or have a look first), and nothing moves until you tick it and collect. Collecting moves things to the Trash, so you can put them back. Private places like your keys, Mail, Photos and iCloud Drive are never looked into. And he never quits an app unless you press its Quit button." },
   { q: "What does it send, and where?",
-    a: "Bin Man reads names, sizes and dates of files, never what's inside them. It sends nothing anywhere unless you use the optional head office chat, which goes through your own Claude Code sign-in to Anthropic. The privacy page lists exactly what that chat sends." },
+    a: "Bin Man reads names, sizes and dates of files, never what's inside them, and how much memory your open apps are using. Apart from a daily check for updates on GitHub, it sends nothing anywhere unless you use the optional head office chat, which goes through your own Claude Code sign-in to Anthropic. The chat only sees your apps' memory if you ask it about memory. The privacy page lists exactly what that chat sends." },
   { q: "Why does macOS ask about my Downloads, Documents and Desktop?",
     a: "macOS protects those folders and asks you before any app looks in them. He looks in Downloads for old installers, and in Documents and Desktop only for very big files you haven't touched in a year. Say no and those bins stay empty; everything else works." },
   { q: "Do I need Claude?",
-    a: "No. The street, the bins, the kerb, collecting, putting back and bin day all work without it. Head office is an extra for people who already have Claude Code: it can look around further and suggest cleanups for you to approve." },
+    a: "No. The street, the bins, the kerb, collecting, putting back, bin day and the memory panel all work without it. Head office is an extra for people who already have Claude Code: it can look around further and suggest cleanups for you to approve." },
+  { q: "Does it free up RAM?",
+    a: "No, on purpose. macOS keeps spare memory busy as cache and hands it back the moment an app needs it, so clearing it out only makes your Mac slower while it fills up again. Instead, Bin Man shows memory pressure, the same signal Activity Monitor uses, and which open apps are using the most. When pressure is tight, quitting something you've finished with is the real fix, and he shows you which apps are worth a look." },
+  { q: "Will it quit my apps?",
+    a: "Only when you press Quit on a named app in the Memory panel. Quit asks the app to close the normal way, so it can ask you about saving first. Force Quit is separate: it's only offered for an app that was asked and didn't go, and you confirm it first. He never quits anything by himself, and head office can't quit anything at all." },
   { q: "Does the chat cost anything?",
     a: "It uses your Claude Code plan, the same as using Claude Code in Terminal. Each answer is capped so a runaway can't happen." },
   { q: "Where did the space go after collecting?",

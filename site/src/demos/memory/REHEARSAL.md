@@ -1,0 +1,25 @@
+# Rehearsal: memory
+
+Gold: `table-edit` (filmed: one window, a list edited in place, the figure it feeds moving a beat after the edit). The code was copied from this site's `keep` demo (itself from the `close-up` gold: one window close in at a 16px gutter, running off the right through its chat pane; a row leaving as `gmail`'s archive does, with kit `Collapse`), so the window, toolbar, kerb bar and tokens are the family's. The status changing on its own chip is borrowed from `dark-hero`. Changed: the Memory panel itself, drawn from `MemoryViews.swift` and the app's renders (`--render-memory`, `build/ui-smoke/06x-memory-*.png`): the title and pressure tag, his line with his little face, the breakdown bar and legend (cached files labelled as memory macOS hands back), the open apps biggest first with helpers and how long open, his reason, Quit, "Asking…", and the quiet background row.
+
+Shared chrome: the toolbar's memory gauge (`MemoryGauge` in `../parts.jsx`, on by default in 0.12.0) is now in every demo's toolbar; bin day's glance (wide) has the memory row the real glance shows. All four other demos were refilmed and pass `--gate` at 1280 and 390; their posters were rephotographed.
+
+Layout: wide 580 × 516, beside the section's copy: the window whole top, left and bottom at one 16px gutter, its main column exactly the stage's width so it runs on through the chat pane; kerb bar at its foot. Compact 358 × 372: the same window at 342 × 340 (a bled window must show at least square), no list header or kerb bar, the size on the name's line, his line on two fixed lines so nothing moves when it changes.
+
+Beats: 1 the gauge turns from "Memory" to "Memory tight" (the second word opens in place, the title glides) … 2 the gauge is clicked; the panel takes the bin list's place … 3 Quit on Figma, "Asking…", the row leaves and the rows below close up … 4 a beat later app memory shrinks and free grows in the bar (legend figures roll), the gauge and tag settle to normal, his line "Figma's gone home. 6.42 GB back in the pot." … 5 Back to the bins: the visible cause of the reset (the panel's state is reset only once it's out of sight, with `act.snap`). Loop about 13 s.
+
+Poster: the panel open at tight, Figma with his reason and its Quit button (the payoff frame alone loses the reason and the tight state, which are the point).
+
+Captured (scratchpad `site-memory-work/shots/memory/`): poster-1280.png, poster-390.png, final-1280.png, final-390.png, states-1280.png, states-390.png, payoff-1280.png, payoff-390.png, beat-quit.png, reduced-1280.png, reduced-390.png; page shots in `../page/`. Gold: `../gold/table-edit.png`, `table-edit-loop.png`. Family: `../family/`.
+
+Film: `--gate` passes on the wide loop, the 390 loop and `--states` at both widths. Fixed along the way: compact switching on in the 580 slot (`below` was over the wide width); the street strip cropped to its bins' feet at 34 rows (dropped: the toolbar gauge carries the cue, as `keep` has no street); a legend that wrapped with flex (`spills its slot`) → explicit lines; the free segment sliced by width percentages plus gaps → flex-grow; Figma's Quit pushed inward by States holding "Asking…" beside it → States inside its own slot; `framing` (compact window narrower than tall) → 342 × 340; Count's structure change "300 MB" → "6.8 GB" settling with a snap → figures that keep their shape; the wide list cut through a row's words at the window's foot → row heights tuned so the foot falls between lines; four seconds of the bin view at the seam → the pointer rests near where it next goes; the family's hero shadow sliced by the 16px gutter into a grey plate on cream → the same depth fitted to the gutter (`memory.css`, the one place this demo's shadow differs).
+
+Lines judged and left: `touching` on "Memory tight" (the nested second word is meant to sit on the first, with its own non-breaking space) and on "Bin Man" beside the gauge (measured 12px apart; the hidden second word's text box is what's reported); `translucent icon` on his pixel face (the site's own crab art, as `collect` uses); `half-pixel glyph` on the spinner during "Asking…" (1 s); the swap of his line (`jump` 5 to 7px as the Swap narrows).
+
+Review (fresh eye): done by the builder from the frames, not by a separate reviewer (this task ran without sub-agents). Found and fixed: the grey plate under the window on cream; Figma's Quit out of line with the other rows; a three-line reason with an orphan on the phone; "6.42 GB back / in the pot." broken mid-phrase on the phone; the background row's size sitting low against a cut second line.
+
+Assumptions: apps are ones the kit carries real marks for (Figma, Slack, Notion, zoom.us, Linear), not a browser, so no invented logo; a 16 GB Mac; swap left unchanged after Quit (macOS doesn't empty it at once); pressure settling to normal soon after a 6.42 GB app quits.
+
+Unresolved: alternate row bands follow the rows, not the visual position, so after Figma leaves the first visible row is banded (the app re-bands by position).
+
+Not checked: Safari and Firefox (Chrome only); a real phone; touch (nothing in it is interactive but Pause).

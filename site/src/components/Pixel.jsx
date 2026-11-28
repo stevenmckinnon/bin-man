@@ -21,34 +21,6 @@ export function Bin({ safety, level = 2, open = false, bags = 0, label, classNam
 
 const bin = (safety, extra = {}) => ({ safety, level: 2, open: false, selected: false, bags: 0, bagsAwaitingLorry: 0, crabSide: 0, ...extra });
 
-/** The three beats of the round, as little pieces of street. */
-export function StepScene({ kind }) {
-  const cols = 72, rows = 60;
-  let art;
-  if (kind === "look") {
-    art = streetRuns({
-      cols, rows, hour: 10, t: 2.1, frozen: false,
-      bins: [bin("safe", { level: 3, open: true, selected: true, crabSide: 1 }), bin("review", { level: 2 })],
-      crab: (l) => ({ x: l.stand(0).x, mood: "idle", walking: false, side: 1, look: { x: -1, y: 0 } }),
-    });
-  } else if (kind === "tick") {
-    art = streetRuns({
-      cols, rows, hour: 15, t: 0.3, frozen: false,
-      bins: [bin("safe", { level: 3, bags: 3 }), bin("review", { level: 2, bags: 1 })],
-      crab: (l) => ({ x: l.cols - l.crabCols - 1, mood: "glancing", walking: false, side: 0, look: { x: -1, y: 1 } }),
-    });
-  } else {
-    art = streetRuns({
-      cols, rows, hour: 18, t: 0.5, frozen: false,
-      bins: [bin("safe", { level: 1, bagsAwaitingLorry: 3 }), bin("safe", { level: 1 })],
-      crab: (l) => ({ x: l.cols - l.crabCols + 4, mood: "waving", walking: false, side: 0 }),
-      // Parked at the first bin, the bags mid-hop.
-      lorryElapsed: 0.83,
-    });
-  }
-  return <PixelArt art={art} className="step-scene" />;
-}
-
 /** The whole street, still: the hero's picture before (or without) JavaScript. */
 export function StreetStill() {
   const safety = ["safe", "safe", "safe", "safe", "review", "review", "review", "caution"];

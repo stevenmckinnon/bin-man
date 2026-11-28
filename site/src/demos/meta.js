@@ -15,12 +15,17 @@ export const DEMO_META = {
   },
   binday: {
     wide: [550, 364], compact: [358, 290], below: 520,
-    label: "Animated demo of bin day on a Mac desktop. The evening before, a notification from Bin Man arrives: Bin day tomorrow at 9:00, three things, 7.91 GB on the kerb, last call for anything else. Then Bin Man's menu bar glance opens, showing free space, what's on the kerb, the next bin day and a Collect now button.",
+    label: "Animated demo of bin day on a Mac desktop. The evening before, a notification from Bin Man arrives: Bin day tomorrow at 9:00, three things, 7.91 GB on the kerb, last call for anything else. Then Bin Man's menu bar glance opens, showing free space, what's on the kerb, the next bin day, memory pressure (normal) and a Collect now button.",
     caption: "The evening before bin day he reminds you, and the menu bar always shows what's out.",
   },
   keep: {
     wide: [560, 344], compact: [358, 316], below: 560,
     label: "Animated close-up of Bin Man's Big files bin. Keep this is pressed on a file called Taxes 2019.zip; the row leaves, the rows below close up, and the bar at the bottom says Keeping Taxes 2019.zip, with Undo. Undo is pressed and the row comes back.",
     caption: "Keep this, and he stops suggesting it. Undo is right there if you didn't mean it.",
+  },
+  memory: {
+    wide: [580, 516], compact: [358, 372], below: 580,
+    label: "Animated demo of Bin Man's Memory panel. The memory gauge in the window's toolbar turns from Memory to Memory tight, and Bin Man says on his street that memory's getting tight. The gauge is clicked and the Memory panel opens: memory pressure Tight, a bar showing where the memory is, and the open apps biggest first. Figma, with 9 helpers, open 4 days and holding 6.42 GB, carries his note: been open 4 days, quitting and reopening often shrinks it. Quit is pressed on Figma; it closes, the rows below move up, app memory shrinks in the bar, the gauge goes back to Memory, and he says Figma's gone home. Then Back to the bins closes the panel.",
+    caption: "When memory's tight he shows you who's using it, and you decide what to quit. There's no \"free up RAM\" button.",
   },
 };

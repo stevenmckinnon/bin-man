@@ -195,7 +195,7 @@ export default function OfficeDemo() {
         const wide = layout === "wide";
         return (
           <>
-            <Window className="bmo-win" lead={<ToolbarLead />} toolbar={wide ? <ToolbarIcons /> : undefined}>
+            <Window className="bmo-win" lead={<ToolbarLead title={wide} />} toolbar={wide ? <ToolbarIcons /> : undefined}>
               <div className="bmo-split">
                 <div className="bmo-main" aria-hidden="true">
                   <div className="bmo-strip"><StreetStrip cols={wide ? 193 : 114} rows={56} bins={wide ? 8 : 4} selected={2} mood={s.asked && !s.settled ? "onRadio" : "idle"} /></div>

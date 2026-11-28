@@ -19,3 +19,5 @@ Assumptions: kerb items each show as one bag (the app sizes bags by bytes per bi
 Unresolved: during the hauled hold the list is one row over the app's empty bands for about 5 s (true to the app, but quiet). Mid-crossfade the kerb bar dips for a frame or two (States' crossfade).
 
 Not checked: Safari and Firefox (Chrome only); a real phone (touch never matters here: nothing is interactive but Pause); fonts other than macOS's (the stage asks for the system font, so Windows shows Segoe UI).
+
+0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the phone layout drops the title beside it, which no longer fits in the visible crop. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.

@@ -25,6 +25,15 @@ for (const name of Object.keys(DEMO_META)) {
   }
 }
 
+// How it works: the three stills are in the page (drawn at build time, described for screen readers), and the
+// loops' drawing code (street/steps.js, steps-play.js) loads later, only when the cards come near the screen.
+for (const kind of ["look", "tick", "collect"]) {
+  const m = html.match(new RegExp(`<svg[^>]*data-step="${kind}"[^>]*>`));
+  if (!m) fail.push(`How it works still "${kind}" is not in the page`);
+  else if (!/role="img"/.test(m[0]) || !/aria-label="[^"]{20,}"/.test(m[0])) fail.push(`How it works still "${kind}" has no description`);
+}
+if (!readdirSync(join(dist, "assets")).some((f) => /^steps-play-.*\.js$/.test(f))) fail.push("no lazy chunk for the How it works loops");
+
 // What the homepage loads before anything else: its module script, the modules it preloads, its stylesheet.
 const first = [...html.matchAll(/(?:src|href)="\/assets\/([^"]+\.(?:js|css))"/g)].map((m) => m[1]);
 let js = 0, css = 0, jsGz = 0, cssGz = 0;
@@ -36,6 +45,7 @@ for (const f of first) {
   const text = body.toString();
   if (/ss-stage|lucide/.test(text)) fail.push(`${f} (first load) contains demo code`);
   if (/Have a run|binrun\.best/.test(text)) fail.push(`${f} (first load) contains Bin Run`);
+  if (/STEP_LOOPS|peering in/.test(text)) fail.push(`${f} (first load) contains the How it works loops`);
 }
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 console.log(`check: first load ${first.length} files: JS ${kb(js)} (${kb(jsGz)} gzipped), CSS ${kb(css)} (${kb(cssGz)} gzipped)`);
@@ -69,4 +79,4 @@ if (fail.length) {
   for (const f of fail) console.error(`check: ${f}`);
   process.exit(1);
 }
-console.log(`check: ${Object.keys(DEMO_META).length} demos, each with its posters; demo code stays out of the first load`);
+console.log(`check: ${Object.keys(DEMO_META).length} demos, each with its posters; three How it works stills; demo and loop code stay out of the first load`);

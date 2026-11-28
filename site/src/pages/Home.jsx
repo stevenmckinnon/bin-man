@@ -1,7 +1,8 @@
-import { HERO, BINS, SAFETY_LABEL, STEPS, PROMISES, BIN_DAY, HEAD_OFFICE, INSTALL, FAQ } from "../content.js";
+import { HERO, BINS, SAFETY_LABEL, STEPS, PROMISES, BIN_DAY, MEMORY, HEAD_OFFICE, INSTALL, FAQ } from "../content.js";
 import { REPO } from "../config.js";
 import { Header, Footer } from "../components/Chrome.jsx";
-import { Bin, Crab, StepScene } from "../components/Pixel.jsx";
+import { Bin, Crab } from "../components/Pixel.jsx";
+import { StepScene } from "../components/StepScene.jsx";
 import StreetDemo from "../islands/StreetDemo.jsx";
 import DownloadCTA from "../islands/DownloadCTA.jsx";
 import { DEMO_META } from "../demos/meta.js";
@@ -71,7 +72,7 @@ export default function Home({ release }) {
           <div className="wrap">
             <p className="eyebrow">What he checks</p>
             <h2 id="bins-title" className="display">Eight bins. One for each kind of clutter.</h2>
-            <p className="section-lede">Green bins are safe to bin. Amber ones are your stuff, so have a look first. The dark one with the red lid is the Trash.</p>
+            <p className="section-lede">Green bins are safe to bin. Amber ones are your stuff, so have a look first. The dark one with the red lid is the Trash. (Memory isn't a bin. It gets <a href="#memory">a gauge of its own</a>.)</p>
             <ul className="bins">
               {BINS.map((b) => (
                 <li key={b.id} className={`bin-card bin-${b.safety}`}>
@@ -114,6 +115,26 @@ export default function Home({ release }) {
               <ul className="points">{BIN_DAY.points.map((p) => <li key={p}>{p}</li>)}</ul>
             </div>
             <Demo name="binday" />
+          </div>
+        </section>
+
+        {/* Memory, after bin day: the other thing he keeps an eye on day to day, and before head office, whose
+            lists say what memory it sees. The demo sits on the left so it alternates with bin day's. */}
+        <section className="section section-memory" id="memory" aria-labelledby="memory-title">
+          <div className="wrap">
+            <p className="eyebrow">Memory</p>
+            <h2 id="memory-title" className="display">{MEMORY.heading}</h2>
+            <p className="section-lede">{MEMORY.lede}</p>
+            <div className="split-memory">
+              <Demo name="memory" />
+              <div className="memory-copy">
+                <ul className="memory-beats">
+                  {MEMORY.beats.map((b) => <li key={b.title}><h3>{b.title}</h3><p>{b.text}</p></li>)}
+                </ul>
+                <p className="memory-quiet">{MEMORY.quiet}</p>
+                <p className="note memory-wont">{MEMORY.wont}</p>
+              </div>
+            </div>
           </div>
         </section>
 

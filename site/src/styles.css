@@ -298,9 +298,12 @@ h2.display { font-size: 32px; }
 @media (max-width: 900px) { .steps { grid-template-columns: 1fr; max-width: 520px; } }
 .step-art {
   box-shadow: var(--border), var(--lift); margin: 4px 4px 28px; background: #6ec6f0;
-  aspect-ratio: 72 / 52; overflow: hidden;
+  aspect-ratio: 100 / 50; overflow: hidden; position: relative;
 }
-.step-art svg { width: 100%; height: auto; margin-top: -10%; }
+.step-art svg { display: block; width: 100%; height: 100%; }
+/* The live loop, exactly over the still (same box), shown once it has drawn its first frame */
+.step-canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: 0; }
+.step-art.is-live .step-canvas { opacity: 1; }
 .step h3 { font-size: 22px; display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .step-n, .install-n {
   display: inline-grid; place-items: center; flex: none;
@@ -346,11 +349,25 @@ h2.display { font-size: 32px; }
   .demo-keep .demo-poster-wide { display: none; }
   .demo-keep .demo-poster-compact { display: block; }
 }
+.demo-memory .demo-box { width: min(100%, 580px); aspect-ratio: 580 / 516; }
+@container (max-width: 579.98px) {
+  .demo-memory .demo-box { width: min(100%, 358px); aspect-ratio: 358 / 372; }
+  .demo-memory .demo-poster-wide { display: none; }
+  .demo-memory .demo-poster-compact { display: block; }
+}
 .safety-demo { max-width: 560px; margin-top: 64px; }
 .section-night .demo-caption { color: #c9cce0; }
 .office-demo { margin-top: 48px; }
 .caption { margin-top: 18px; color: var(--ink-2); font-size: 16px; }
 
+/* Memory: the demo on the left (alternating with bin day's on the right), the three beats beside it */
+.split-memory { display: grid; grid-template-columns: minmax(0, 580px) minmax(0, 1fr); gap: 56px; align-items: start; margin-top: 48px; }
+@media (max-width: 1100px) { .split-memory { grid-template-columns: 1fr; gap: 32px; } .split-memory .demo { max-width: 580px; } }
+.memory-beats { list-style: none; padding: 0; margin: 0; display: grid; gap: 22px; }
+.memory-beats h3 { font-size: 20px; margin-bottom: 6px; }
+.memory-beats p, .memory-quiet { font-size: 17px; }
+.memory-quiet { margin-top: 22px; color: var(--ink-2); }
+.memory-wont { margin-top: 24px; }
 .section-bins { background: var(--paper-2); border-top: 4px solid var(--ink); border-bottom: 4px solid var(--ink); }
 .bins { list-style: none; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
 @media (max-width: 1100px) { .bins { grid-template-columns: repeat(2, 1fr); } }

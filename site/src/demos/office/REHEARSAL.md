@@ -17,3 +17,5 @@ Review (fresh eye): the cursor rested on the question bubble's words after the c
 Assumptions: the empty pane's two suggestion chips are the app's; the activity rows' wording comes from the app's sample turn ("Went looking for builder's rubble · 6 piles, 7.9 GB").
 
 Not checked: Safari, Firefox, a real phone; the turned-down section of the card (left out for restraint).
+
+0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the phone layout drops the title beside it, which no longer fits in the visible crop. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.

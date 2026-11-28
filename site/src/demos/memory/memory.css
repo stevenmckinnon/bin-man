@@ -1,0 +1,105 @@
+/* Memory. Wide: the window at one 16px gutter top, left and bottom, its main column exactly the stage's width so it
+   runs on past the right edge through its chat pane, as `keep` does; the street on top, the Memory panel in the
+   bin list's place, the kerb bar at the foot. Compact: the same window without the street (the toolbar gauge and
+   the panel are the story), one-line legend rows, the apps list a little denser. Values from MemoryViews.swift
+   and the app's own renders (build/ui-smoke, --render-memory). */
+
+.bm-memory .bmm-win { position: absolute; left: 16px; top: 16px; width: 944px; height: 484px; }
+/* The family's hero shadow falls 70px below a window; inside this 16px gutter on the cream page the stage would
+   slice it into a grey plate. The same depth, fitted to the gutter, so nothing of it is cut. */
+.bm-memory .ss-stage .bmm-win { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 7px 14px -7px rgba(0, 0, 0, 0.55); }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-win { width: 742px; height: 340px; }
+.bm-memory .bmm-split { display: flex; height: 100%; }
+.bm-memory .bmm-main { position: relative; display: flex; flex-direction: column; width: 564px; flex: none; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-main { width: 342px; }
+.bm-memory .bmm-chat { flex: 1; background: #1e1e20; border-left: 1px solid #343436; }
+
+
+/* The two views below the street, crossfaded in one box: the bin's list, then the panel */
+.bm-memory .bmm-views { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.bm-memory .bmm-view { position: absolute; inset: 0; display: flex; flex-direction: column; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity 0.22s ease, transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), visibility 0s linear 0.3s; will-change: transform; }
+.bm-memory .bmm-view[data-on] { opacity: 1; visibility: visible; transform: none; transition: opacity 0.26s ease 0.12s, transform 0.36s cubic-bezier(0.25, 0.8, 0.25, 1) 0.12s, visibility 0s; }
+
+/* The bin's list (filler, as the window looks before the gauge is clicked) */
+.bm-memory .bmm-binhead { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; background: var(--ss-surface); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.bm-memory .bmm-binname { font-size: 19px; font-weight: 700; }
+.bm-memory .bmm-safety { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c7c7cc; }
+.bm-memory .bmm-safety i { width: 7px; height: 7px; border-radius: 50%; background: var(--ss-success); }
+.bm-memory .bmm-binsize { margin-left: auto; font-size: 15px; color: #a1a1a6; font-variant-numeric: tabular-nums; }
+.bm-memory .bmm-binlist { padding: 6px 8px 0; background: repeating-linear-gradient(to bottom, transparent 0 50px, #292929 50px 100px) 8px 6px / calc(100% - 16px) 100% no-repeat; }
+.bm-memory .bmm-binrow { border-radius: 6px; }
+.bm-memory .bmm-binlead { display: inline-flex; align-items: center; gap: 12px; }
+
+/* The panel's header: title and tag, his line, the breakdown bar and its legend */
+.bm-memory .bmm-head { flex: none; padding: 12px 16px 12px; background: var(--ss-surface); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.bm-memory .bmm-head__top { display: flex; align-items: center; gap: 8px; }
+.bm-memory .bmm-title { font-size: 19px; font-weight: 600; line-height: 24px; }
+.bm-memory .bmm-tag { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 13px; color: var(--ss-text); }
+.bm-memory .bmm-tag i { width: 7px; height: 7px; border-radius: 50%; background: #ffd60a; transition: background-color 0.4s ease; }
+.bm-memory .bmm-tag[data-level="normal"] i { background: var(--ss-success); }
+.bm-memory .bmm-back { margin-left: auto; height: 22px; padding: 0 9px; font-size: 12px; border-radius: 5px; }
+.bm-memory .bmm-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 18px; }
+.bm-memory .bmm-line__crab { width: 23px; height: 18px; flex: none; }
+.bm-memory .bmm-line__text { display: block; font-size: 13px; font-style: italic; color: #e5e5ea; line-height: 18px; white-space: nowrap; }
+.bm-memory .bmm-bar { display: flex; gap: 1px; height: 10px; margin-top: 12px; border-radius: 4px; overflow: hidden; }
+.bm-memory .bmm-seg { flex: 1 1 0; min-width: 2px; transition: flex-grow 0.9s cubic-bezier(0.25, 0.8, 0.25, 1); }
+.bm-memory .bmm-seg-app, .bm-memory .bmm-key-app i { background: #0a84ff; }
+.bm-memory .bmm-seg-wired, .bm-memory .bmm-key-wired i { background: #bf5af2; }
+.bm-memory .bmm-seg-compressed, .bm-memory .bmm-key-compressed i { background: #ff9f0a; }
+.bm-memory .bmm-seg-cached, .bm-memory .bmm-key-cached i { background: #3f8f8f; }
+.bm-memory .bmm-seg-free, .bm-memory .bmm-key-free i { background: rgba(255, 255, 255, 0.12); }
+.bm-memory .bmm-legend { display: grid; row-gap: 3px; margin-top: 7px; font-size: 11px; line-height: 15px; white-space: nowrap; }
+.bm-memory .bmm-legend__line { display: flex; gap: 12px; }
+/* Swap isn't part of the bar: it stands apart at the end of the first line */
+.bm-memory .bmm-key-swap { margin-left: auto; }
+.bm-memory .bmm-key { display: inline-flex; align-items: center; gap: 4px; }
+.bm-memory .bmm-key i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.bm-memory .bmm-key__name { color: var(--ss-text); }
+.bm-memory .bmm-key__value { color: var(--ss-text-strong); font-variant-numeric: tabular-nums; }
+.bm-memory .bmm-key__note { color: var(--ss-text-faint); }
+
+/* Open apps: the list header, then the rows (kit Row) on the app's alternating bands */
+.bm-memory .bmm-apps { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bm-memory .bmm-apps__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 16px 6px; font-size: 12px; font-weight: 600; color: var(--ss-text); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.bm-memory .bmm-apps__hint { font-size: 11px; font-weight: 400; color: var(--ss-text-faint); }
+.bm-memory .bmm-list { flex: 1; min-height: 0; overflow: hidden; padding: 4px 8px 0; }
+.bm-memory .bmm-row { --ss-row-title: 13px; --ss-row-subtitle: 11px; --ss-row-line: 17px; --ss-row-line-2: 15px; border-radius: 6px; }
+.bm-memory .bmm-row .ss-row__title { font-weight: 500; }
+.bm-memory .bmm-row .ss-row__subtitle { color: var(--ss-text); }
+.bm-memory .ss-collapse:nth-child(even) .bmm-row { background: #262626; }
+.bm-memory .bmm-reason { display: inline-flex; align-items: center; gap: 5px; margin: 2px 0 6px; font-size: 11px; line-height: 15px; color: #d1d1d6; white-space: nowrap; }
+.bm-memory .bmm-reason svg { flex: none; color: #a1a1a6; }
+.bm-memory .bmm-trail { display: flex; align-items: center; gap: 12px; }
+.bm-memory .bmm-size { font-size: 12.5px; color: #a1a1a6; font-variant-numeric: tabular-nums; }
+.bm-memory .bmm-quitslot { display: inline-flex; justify-content: flex-end; min-width: 64px; }
+.bm-memory .bmm-quit { height: 20px; padding: 0 8px; font-size: 11.5px; border-radius: 5px; }
+.bm-memory .bmm-asking { display: inline-flex; align-items: center; gap: 5px; height: 20px; font-size: 11.5px; color: var(--ss-text); white-space: nowrap; }
+
+/* Its size and icon sit on its first line: the window's foot can cut under that line cleanly */
+.bm-memory .bmm-bg { display: flex; align-items: flex-start; gap: 10px; padding: 10px 8px 8px; }
+.bm-memory .bmm-bg__icon { flex: none; width: 24px; margin-top: 0.5px; color: #5c5c61; }
+.bm-memory .bmm-bg__text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; flex: 1; font-size: 13px; line-height: 17px; color: var(--ss-text); }
+.bm-memory .bmm-bg__text span + span { font-size: 11px; line-height: 15px; color: var(--ss-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-memory .bmm-bg__size { flex: none; margin-right: 76px; font-size: 12.5px; line-height: 17px; color: #77777c; font-variant-numeric: tabular-nums; }
+
+/* The kerb bar, the window's foot */
+.bm-memory .bmm-kerb { display: flex; align-items: center; gap: 12px; flex: none; height: 48px; padding: 0 12px 0 16px; background: #1e1e1e; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.bm-memory .bmm-kerb__text { flex: 1; min-width: 0; color: var(--ss-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Compact: no kerb bar or list header; the window's foot is the list's. His line takes two lines, always, so
+   nothing under it moves when it changes. The size moves up to the name's line, Quit stays at the end. */
+.bm-memory .ss-stage[data-layout="compact"] .bmm-head { padding: 10px 12px 11px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-title { font-size: 17px; line-height: 22px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-line { align-items: flex-start; height: 34px; margin-top: 5px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-line__crab { margin-top: 0; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-line__text { font-size: 12.5px; line-height: 17px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-bar { margin-top: 8px; height: 8px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-legend { margin-top: 6px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-key-swap { margin-left: 0; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-list { padding: 2px 4px 0; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-row { --ss-row-meta: 12px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-reason { white-space: normal; align-items: flex-start; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-reason svg { margin-top: 2px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-quitslot { min-width: 0; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-binhead { padding: 10px 12px; }
+.bm-memory .ss-stage[data-layout="compact"] .bmm-bg__size { margin-right: 52px; }

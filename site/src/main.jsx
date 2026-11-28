@@ -22,6 +22,17 @@ document.addEventListener("click", (e) => {
 
 refreshRelease();
 
+// How it works: three small loops of street over their stills, loaded as the cards come near, never for reduced motion.
+const steps = document.querySelectorAll("[data-step]");
+if (steps.length && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const io = new IntersectionObserver((es) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    import("./street/steps-play.js").then((m) => m.playSteps(steps)).catch(() => {});
+  }, { rootMargin: "200px 0px" });
+  steps.forEach((s) => io.observe(s));
+}
+
 // The app demos: prerendered as posters; each one's code (and the kit with it) loads only as it comes near the
 // screen, and not at all for reduced motion, where the poster is the demo.
 const demos = document.querySelectorAll("[data-demo]");

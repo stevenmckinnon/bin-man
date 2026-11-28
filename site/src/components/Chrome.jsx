@@ -15,6 +15,7 @@ export function Header({ home = false }) {
           <nav className="nav" aria-label="Main">
             <a href={`${base}#how`}>How it works</a>
             <a href={`${base}#safety`}>Safety</a>
+            <a href={`${base}#memory`}>Memory</a>
             <a href={`${base}#install`}>Install</a>
             <a href={`${base}#faq`}>FAQ</a>
           </nav>

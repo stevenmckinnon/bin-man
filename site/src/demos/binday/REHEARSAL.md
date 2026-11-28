@@ -15,3 +15,5 @@ Film: `--gate` passes on both widths and `--states`. Fixed: a desktop with nothi
 Review (fresh eye): the banner is narrower than macOS's 344 pt on the phone (302) so it keeps the gutter: a deliberate compromise; the wallpaper is a plain dusk gradient, not a real macOS wallpaper.
 
 Not checked: Safari, Firefox, a real phone.
+
+0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the wide glance has the real glance's memory row (dot, Normal, Details…); the phone glance keeps its three rows, as it already left out the last haul. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.
