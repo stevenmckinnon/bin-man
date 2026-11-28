@@ -16,11 +16,11 @@ import Testing
                     _ = Voice.putOut(count: c, kerbBytes: b)
                     _ = Voice.bigPutOut(count: c, kerbBytes: b)
                     _ = Voice.collected(b, count: c)
-                    _ = Voice.collectedPartly(b, failures: c)
+                    _ = Voice.collectionOutcome(moved: c, bytes: b, stuck: [.system, .needsFullDiskAccess, .running])
+                    _ = Voice.collectionOutcome(moved: 0, bytes: b, stuck: Array(repeating: .needsFullDiskAccess, count: min(max(1, c), 50)))
                     _ = Voice.droppedOn(count: c, kerbBytes: b)
                     _ = Voice.binDayWaiting(count: c, bytes: b)
                     _ = Voice.proposalOnKerb(count: c, bytes: b)
-                    _ = Voice.binPartial(b, failures: c)
                     _ = Voice.skipPartly(b, failures: c)
                 }
                 _ = Voice.kerbTidied(c)
@@ -99,14 +99,14 @@ import Testing
                     _ = Voice.binDayReminder(when: "tomorrow at 9:00", count: c, bytes: b)
                     _ = Voice.binDayAsk(count: c, bytes: b)
                     _ = Voice.binDayCollected(b, count: c)
-                    _ = Voice.binDayCollectedPartly(b, failures: c)
+                    _ = Voice.binDayOutcome(moved: c, bytes: b, stuck: [.system, .noPermission])
                 }
             }
             _ = Voice.binDayCollectionFailed; _ = Voice.binDayNothingOut
             _ = Voice.stillHere(binDay: "Thursday 9:00")
         }
         // The partly-collected note isn't picked from variants, so add it by hand.
-        return notes + counts.flatMap { c in sizes.map { ("partly", [Voice.binDayCollectedPartly($0, failures: c).body]) } }
+        return notes + counts.flatMap { c in sizes.map { ("partly", [Voice.binDayOutcome(moved: c, bytes: $0, stuck: [.system, .needsFullDiskAccess, .running]).body]) } }
     }
 
     static func sampleFinds() -> [RummageFind] {

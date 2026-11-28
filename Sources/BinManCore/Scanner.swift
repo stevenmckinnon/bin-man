@@ -81,12 +81,14 @@ public struct DiskScanner: Sendable {
                 }
             }
 
-            let items = await measure(units, cancel: flag)
+            let measured = await measure(units, cancel: flag)
                 .filter { $0.bytes > 0 }
                 .sorted { $0.bytes > $1.bytes }
+            let items = measured.filter { $0.hold == nil }
+            let held = measured.filter { $0.hold != nil }
 
             var note: String?
-            if items.isEmpty {
+            if items.isEmpty, held.isEmpty {
                 if bin.sources.isEmpty {
                     note = Voice.Projects.noFolders
                 } else if bin.sources.contains(where: { if case .oldProjects = $0.strategy { true } else { false } }) {
@@ -97,7 +99,7 @@ public struct DiskScanner: Sendable {
             }
             let elapsed = Date().timeIntervalSince(started)
             Self.log.debug("Scanned \(bin.id, privacy: .public): \(items.count) items in \(elapsed, format: .fixed(precision: 2))s")
-            return ScanResult(category: bin, items: items, note: note, unreadableSourceIDs: unreadable, scannedAt: now())
+            return ScanResult(category: bin, items: items, note: note, unreadableSourceIDs: unreadable, scannedAt: now(), held: held)
         } onCancel: {
             flag.cancel()
         }
@@ -108,7 +110,7 @@ public struct DiskScanner: Sendable {
     /// One thing to measure.
     private enum Unit: Sendable {
         /// `threads`: one big cache gets several walkers; many small children are already parallel.
-        case measure(URL, modified: Date?, sourceID: String, threads: Int, project: ScanItem.ProjectDetail? = nil)
+        case measure(URL, modified: Date?, sourceID: String, threads: Int, project: ScanItem.ProjectDetail? = nil, hold: HoldReason? = nil)
         case findLarge(root: URL, source: CleanupSource, minBytes: Int64, olderThanDays: Int)
     }
 
@@ -151,7 +153,7 @@ public struct DiskScanner: Sendable {
         case .wholeFolder:
             guard !children.isEmpty, policy.mayBin(root).isAllowed else { return .units([]) }
             let modified = try? root.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            return .units([.measure(root, modified: modified, sourceID: source.id, threads: 6)])
+            return .units([.measure(root, modified: modified, sourceID: source.id, threads: 6, hold: policy.hold(root))])
 
         case .largeOldFiles(let minBytes, let days):
             return .units([.findLarge(root: root, source: source, minBytes: minBytes, olderThanDays: days)])
@@ -168,7 +170,7 @@ public struct DiskScanner: Sendable {
                     let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     let detail = ScanItem.ProjectDetail(project: project.path, lastWorked: project.lastWorked,
                                                         relative: candidate.relative, reason: candidate.rule.reason)
-                    units.append(.measure(url, modified: modified, sourceID: source.id, threads: 2, project: detail))
+                    units.append(.measure(url, modified: modified, sourceID: source.id, threads: 2, project: detail, hold: policy.hold(url)))
                 }
             }
             return .units(units)
@@ -195,7 +197,7 @@ public struct DiskScanner: Sendable {
                     guard let touched, touched < cutoff else { continue }
                 }
                 guard policy.mayBin(child).isAllowed else { continue }
-                units.append(.measure(child, modified: modified, sourceID: source.id, threads: 2))
+                units.append(.measure(child, modified: modified, sourceID: source.id, threads: 2, hold: policy.hold(child)))
             }
             return .units(units)
         }
@@ -223,9 +225,9 @@ public struct DiskScanner: Sendable {
     /// Blocking.
     private func run(_ unit: Unit, cancel: CancellationFlag) -> [ScanItem] {
         switch unit {
-        case .measure(let url, let modified, let sourceID, let threads, let project):
+        case .measure(let url, let modified, let sourceID, let threads, let project, let hold):
             guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: threads, cancel: cancel) else { return [] }
-            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project)]
+            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project, hold: hold)]
 
         case .findLarge(let root, let source, let minBytes, let days):
             let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
@@ -234,7 +236,7 @@ public struct DiskScanner: Sendable {
             return files.compactMap { file in
                 let url = URL(fileURLWithPath: file.path)
                 guard policy.mayBin(url).isAllowed else { return nil }
-                return ScanItem(url: url, bytes: file.bytes, modified: file.modified, sourceID: source.id)
+                return ScanItem(url: url, bytes: file.bytes, modified: file.modified, sourceID: source.id, hold: policy.hold(url))
             }
         }
     }

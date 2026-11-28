@@ -356,10 +356,6 @@ public enum Voice {
              "That's \(freed.bytesString) on the lorry. Empty the Trash, mind, or it's just moved house."])
     }
 
-    public static func binPartial(_ freed: Int64, failures: Int) -> String {
-        "Got \(freed.bytesString), but \(things(failures)) wouldn't budge. Probably still in use. I don't wrestle open apps."
-    }
-
     // MARK: Head office (street lines)
 
     public static var thinking: String {
@@ -574,16 +570,7 @@ public enum Voice {
              "Done. \(things(count).capitalizedFirst) in the Trash. Changed your mind? Put it back."])
     }
 
-    /// Some things wouldn't go; they're still on the kerb.
-    public static func collectedPartly(_ bytes: Int64, failures: Int) -> String {
-        let stuck = failures == 1 ? "1 thing wouldn't budge" : "\(failures.formatted()) things wouldn't budge"
-        return say(["Got \(bytes.bytesString), but \(stuck). Still on the kerb. Probably in use.",
-                    "\(bytes.bytesString) collected. \(stuck.capitalizedFirst), so I've left it on the kerb.",
-                    "Mostly done: \(bytes.bytesString) hauled, \(stuck). Have a look in Review.",
-             "\(bytes.bytesString) on the lorry. \(stuck.capitalizedFirst). Probably in use; it's still on the kerb."])
-    }
-
-    /// Nothing would go.
+    /// Nothing would go (and no reason was recorded; see `collectionOutcome`).
     public static var collectionFailed: String {
         say(["Nothing would budge. It's all still on the kerb. Have a look in Review for why.",
              "Lorry came back empty. Things are still on the kerb; Review says why.",
@@ -1120,10 +1107,6 @@ public enum Voice {
         ]))
     }
 
-    public static func binDayCollectedPartly(_ bytes: Int64, failures: Int) -> Note {
-        let stuck = failures == 1 ? "1 thing wouldn't budge" : "\(failures.formatted()) things wouldn't budge"
-        return Note(title: "Collected \(bytes.bytesString)", body: "Bin day done, mostly. \(stuck.capitalizedFirst), so it's still on the kerb. Probably in use.")
-    }
 
     public static var binDayCollectionFailed: Note {
         Note(title: "Bin day", body: say(["Nothing would budge. It's all still on the kerb; have a look when you can.",
@@ -1297,7 +1280,7 @@ public enum Voice {
             ("Then collection", "On collection, it all goes to the Trash. Only ever the Trash, so you can put it back."),
         ]
         public static let folders = "When I start looking, macOS will ask about Downloads, Documents and Desktop. That's me knocking. Say yes and I can check them."
-        public static let fullDiskAccess = "Full Disk Access lets me see the Trash and old iPhone backups too. Optional; everything else works without it."
+        public static let fullDiskAccess = "Full Disk Access lets me see the Trash and old iPhone backups, and clear an app's container when you uninstall it. Optional."
         public static let fullDiskOn = "Full Disk Access is on. Lovely, I can see everything I need."
         public static let fullDiskOff = "Not yet. Switch on Bin Man in that list, then come back here."
         public static let headOfficeFound = "Head office is Claude, through Claude Code on this Mac. Found it, so you can ask me anything."
@@ -1735,5 +1718,69 @@ extension Voice {
         public static var sensitive: String {
             say(["Its passwords and profiles stay put. Those are yours, not rubbish."])
         }
+    }
+}
+
+
+// MARK: - When things stay on the kerb (0.13)
+
+extension Voice {
+    /// "3 need Full Disk Access, 1 belongs to the system": the commonest two reasons, by count.
+    public static func stuckReasons(_ codes: [CollectProblem.Code]) -> String {
+        var counts: [CollectProblem.Code: Int] = [:]
+        for code in codes { counts[code, default: 0] += 1 }
+        let ordered = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.rawValue < $1.key.rawValue }
+        var parts = ordered.prefix(2).map { phrase($0.key, $0.value) }
+        let rest = ordered.dropFirst(2).reduce(0) { $0 + $1.value }
+        if rest > 0 { parts.append("\(rest) for other reasons") }
+        return parts.joined(separator: ", ")
+    }
+
+    static func phrase(_ code: CollectProblem.Code, _ n: Int) -> String {
+        let one = n == 1
+        switch code {
+        case .needsFullDiskAccess: return "\(n) need\(one ? "s" : "") Full Disk Access"
+        case .system: return "\(n) belong\(one ? "s" : "") to the system"
+        case .noPermission: return "macOS wouldn't let me move \(n)"
+        case .running: return "\(n) \(one ? "is" : "are") open"
+        case .changed: return "\(n) changed since"
+        case .gone: return "\(n) \(one ? "has" : "have") gone already"
+        case .waiting: return "\(n) \(one ? "is" : "are") waiting for \(one ? "its" : "their") app"
+        case .trashFailed: return "\(n) the Trash wouldn't take"
+        case .noBin: return "\(n) \(one ? "has" : "have") no bin now"
+        case .refused: return "\(n) I'm not allowed to take"
+        }
+    }
+
+    /// After a collection that left something on the kerb. True to what happened: never "mostly
+    /// done" when nothing went.
+    public static func collectionOutcome(moved: Int, bytes: Int64, stuck codes: [CollectProblem.Code]) -> String {
+        // The bubble names the commonest reason (Review has every one).
+        let reason = commonestReason(codes)
+        let n = codes.count
+        if moved == 0 {
+            return say(["Nothing went: \(reason). Review says why.",
+                        "Lorry came back empty: \(reason).",
+                        "Not a thing moved: \(reason). It's all on the kerb."])
+        }
+        return say(["\(moved) went (\(bytes.bytesString)), \(n) stayed: \(reason).",
+                    "Took \(moved), \(bytes.bytesString). \(n) stayed: \(reason).",
+                    "\(bytes.bytesString) on the lorry. \(n) stayed: \(reason)."])
+    }
+
+    /// "3 need Full Disk Access", plus "and more" when there are other reasons too.
+    public static func commonestReason(_ codes: [CollectProblem.Code]) -> String {
+        var counts: [CollectProblem.Code: Int] = [:]
+        for code in codes { counts[code, default: 0] += 1 }
+        guard let top = counts.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key.rawValue > $1.key.rawValue }) else { return "no reason given" }
+        return phrase(top.key, top.value) + (counts.count > 1 ? " and more" : "")
+    }
+
+    public static func binDayOutcome(moved: Int, bytes: Int64, stuck codes: [CollectProblem.Code]) -> Note {
+        let reasons = stuckReasons(codes)
+        if moved == 0 {
+            return Note(title: "Bin day", body: "Nothing went: \(reasons). It's all still on the kerb; Review says why.")
+        }
+        return Note(title: "Collected \(bytes.bytesString)", body: "Bin day done: \(moved) went, \(codes.count) stayed (\(reasons)). Review says why.")
     }
 }

@@ -76,7 +76,10 @@ struct TestMover: FileMover {
         let summary = lorry(stuck: ["busy"]).collect(kerb: &kerb, history: &history, trigger: .binDay)
         #expect(summary.collected.map(\.name) == ["a", "b"])
         #expect(summary.failed.map(\.item.name) == ["busy"])
-        #expect(summary.failed.first?.reason == "in use")
+        #expect(summary.failed.first?.reason == "The Trash wouldn't take it: in use")
+        #expect(summary.failed.first?.problem.code == .trashFailed)
+        #expect(kerb.items.first { $0.name == "busy" }?.lastProblem?.code == .trashFailed) // kept on the kerb item
+        #expect(summary.haul?.failures?.count == 1) // and with the haul
         #expect(kerb.items.map(\.name) == ["busy"])
         #expect(home.exists("Library/Caches/busy/blob"))
         #expect(history.latest?.items.map(\.name) == ["a", "b"])

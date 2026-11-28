@@ -48,7 +48,7 @@ If you've installed [Claude Code](https://claude.com/claude-code) and signed in 
 ## Permissions, and why
 
 - **Downloads, Documents, Desktop:** macOS asks the first time he looks. Downloads for old installers, Documents and Desktop for very big files you haven't touched in a year. Say no and those bins stay empty; everything else works.
-- **Full Disk Access (optional):** lets him see the Trash and iPhone backups. System Settings → Privacy & Security → Full Disk Access.
+- **Full Disk Access (optional):** lets him see the Trash and iPhone backups, and remove an app's containers when you uninstall it (macOS guards `~/Library/Containers` and `~/Library/Group Containers` from any app without it). System Settings → Privacy & Security → Full Disk Access.
 - **Notifications (optional):** for bin day.
 - **Open at login (optional):** so bin day still happens after a restart.
 

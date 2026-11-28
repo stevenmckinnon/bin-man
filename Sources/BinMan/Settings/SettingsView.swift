@@ -325,6 +325,19 @@ struct ScanningSettings: View {
                 Text("He looks for build and dependency folders (node_modules, .build, Pods and the like) beside the file that makes them again, in projects with no changes for this long. Only in these folders, never your whole home.")
                     .formFooter()
             }
+            Section {
+                let on = FullDiskAccess.granted()
+                HStack {
+                    Label(on ? "Full Disk Access is on" : "Full Disk Access is off", systemImage: on ? "checkmark.circle.fill" : "circle.dashed")
+                    Spacer()
+                    if !on { Button("Open System Settings") { FullDiskAccess.openSettings() } }
+                }
+            } header: {
+                Text("Full Disk Access")
+            } footer: {
+                Text("Optional. It lets Bin Man see the Trash and iPhone backups, and remove an app's container and group containers when you uninstall it (macOS guards those from every app without it).")
+                    .formFooter()
+            }
         }
         .formStyle(.grouped)
     }

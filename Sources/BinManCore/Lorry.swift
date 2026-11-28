@@ -9,6 +9,18 @@ public struct Lorry: Sendable {
     public struct Failure: Sendable, Equatable {
         public let item: KerbItem
         public let reason: String
+        /// The fixed code and the underlying error.
+        public let problem: CollectProblem
+
+        public init(item: KerbItem, reason: String, problem: CollectProblem? = nil) {
+            self.item = item
+            self.reason = reason
+            self.problem = problem ?? CollectProblem(code: .refused, message: reason)
+        }
+
+        public init(item: KerbItem, problem: CollectProblem) {
+            self.init(item: item, reason: problem.message, problem: problem)
+        }
     }
 
     /// What one trip did.
@@ -65,7 +77,8 @@ public struct Lorry: Sendable {
         var appGone: [String: Bool] = [:]
         for item in uninstalls where item.uninstall?.role == .app {
             guard let tag = item.uninstall, let approved = tag.approved else { continue }
-            switch collector.trashApp(approved) {
+            let report = collector.trashAppReport(approved)
+            switch report.outcome {
             case .trashed(let to):
                 appGone[tag.group] = true
                 collected.append(item)
@@ -76,7 +89,7 @@ public struct Lorry: Sendable {
                 collected.append(item)
             case .refused(let why), .failed(let why):
                 appGone[tag.group] = false
-                failed.append(Failure(item: item, reason: why))
+                failed.append(Failure(item: item, reason: why, problem: report.problem))
             }
         }
         for item in uninstalls where item.uninstall?.role == .leftover {
@@ -84,15 +97,16 @@ public struct Lorry: Sendable {
             // A group whose app isn't on the kerb any more (taken in, or gone) still collects
             // what's left of it; one whose app was refused just now waits for it.
             if appGone[tag.group] == false {
-                failed.append(Failure(item: item, reason: "Waiting for \(tag.app) to go first."))
+                failed.append(Failure(item: item, problem: CollectProblem(code: .waiting, message: "Waiting for \(tag.app) to go first.")))
                 continue
             }
             // A leftovers-only tidy: the app is still installed, so its files only go while it's closed.
             if tag.isLeftoversOnly, let appPath = tag.appPath, !collector.running.processes(inside: appPath).isEmpty {
-                failed.append(Failure(item: item, reason: "\(tag.app) is open. Quit it, then collect again."))
+                failed.append(Failure(item: item, problem: CollectProblem(code: .running, message: "\(tag.app) is open. Quit it, then collect again.")))
                 continue
             }
-            switch collector.trashLeftover(item.url, owners: tag.owners) {
+            let report = collector.trashLeftoverReport(item.url, owners: tag.owners)
+            switch report.outcome {
             case .trashed(let to):
                 collected.append(item)
                 haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
@@ -100,12 +114,12 @@ public struct Lorry: Sendable {
             case .deleted:
                 collected.append(item)
             case .refused(let why), .failed(let why):
-                failed.append(Failure(item: item, reason: why))
+                failed.append(Failure(item: item, reason: why, problem: report.problem))
             }
         }
         for item in items where item.uninstall == nil {
             guard let bin = bins.first(where: { $0.id == item.binID }) else {
-                failed.append(Failure(item: item, reason: "It doesn't belong to any bin now."))
+                failed.append(Failure(item: item, problem: CollectProblem(code: .noBin, message: "It doesn't belong to any bin now.")))
                 continue
             }
             let scanItem = ScanItem(url: item.url, bytes: item.bytes, modified: nil, sourceID: item.sourceID)
@@ -123,16 +137,20 @@ public struct Lorry: Sendable {
                 collected.append(item)
                 haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: nil, binID: item.binID))
             case .refused(let why), .failed(let why):
-                failed.append(Failure(item: item, reason: why))
+                failed.append(Failure(item: item, reason: why, problem: report.problem))
             }
         }
-        let haul = haulItems.isEmpty ? nil : Haul(date: now, trigger: trigger, items: haulItems)
+        var haul = haulItems.isEmpty ? nil : Haul(date: now, trigger: trigger, items: haulItems)
+        // A partly-failed collection keeps what stayed, and why, with the haul.
+        if !failed.isEmpty { haul?.failures = failed.map { Haul.Failure(path: $0.item.path, problem: $0.problem) } }
         return Trip(haul: haul, collected: collected, failed: failed)
     }
 
     /// Takes what was collected off the kerb and records the haul. Failed items stay out.
     public static func apply(_ trip: Trip, kerb: inout KerbStore, history: inout HaulHistory) {
         kerb.remove(paths: trip.collected.map(\.path))
+        // What stayed keeps its reason until it goes or is taken in.
+        for failure in trip.failed { kerb.setProblem(failure.problem, path: failure.item.path) }
         if let haul = trip.haul { history.record(haul) }
     }
 

@@ -55,7 +55,7 @@ final class UninstallSession: Identifiable {
     var dataLeftBehind: [Leftover] { dataItems.filter { !ticked.contains($0.path) } }
     /// "Also remove its data": every confident data item ticked.
     var removesData: Bool {
-        let confident = dataItems.filter { $0.confidence == .confident }
+        let confident = dataItems.filter { $0.confidence == .confident && $0.hold == nil }
         return !confident.isEmpty && confident.allSatisfy { ticked.contains($0.path) }
     }
 
@@ -126,12 +126,13 @@ final class UninstallSession: Identifiable {
     /// "Also remove its data": ticks (or unticks) the confident data items. Name-only matches stay
     /// as they are: those are ticked by hand or not at all.
     func setRemovesData(_ on: Bool) {
-        let confident = dataItems.filter { $0.confidence == .confident }.map(\.path)
+        let confident = dataItems.filter { $0.confidence == .confident && $0.hold == nil }.map(\.path)
         if on { ticked.formUnion(confident) } else { ticked.subtract(confident) }
         sayWhatsTicked()
     }
 
     func toggle(_ path: String) {
+        guard plan?.items.first(where: { $0.path == path })?.hold == nil else { return }
         if ticked.contains(path) { ticked.remove(path) } else { ticked.insert(path) }
         sayWhatsTicked()
     }
@@ -240,6 +241,12 @@ extension BinManModel {
         case .refused(let why):
             session.line = why
         }
+    }
+
+    /// "Check again" (and coming back to the app): the same app looked at afresh, keeping the card.
+    func recheckUninstall() {
+        guard let session = uninstall, session.phase == .ready else { return }
+        beginUninstall(session.url)
     }
 
     func dismissUninstall() {

@@ -112,15 +112,18 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
     /// Which of the bin's sources this came from.
     public let sourceID: String
     public let project: ProjectDetail?
+    /// Found, but this user can't move it (scans keep these out of `items`, in `held`).
+    public let hold: HoldReason?
 
     public var name: String { url.lastPathComponent }
 
-    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil) {
+    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil, hold: HoldReason? = nil) {
         self.url = url
         self.bytes = bytes
         self.modified = modified
         self.sourceID = sourceID
         self.project = project
+        self.hold = hold
     }
 }
 
@@ -142,15 +145,21 @@ public struct ScanResult: Identifiable, Sendable {
     /// Sources that exist but couldn't be read (usually missing Full Disk Access).
     public var unreadableSourceIDs: [String]
     public var scannedAt: Date
+    /// Found but not offered: this user can't move them (root-owned, locked, or guarded by macOS).
+    /// Shown as one quiet line, never ticked, never on the kerb.
+    public var held: [ScanItem]
 
     public init(category: CleanupCategory, items: [ScanItem], note: String? = nil,
-                unreadableSourceIDs: [String] = [], scannedAt: Date = Date()) {
+                unreadableSourceIDs: [String] = [], scannedAt: Date = Date(), held: [ScanItem] = []) {
         self.category = category
         self.items = items
         self.note = note
         self.unreadableSourceIDs = unreadableSourceIDs
         self.scannedAt = scannedAt
+        self.held = held
     }
+
+    public var heldBytes: Int64 { held.reduce(0) { $0 + $1.bytes } }
 
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 

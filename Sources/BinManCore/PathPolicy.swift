@@ -25,12 +25,22 @@ public struct PathPolicy: Sendable {
     private let homePath: String
     /// What the user never wants suggested.
     public var keep: KeepList
+    /// Whether this user can actually move things (ownership, flags, macOS's container guard).
+    public var moveFacts: any MoveFacts
 
-    public init(home: URL = AppPaths.home, keep: KeepList = KeepList()) {
+    public init(home: URL = AppPaths.home, keep: KeepList = KeepList(), moveFacts: (any MoveFacts)? = nil) {
         let resolved = Self.realPath(home.path) ?? home.standardizedFileURL.path
         self.homePath = resolved
         self.home = URL(fileURLWithPath: resolved, isDirectory: true)
         self.keep = keep
+        self.moveFacts = moveFacts ?? MoveFactsOverride.current ?? SystemMoveFacts()
+    }
+
+    /// Why this user can't move it, or nil when they can. Separate from `mayBin` (which is about
+    /// what Bin Man is allowed to suggest): something can pass every rule and still belong to the
+    /// system. Every place that offers, puts out or collects asks both.
+    public func hold(_ url: URL) -> HoldReason? {
+        moveFacts.hold(for: Self.realPath(url.path) ?? url.standardizedFileURL.path)
     }
 
     // MARK: Rules

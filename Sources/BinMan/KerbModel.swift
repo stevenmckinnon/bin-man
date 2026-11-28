@@ -135,7 +135,11 @@ final class KerbModel {
 
     /// Takes everything on the kerb to the Trash. `trasher` is injectable so nothing in a test or
     /// render ever goes near the real Trash.
-    func collect(trigger: Haul.Trigger, trasher: any Trasher = SystemTrasher()) async -> Lorry.Summary? {
+    /// Where collection moves things. The real Trash; the smoke run wraps it to fail on cue.
+    @ObservationIgnored var trasher: any Trasher = SystemTrasher()
+
+    func collect(trigger: Haul.Trigger, trasher explicit: (any Trasher)? = nil) async -> Lorry.Summary? {
+        let trasher = explicit ?? self.trasher
         guard !isCollecting else { return nil }
         let dropped = validate()
         guard !kerb.isEmpty else { return Lorry.Summary(trip: .init(haul: nil, collected: [], failed: []), dropped: dropped) }

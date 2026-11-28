@@ -94,6 +94,9 @@ enum SmokeFixture {
         try file("Work-e2e/busy-app/src/today.js", kb: 2)                       // worked on today
         try file("Work-e2e/no-manifest/build/output.bin", kb: 300, modified: old)  // a build folder alone: never
 
+        // Can't move: "root-owned" logs (by the smoke run's stand-in facts), and a cache the Trash refuses.
+        try file("Library/Logs/binman-e2e-system-logs/daemon.log", kb: 80)
+        try file("Library/Caches/binman-e2e-stuck/cache.db", kb: 150)
         try buildApps(home: home)
     }
 

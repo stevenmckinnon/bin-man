@@ -69,10 +69,22 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
         case fully
     }
 
+    /// Something that didn't go in this collection (0.13): only on a partly-failed one.
+    public struct Failure: Codable, Sendable, Equatable {
+        public let path: String
+        public let problem: CollectProblem
+        public init(path: String, problem: CollectProblem) {
+            self.path = path
+            self.problem = problem
+        }
+    }
+
     public let id: UUID
     public let date: Date
     public let trigger: Trigger
     public internal(set) var items: [Item]
+    /// What stayed on the kerb, and why. Absent when everything went.
+    public var failures: [Failure]?
 
     public init(id: UUID = UUID(), date: Date, trigger: Trigger, items: [Item]) {
         self.id = id

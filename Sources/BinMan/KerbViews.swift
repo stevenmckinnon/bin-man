@@ -241,9 +241,14 @@ struct KerbReview: View {
                     }
                     .disabled(model.isBinning)
                     Spacer()
-                    Text("Nothing has moved yet.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if !kerb.stuck.isEmpty {
+                        Button("Copy details") { StuckDetails.copy(kerb.stuck) }
+                            .help("Copy what went wrong, to paste into a bug report")
+                    } else {
+                        Text("Nothing has moved yet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(12)
             }
@@ -257,6 +262,13 @@ private struct KerbReviewRow: View {
     let item: KerbItem
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            mainRow
+            if let problem = item.lastProblem { StuckReason(item: item, problem: problem) }
+        }
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 8) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
                 .resizable()
@@ -299,6 +311,70 @@ private struct KerbReviewRow: View {
             .help("Take back in")
             .accessibilityLabel("Take \(item.name) back in")
         }
+    }
+}
+
+/// Why the last collection left it here, plainly, with what would help and the raw error behind
+/// a disclosure.
+private struct StuckReason: View {
+    let item: KerbItem
+    let problem: CollectProblem
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(problem.message).font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                switch problem.code {
+                case .needsFullDiskAccess:
+                    Button("Open System Settings") { FullDiskAccess.openSettings() }
+                case .running:
+                    Text("Quit it, then collect again.").font(.caption).foregroundStyle(.secondary)
+                default:
+                    EmptyView()
+                }
+                if FileManager.default.fileExists(atPath: item.path) {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                }
+                DisclosureGroup("Details", isExpanded: $open) {
+                    Text(problem.technical)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption)
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+        }
+        .padding(.leading, 24)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Didn't go: \(problem.message)")
+    }
+}
+
+/// "Copy details": what went wrong, for a bug report. Paths are included (it's the user's own
+/// pasteboard and their choice to share); nothing is sent anywhere.
+enum StuckDetails {
+    static func text(_ items: [KerbItem]) -> String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+        var lines = ["Bin Man \(version), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+                     "Full Disk Access: \(FullDiskAccess.granted() ? "on" : "off")", ""]
+        for item in items {
+            guard let p = item.lastProblem else { continue }
+            lines.append("\(item.path)")
+            lines.append("  \(p.message)")
+            lines.append("  \(p.technical) · \(ISO8601DateFormatter().string(from: p.date))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func copy(_ items: [KerbItem]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text(items), forType: .string)
     }
 }
 
@@ -379,6 +455,10 @@ private struct HaulRow: View {
                 }
                 .buttonStyle(.link)
             }
+        }
+        if let failures = haul.failures, !failures.isEmpty {
+            Text("\(failures.count) stayed on the kerb: \(Voice.stuckReasons(failures.map(\.problem.code)))")
+                .font(.caption).foregroundStyle(.secondary)
         }
         // Uninstalls and leftovers in this haul, full width under it.
         VStack(alignment: .leading, spacing: 2) {

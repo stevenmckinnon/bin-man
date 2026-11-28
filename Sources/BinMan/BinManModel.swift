@@ -476,11 +476,11 @@ final class BinManModel {
             .first { before < $0 && lifetimeBinned >= $0 }
             .flatMap { Voice.milestone(crossing: $0) }
 
-        if summary.collected.isEmpty {
-            speech = Voice.collectionFailed
+        if failures > 0 {
+            speech = Voice.collectionOutcome(moved: summary.collected.count, bytes: freed, stuck: summary.failed.map(\.problem.code))
             worried = true
-        } else if failures > 0 {
-            speech = Voice.collectedPartly(freed, failures: failures)
+        } else if summary.collected.isEmpty {
+            speech = Voice.collectionFailed
             worried = true
         } else if let tag = summary.collected.first(where: { $0.uninstall?.role == .app })?.uninstall, milestone == nil {
             speech = Voice.Uninstall.uninstalled(tag.app, leftBehind: tag.leftBehindBytes ?? 0)
@@ -586,7 +586,8 @@ final class BinManModel {
         results = results.compactMap { result in
             guard let bin = bins.first(where: { $0.id == result.id }) else { return nil }
             return ScanResult(category: bin, items: result.items.filter { bin.source(id: $0.sourceID) != nil },
-                              note: result.note, unreadableSourceIDs: result.unreadableSourceIDs, scannedAt: result.scannedAt)
+                              note: result.note, unreadableSourceIDs: result.unreadableSourceIDs, scannedAt: result.scannedAt,
+                              held: result.held.filter { bin.source(id: $0.sourceID) != nil })
         }
         if let selected = selectedCategoryID, !bins.contains(where: { $0.id == selected }) {
             selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id

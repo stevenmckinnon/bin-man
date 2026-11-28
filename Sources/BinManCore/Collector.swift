@@ -59,6 +59,8 @@ public struct Collector: Sendable {
     public struct Report: Sendable {
         public let item: ScanItem
         public let outcome: Outcome
+        /// Why it didn't go, with a fixed code and the underlying error. Nil when it went.
+        public var problem: CollectProblem? = nil
     }
 
     public let policy: PathPolicy
@@ -87,70 +89,112 @@ public struct Collector: Sendable {
     /// Immediately before the move, the app is checked again by `AppBundlePolicy.revalidate`
     /// (the same app, in the same place, identity unchanged, still allowed) and must not be
     /// running. Nothing is ever force-quit here.
-    public func trashApp(_ approved: ApprovedApp) -> Outcome {
-        let outcome: Outcome
+    public func trashApp(_ approved: ApprovedApp) -> Outcome { trashAppReport(approved).outcome }
+
+    public func trashAppReport(_ approved: ApprovedApp) -> Report {
+        let item = ScanItem(url: URL(fileURLWithPath: approved.path), bytes: 0, modified: nil, sourceID: KerbStore.uninstallAppSource)
+        var report: Report
         if let apps {
             switch apps.revalidate(approved) {
             case .failure(let refusal):
-                outcome = .refused(refusal.reason)
+                let code: CollectProblem.Code = switch refusal {
+                case .gone: .gone
+                case .changed: .changed
+                case .needsAdmin: .system
+                default: .refused
+                }
+                report = Report(item: item, outcome: .refused(refusal.reason), problem: CollectProblem(code: code, message: refusal.reason))
             case .success(let info):
                 if !running.processes(inside: info.path).isEmpty {
-                    outcome = .refused("It's open. Quit it, then collect again.")
+                    let why = "It's open. Quit it, then collect again."
+                    report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .running, message: why))
                 } else {
-                    do { outcome = .trashed(to: try trasher.trash(info.url)) } catch { outcome = .failed(error.localizedDescription) }
+                    report = attempt(info.url, item: item)
                 }
             }
         } else {
-            outcome = .refused("Bin Man can't move apps from here.")
+            let why = "Bin Man can't move apps from here."
+            report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .refused, message: why))
         }
-        log(name: (approved.path as NSString).lastPathComponent, outcome)
-        return outcome
+        log(name: (approved.path as NSString).lastPathComponent, report)
+        return report
     }
 
     /// Moves one of an uninstalled app's leftovers to the Trash, checked by `LeftoverPolicy`
     /// against the app's recorded owners. Not a link, and still resolving to itself.
-    public func trashLeftover(_ url: URL, owners: [String]) -> Outcome {
-        let outcome: Outcome
+    public func trashLeftover(_ url: URL, owners: [String]) -> Outcome { trashLeftoverReport(url, owners: owners).outcome }
+
+    public func trashLeftoverReport(_ url: URL, owners: [String]) -> Report {
+        let item = ScanItem(url: url, bytes: 0, modified: nil, sourceID: KerbStore.uninstallLeftoverSource)
+        var report: Report
         if KerbStore.isSymlink(url.path) {
-            outcome = .refused("It's a link, not the real thing.")
+            let why = "It's a link, not the real thing."
+            report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .refused, message: why))
         } else {
             switch LeftoverPolicy.mayBin(url, owners: owners, policy: policy) {
             case .denied(let why):
-                outcome = .refused(why)
+                report = Report(item: item, outcome: .refused(why), problem: refusalProblem(why, url))
             case .allowed(let resolved):
                 if !PathPolicy.samePath(resolved.path, url.standardizedFileURL.path) {
-                    outcome = .refused("It's moved since it went on the kerb.")
+                    let why = "It's moved since it went on the kerb."
+                    report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .changed, message: why))
+                } else if let hold = policy.hold(resolved) {
+                    report = Report(item: item, outcome: .refused(hold.explanation), problem: .hold(hold))
                 } else {
-                    do { outcome = .trashed(to: try trasher.trash(resolved)) } catch { outcome = .failed(error.localizedDescription) }
+                    report = attempt(resolved, item: item)
                 }
             }
         }
-        log(name: url.lastPathComponent, outcome)
-        return outcome
+        log(name: url.lastPathComponent, report)
+        return report
     }
 
     /// Moves each item to the Trash. Refuses anything from the Trash bin: that has its own,
     /// explicit path below.
     public func moveToTrash(_ targets: [Target]) -> [Report] {
         targets.map { target in
-            let outcome: Outcome
+            var report: Report
             if target.bin.isTrash {
-                outcome = .refused("It's already in the Trash.")
+                report = Report(item: target.item, outcome: .refused("It's already in the Trash."),
+                                problem: CollectProblem(code: .refused, message: "It's already in the Trash."))
             } else {
                 switch check(target) {
-                case .denied(let reason): outcome = .refused(reason)
+                case .denied(let reason):
+                    report = Report(item: target.item, outcome: .refused(reason), problem: refusalProblem(reason, target.item.url))
                 case .allowed(let url):
-                    do { outcome = .trashed(to: try trasher.trash(url)) } catch { outcome = .failed(error.localizedDescription) }
+                    if let hold = policy.hold(url) {
+                        report = Report(item: target.item, outcome: .refused(hold.explanation), problem: .hold(hold))
+                    } else {
+                        report = attempt(url, item: target.item)
+                    }
                 }
             }
-            log(target, outcome)
-            return Report(item: target.item, outcome: outcome)
+            log(name: target.item.name, report)
+            return report
         }
+    }
+
+    /// One trash call, with the error classified when it throws.
+    private func attempt(_ url: URL, item: ScanItem) -> Report {
+        do {
+            return Report(item: item, outcome: .trashed(to: try trasher.trash(url)))
+        } catch {
+            let problem = CollectProblem.from(error: error, path: url.path, facts: policy.moveFacts)
+            return Report(item: item, outcome: .failed(problem.message), problem: problem)
+        }
+    }
+
+    /// A refusal's code, from what was refused.
+    private func refusalProblem(_ reason: String, _ url: URL) -> CollectProblem {
+        if !somethingExists(atPath: url.path) || reason == "It isn't there." { return CollectProblem(code: .gone, message: "It isn't there any more.") }
+        if reason.contains("moved since") { return CollectProblem(code: .changed, message: reason) }
+        return CollectProblem(code: .refused, message: reason)
     }
 
     /// Deletes items for good. Only things in the Trash bin, inside the Trash folder, are accepted.
     /// The caller must have had the user confirm this specifically.
     public func deleteFromTrash(_ targets: [Target]) -> [Report] {
+        // (Emptying the skip: the Trash's own items, logged the old way.)
         targets.map { target in
             let outcome: Outcome
             if !target.bin.isTrash {
@@ -169,7 +213,7 @@ public struct Collector: Sendable {
 
     /// The item must be allowed by policy, must not be a link, and must sit inside the source
     /// it was found in (or be that source's folder, for sources that bin the whole folder).
-    func check(_ target: Target) -> PathPolicy.Verdict {
+    public func check(_ target: Target) -> PathPolicy.Verdict {
         let item = target.item
         guard let source = target.bin.source(id: item.sourceID) else {
             return .denied("It doesn't belong to any of this bin's folders.")
@@ -198,6 +242,20 @@ public struct Collector: Sendable {
     }
 
     private func log(_ target: Target, _ outcome: Outcome) { log(name: target.item.name, outcome) }
+
+    /// Retrievable afterwards for support (`log show --predicate 'subsystem == "uk.co.stevenmckinnon.binman"
+    /// AND category == "collector"'`): the fixed reason code and the error's domain and number are
+    /// public and logged at levels that are kept; the name stays private.
+    private func log(name: String, _ report: Report) {
+        guard let problem = report.problem else { log(name: name, report.outcome); return }
+        let domain = problem.errorDomain ?? "-", code = problem.errorCode ?? 0
+        let under = problem.underlyingDomain ?? "-", underCode = problem.underlyingCode ?? 0
+        if case .failed = report.outcome {
+            Self.log.error("Collection failed [\(problem.code.rawValue, privacy: .public)] \(domain, privacy: .public) \(code, privacy: .public) underlying \(under, privacy: .public) \(underCode, privacy: .public): \(name, privacy: .private)")
+        } else {
+            Self.log.notice("Collection refused [\(problem.code.rawValue, privacy: .public)]: \(name, privacy: .private)")
+        }
+    }
 
     private func log(name: String, _ outcome: Outcome) {
         switch outcome {

@@ -78,13 +78,17 @@ public struct Leftover: Sendable, Equatable, Identifiable, Codable {
     /// How it was matched, for the card and the probe.
     public let evidence: String
     public var bytes: Int64
+    /// Matched, but this user can't move it (it belongs to the system, or macOS guards it): shown,
+    /// never ticked, never put out.
+    public var hold: HoldReason?
 
-    public init(path: String, kind: LeftoverKind, confidence: Confidence, evidence: String, bytes: Int64) {
+    public init(path: String, kind: LeftoverKind, confidence: Confidence, evidence: String, bytes: Int64, hold: HoldReason? = nil) {
         self.path = path
         self.kind = kind
         self.confidence = confidence
         self.evidence = evidence
         self.bytes = bytes
+        self.hold = hold
     }
 
     public var name: String { (path as NSString).lastPathComponent }
@@ -129,7 +133,7 @@ public struct UninstallPlan: Sendable {
     /// What's ticked when the card opens: confident matches of the kinds that default on.
     /// `appStays`: the leftovers-only tidy of an app Bin Man can't move.
     public func defaultTicks(appStays: Bool) -> Set<String> {
-        Set(items.filter { $0.confidence == .confident && (appStays ? $0.kind.tickedWhenAppStays : $0.kind.tickedOnUninstall) }.map(\.path))
+        Set(items.filter { $0.confidence == .confident && $0.hold == nil && (appStays ? $0.kind.tickedWhenAppStays : $0.kind.tickedOnUninstall) }.map(\.path))
     }
 
     /// "Its data": what "Also remove its data" ticks (the confident ones) and what stays otherwise.
@@ -268,7 +272,8 @@ public struct UninstallPlanner: Sendable {
                                            shared: true))
                 return
             }
-            items.append(Leftover(path: path, kind: kind, confidence: confidence, evidence: evidence, bytes: 0))
+            items.append(Leftover(path: path, kind: kind, confidence: confidence, evidence: evidence, bytes: 0,
+                                  hold: policy.hold(URL(fileURLWithPath: path))))
         }
 
         /// Which of this app's ids an owner name belongs to, unless another app's id fits it better.

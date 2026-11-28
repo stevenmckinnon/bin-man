@@ -668,6 +668,8 @@ public struct MCPTools: Sendable {
                     item.resolved = url.path
                     if url.path == trash || url.path.hasPrefix(trash + "/") {
                         item.rejection = "It's already in the Trash. Emptying the Trash is the user's own job."
+                    } else if let hold = policy.hold(url) {
+                        item.rejection = hold.explanation
                     }
                 }
             }

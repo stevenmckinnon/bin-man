@@ -16,6 +16,8 @@ enum Probes {
             projects(extra: Array(args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }), days: days)
             return true
         }
+        if args.contains("--collect-preview") { collectPreview(); return true }
+        if args.contains("--scan-probe") { scanProbe(); return true }
         if let i = args.firstIndex(of: "--uninstall-probe") {
             let paths = args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }
             for path in paths { uninstall(path) }
@@ -59,6 +61,81 @@ enum Probes {
             }
         }
         print("\nOld projects: \(all.projects.count), \(total.bytesString) in all, at \(ScanSettings.ageWords(override ?? scan.projectsAgeDays)). Whole run \(String(format: "%.2f", Date().timeIntervalSince(started))) s (sizes included).")
+    }
+
+    /// What a collection would do to each thing on the kerb right now, without doing it: the kerb
+    /// is read without being validated or saved, nothing is moved, and nothing is logged as a failure.
+    static func collectPreview() {
+        let kerb = KerbStore(directory: SupportFiles.defaultDirectory, readOnly: true)
+        let keep = keep
+        let policy = PathPolicy(home: AppPaths.home, keep: keep)
+        let apps = AppBundlePolicy.live(keep: keep)
+        let bins = CleanupCategory.kerbBins(home: AppPaths.home, scan: PreferencesStore(defaults: AppPaths.defaults).scan)
+        let collector = Collector(policy: policy, apps: apps)
+        print("Full Disk Access: \(policy.moveFacts.hasFullDiskAccess ? "on" : "off") · \(kerb.count) thing\(kerb.count == 1 ? "" : "s") on the kerb")
+        for item in kerb.items {
+            let verdict: String
+            if !somethingExists(atPath: item.path) {
+                verdict = "WOULD DROP OFF: it isn't there any more [gone]"
+            } else if let hold = policy.hold(item.url) {
+                verdict = "REFUSED [\(hold == .system ? "system" : "needsFullDiskAccess")]: \(hold.explanation) (validation takes it off the kerb)"
+            } else if let tag = item.uninstall {
+                switch tag.role {
+                case .app:
+                    switch tag.approved.map(apps.revalidate) {
+                    case .some(.success(let info)):
+                        verdict = collector.running.processes(inside: info.path).isEmpty ? "WOULD MOVE (the app)" : "REFUSED [running]: it's open"
+                    case .some(.failure(let refusal)): verdict = "REFUSED: \(refusal.reason)"
+                    case .none: verdict = "REFUSED: no approval recorded"
+                    }
+                case .leftover:
+                    switch LeftoverPolicy.mayBin(item.url, owners: tag.owners, policy: policy) {
+                    case .denied(let why): verdict = "REFUSED [refused]: \(why)"
+                    case .allowed:
+                        if tag.isLeftoversOnly, let app = tag.appPath, !collector.running.processes(inside: app).isEmpty {
+                            verdict = "REFUSED [running]: \(tag.app) is open"
+                        } else {
+                            verdict = "WOULD MOVE (\(tag.title))"
+                        }
+                    }
+                }
+            } else if let bin = bins.first(where: { $0.id == item.binID }) {
+                let target = Collector.Target(item: ScanItem(url: item.url, bytes: item.bytes, modified: nil, sourceID: item.sourceID), bin: bin)
+                switch collector.check(target) {
+                case .denied(let why): verdict = "REFUSED [refused]: \(why)"
+                case .allowed: verdict = "WOULD MOVE"
+                }
+            } else {
+                verdict = "WOULD DROP OFF: it doesn't belong to any bin now [noBin]"
+            }
+            print("\n\(display(item.path))  \(item.bytes.sizeLabel)  (\(item.binID))")
+            print("  \(verdict)")
+            if let last = item.lastProblem { print("  last time: \(last.message) · \(last.technical)") }
+        }
+    }
+
+    /// A real scan, read-only, counting what each bin finds that this user can't actually move.
+    static func scanProbe() {
+        let started = Date()
+        let policy = PathPolicy(home: AppPaths.home, keep: keep)
+        let bins = CleanupCategory.street(home: AppPaths.home, scan: PreferencesStore(defaults: AppPaths.defaults).scan)
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var results: [ScanResult] = []
+        Task.detached {
+            for await event in DiskScanner(bins: bins, policy: policy).scan() {
+                if case .finished(let r) = event { results.append(r) }
+            }
+            done.signal()
+        }
+        while done.wait(timeout: .now() + 0.05) == .timedOut { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        print("Full Disk Access: \(policy.moveFacts.hasFullDiskAccess ? "on" : "off")")
+        var totalHeld = 0, totalItems = 0
+        for r in results.sorted(by: { $0.category.name < $1.category.name }) {
+            totalHeld += r.held.count; totalItems += r.items.count
+            print("\(r.category.name): \(r.items.count) offered (\(r.totalBytes.bytesString)), \(r.held.count) can't be moved (\(r.heldBytes.bytesString))")
+            for h in r.held.prefix(5) { print("    \(h.hold?.rawValue ?? "?")  \(display(h.url.path))  \(h.bytes.bytesString)") }
+        }
+        print("In all: \(totalItems) offered, \(totalHeld) found but not movable by this user. \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
     static func uninstall(_ raw: String) {

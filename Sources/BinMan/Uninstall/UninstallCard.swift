@@ -40,6 +40,10 @@ struct UninstallCard: View {
         .frame(width: Self.width)
         .background(Color(nsColor: .windowBackgroundColor))
         .onExitCommand { model.dismissUninstall() }
+        // Back from System Settings: look again, so a newly granted Full Disk Access shows at once.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if session.plan?.items.contains(where: { $0.hold == .needsFullDiskAccess }) == true { model.recheckUninstall() }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(session.appStays ? "Leftovers of \(session.appName)" : "Uninstall \(session.appName)")
     }
@@ -209,7 +213,7 @@ struct UninstallCard: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if session.dataItems.contains(where: { $0.confidence == .confident }) {
+            if session.dataItems.contains(where: { $0.confidence == .confident && $0.hold == nil }) {
                 Toggle("Also remove its data", isOn: Binding(get: { session.removesData }, set: { session.setRemovesData($0) }))
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -255,13 +259,45 @@ struct UninstallCard: View {
 
     private func estimatedHeight(groups: [(kind: LeftoverKind, items: [Leftover])], data: [(kind: LeftoverKind, items: [Leftover])],
                                  leftAlone: [LeftAlone]) -> Double {
-        let rows = groups.reduce(0.0) { $0 + 24 + Double($1.items.count) * 38 } + Double(max(0, groups.count - 1)) * 10
-        let dataHeight = data.isEmpty ? 0 : 44 + data.reduce(0.0) { $0 + 20 + Double($1.items.count) * 38 }
+        let rows = groups.reduce(0.0) { $0 + 24 + $1.items.reduce(0.0) { $0 + ($1.hold == nil ? 38 : 74) } } + Double(max(0, groups.count - 1)) * 10
+        let dataHeight = data.isEmpty ? 0 : 44 + data.reduce(0.0) { $0 + 20 + $1.items.reduce(0.0) { $0 + ($1.hold == nil ? 38 : 74) } }
         let left = leftAlone.isEmpty ? 0 : 30 + Double(leftAlone.count) * 40 + (leftAlone.contains { !$0.shared } ? 18 : 0)
         return rows + dataHeight + left + 8
     }
 
+    @ViewBuilder
     private func row(_ item: Leftover) -> some View {
+        if let hold = item.hold { heldRow(item, hold) } else { tickRow(item) }
+    }
+
+    /// Found, but he can't move it: why, and what would help. Never ticked.
+    private func heldRow(_ item: Leftover, _ hold: HoldReason) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: hold == .needsFullDiskAccess ? "lock.shield" : "lock").foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Text(hold.explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    if hold == .needsFullDiskAccess {
+                        Button("Open System Settings") { NSWorkspace.shared.open(FullDiskAccess.settingsURL) }
+                            .help("Privacy & Security › Full Disk Access: switch Bin Man on, then come back")
+                        Button("Check again") { model.recheckUninstall() }
+                            .help("Look again, now that you've changed the setting")
+                    }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) }
+                        .buttonStyle(.link)
+                }
+                .controlSize(.small)
+            }
+            Spacer(minLength: 4)
+            Text(item.bytes.sizeLabel).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .padding(.leading, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.name), \(item.kind.title): \(hold.explanation)")
+    }
+
+    private func tickRow(_ item: Leftover) -> some View {
         let on = Binding(get: { session.ticked.contains(item.path) }, set: { _ in session.toggle(item.path) })
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Toggle(isOn: on) {

@@ -332,6 +332,7 @@ struct DetailView: View {
                     }
                     .listStyle(.inset(alternatesRowBackgrounds: true))
                 }
+                if !result.held.isEmpty { HeldLine(held: result.held) }
                 if !result.unreadableSourceIDs.isEmpty, !result.items.isEmpty {
                     let names = result.unreadableSourceIDs.compactMap { result.category.source(id: $0)?.name }
                     Label("Couldn't look in \(names.joined(separator: ", ")). Full Disk Access in System Settings lets me in.",
@@ -358,6 +359,44 @@ struct DetailView: View {
                                    description: Text(pickLine))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// Things found but not offered, in one quiet line per reason: they belong to the system, or macOS
+/// guards them. Never ticked, never on the kerb.
+private struct HeldLine: View {
+    let held: [ScanItem]
+
+    var body: some View {
+        let system = held.filter { $0.hold == .system }
+        let guarded = held.filter { $0.hold == .needsFullDiskAccess }
+        VStack(alignment: .leading, spacing: 4) {
+            if !system.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock").foregroundStyle(.secondary)
+                    Text("\(system.count == 1 ? "1 thing here belongs" : "\(system.count) things here belong") to the system: \(system.reduce(Int64(0)) { $0 + $1.bytes }.bytesString). Finder can remove \(system.count == 1 ? "it" : "them") with an administrator's password.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(system.map(\.url)) }
+                        .buttonStyle(.link)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("held-system")
+            }
+            if !guarded.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.shield").foregroundStyle(.secondary)
+                    Text("\(guarded.count == 1 ? "1 thing here is" : "\(guarded.count) things here are") guarded by macOS: Bin Man needs Full Disk Access to remove \(guarded.count == 1 ? "it" : "them").")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open System Settings") { NSWorkspace.shared.open(FullDiskAccess.settingsURL) }
+                        .buttonStyle(.link)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 }
 

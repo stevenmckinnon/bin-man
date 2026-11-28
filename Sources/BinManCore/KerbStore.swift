@@ -22,6 +22,8 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
     public let sourceID: String
     public let added: Date
     public let origin: Origin
+    /// Why the last collection left it here (0.13). Cleared when it goes or is taken in.
+    public var lastProblem: CollectProblem?
 
     public init(path: String, bytes: Int64, binID: String, sourceID: String, added: Date, origin: Origin) {
         self.path = path
@@ -259,6 +261,8 @@ public struct KerbStore: Sendable {
         if bin.isTrash { return .refused("It's already in the Trash. Empty the Trash to get rid of it.") }
         guard bin.source(id: item.sourceID) != nil else { return .refused("It doesn't belong to that bin.") }
         if case .denied(let why) = policy.mayBin(item.url) { return .refused(why) }
+        // Allowed isn't enough: it has to be something this user can actually move.
+        if let hold = policy.hold(item.url) { return .refused(hold.explanation) }
         if Self.ancestors(of: path).contains(where: paths.contains) {
             return .refused("Its folder is already on the kerb.")
         }
@@ -334,6 +338,14 @@ public struct KerbStore: Sendable {
         return (outcome, bin.id)
     }
 
+    public mutating func setProblem(_ problem: CollectProblem?, path: String) {
+        guard let i = items.firstIndex(where: { $0.path == path }) else { return }
+        items[i].lastProblem = problem
+    }
+
+    /// Items the last collection couldn't move.
+    public var stuck: [KerbItem] { items.filter { $0.lastProblem != nil } }
+
     @discardableResult
     public mutating func remove(path: String) -> KerbItem? {
         guard paths.remove(path) != nil, let index = items.firstIndex(where: { $0.path == path }) else { return nil }
@@ -370,6 +382,9 @@ public struct KerbStore: Sendable {
             let reason: KerbDrop.Reason?
             if !somethingExists(atPath: item.path) {
                 reason = .gone
+            } else if let hold = policy.hold(item.url) {
+                // Put out before Bin Man knew better (0.10 to 0.12 offered root-owned folders).
+                reason = .refused(hold.explanation)
             } else if let tag = item.uninstall {
                 reason = Self.uninstallProblem(item, tag, policy: policy, apps: apps)
             } else if let bin = bins.first(where: { $0.id == item.binID }), !bin.isTrash, bin.source(id: item.sourceID) != nil {
@@ -481,7 +496,7 @@ public struct KerbStore: Sendable {
         for leftover in leftovers {
             let url = URL(fileURLWithPath: leftover.path)
             guard !paths.contains(leftover.path), !Self.ancestors(of: leftover.path).contains(where: paths.contains),
-                  !KerbStore.isSymlink(leftover.path),
+                  !KerbStore.isSymlink(leftover.path), leftover.hold == nil, policy.hold(url) == nil,
                   LeftoverPolicy.mayBin(url, owners: owners, policy: policy).isAllowed else { continue }
             if (below[leftover.path] ?? 0) > 0 {
                 remove(paths: items.filter { $0.path.hasPrefix(leftover.path + "/") }.map(\.path))

@@ -123,7 +123,8 @@ struct FakeRemover: PermanentRemover {
         let stuck = Collector(policy: PathPolicy(home: home.url), trasher: FailingTrasher(),
                               remover: FakeRemover(allowedRoot: home.url))
         let reports = stuck.moveToTrash([.init(item: item("Library/Caches/busy"), bin: cachesBin)])
-        #expect(reports.first?.outcome == .failed("in use"))
+        #expect(reports.first?.outcome == .failed("The Trash wouldn't take it: in use"))
+        #expect(reports.first?.problem?.code == .trashFailed && reports.first?.problem?.errorText == "in use")
         #expect(home.exists("Library/Caches/busy"))
     }
 

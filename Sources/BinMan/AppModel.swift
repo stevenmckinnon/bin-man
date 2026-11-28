@@ -345,11 +345,12 @@ final class AppModel {
         }
         guard let summary = await model.collect(trigger: .binDay) else { return }
         let sound = settings.general.soundsOn
-        if summary.collected.isEmpty {
+        if !summary.failed.isEmpty {
+            notifier.post(Voice.binDayOutcome(moved: summary.collected.count, bytes: summary.trip.collectedBytes,
+                                              stuck: summary.failed.map(\.problem.code)),
+                          kind: summary.collected.isEmpty ? .info : .result, haulID: summary.haul?.id, sound: sound)
+        } else if summary.collected.isEmpty {
             notifier.post(Voice.binDayCollectionFailed, kind: .info, sound: sound)
-        } else if !summary.failed.isEmpty {
-            notifier.post(Voice.binDayCollectedPartly(summary.trip.collectedBytes, failures: summary.failed.count),
-                          kind: .result, haulID: summary.haul?.id, sound: sound)
         } else {
             notifier.post(Voice.binDayCollected(summary.trip.collectedBytes, count: summary.collected.count),
                           kind: .result, haulID: summary.haul?.id, sound: sound)

@@ -202,20 +202,7 @@ struct WelcomeView: View {
     }
 }
 
-/// Whether Bin Man has Full Disk Access, checked the usual way: macOS only lets an app open its
-/// privacy database with that permission. Opened for reading and closed at once; nothing is read.
-enum FullDiskAccess {
-    static func granted() -> Bool {
-        let home = AppPaths.home
-        let db = home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path
-        guard let handle = FileHandle(forReadingAtPath: db) else { return false }
-        try? handle.close()
-        return true
-    }
-
-    static func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
-    }
+/// Opening the right pane of System Settings (the check itself is Core's `FullDiskAccess`).
+extension FullDiskAccess {
+    static func openSettings() { NSWorkspace.shared.open(settingsURL) }
 }

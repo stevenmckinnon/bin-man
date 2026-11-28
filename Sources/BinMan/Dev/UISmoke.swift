@@ -41,8 +41,14 @@ final class UISmoke {
     // MARK: Start
 
     /// Before the model exists: build the pretend home for a fresh run.
+    /// The stand-in facts every policy in this run gets (set before any store exists).
+    nonisolated(unsafe) static var facts: SmokeMoveFacts?
+
     static func prepare() {
         guard requested, let home = AppPaths.isolation?.home else { return }
+        let facts = SmokeMoveFacts(home: home)
+        Self.facts = facts
+        MoveFactsOverride.set(facts)
         if phase == "main" || phase == "game" {
             do { try SmokeFixture.build(home: home) } catch {
                 FileHandle.standardError.write(Data("ui-smoke: couldn't build the fixture: \(error)\n".utf8))
@@ -140,6 +146,7 @@ final class UISmoke {
             finish()
         }
         measurements["launch: process start to main window (s)"] = Date().timeIntervalSince(ProcessInfo.processInfo.processStartDate)
+        model.kerb.trasher = SmokeTrasher()
         window.makeKeyAndOrderFront(nil)
         window.setFrame(NSRect(x: 60, y: 60, width: 1300, height: 820), display: true)
         await SmokeKit.sleep(0.8)
@@ -218,6 +225,7 @@ final class UISmoke {
         await emptyBinState()
         await oldProjects()
         await uninstalling()
+        await stuckThings()
         await chatPane()
         await finds()
         await replies()
@@ -261,7 +269,7 @@ final class UISmoke {
         let finished = await SmokeKit.wait(30) { !self.model.isScanning && !self.model.results.isEmpty }
         check(finished, "the scan finished")
         let caches = model.results.first { $0.id == "caches" }
-        check((caches?.items.count ?? 0) == 7, "caches bin found the 7 fixture caches (got \(caches?.items.count ?? -1))")
+        check((caches?.items.count ?? 0) == 8, "caches bin found the 8 fixture caches (got \(caches?.items.count ?? -1))")
         let home = AppPaths.home.path
         let everything = model.results.flatMap(\.items)
         check(everything.allSatisfy { $0.url.path.hasPrefix(home + "/") }, "every item is inside the stand-in home")
@@ -882,6 +890,84 @@ final class UISmoke {
         let back = await SmokeKit.wait(8) { ticked.allSatisfy { somethingExists(atPath: $0) } }
         check(back, "put back: its leftovers are where they were")
         writeTrashRecord([])
+    }
+
+    // MARK: What he can't move (0.13)
+
+    private func stuckThings() async {
+        guard let facts = Self.facts else { check(false, "the smoke run's stand-in facts are in place"); return }
+        step("can't move: a root-owned folder in a bin is counted, never offered")
+        await model.scan(quietScan: true)
+        await select("logs")
+        let logs = model.selectedResult
+        check(!(logs?.items.contains { $0.name == "binman-e2e-system-logs" } ?? true), "the root-owned logs aren't a row")
+        check(logs?.held.map(\.name) == ["binman-e2e-system-logs"], "they're counted as held (\(logs?.held.map(\.name) ?? []))")
+        check(hasText("belongs to the system"), "one quiet line says so, with Show in Finder")
+        snap("held-line")
+
+        step("can't move: a guarded container on the uninstall card, then a live re-check")
+        facts.setFullDiskAccess(false)
+        let gadget = appsRoot.appendingPathComponent(SmokeFixture.gadget)
+        model.beginUninstall(gadget)
+        if let sheet = await cardSheet(), let session = model.uninstall, let plan = session.plan {
+            let container = plan.items.first { $0.kind == .containers }
+            check(container?.hold == .needsFullDiskAccess, "its container is held for Full Disk Access")
+            check(container.map { !session.ticked.contains($0.path) } == true, "and can't be ticked")
+            check(hasText("macOS is guarding this", in: sheet) && node("Open System Settings", role: .button, in: sheet) != nil
+                  && node("Check again", role: .button, in: sheet) != nil, "the card says why, with Open System Settings and Check again")
+            snap("guarded-container", window)
+            facts.setFullDiskAccess(true)
+            // What "Check again" does (not clicked: it sits beside Open System Settings, which would
+            // open the real System Settings if a click landed a few points off).
+            model.recheckUninstall()
+            _ = await SmokeKit.wait(5) { self.model.uninstall?.plan?.items.first { $0.kind == .containers }?.hold == nil && self.model.uninstall?.phase == .ready }
+            check(model.uninstall?.plan?.items.first { $0.kind == .containers }?.hold == nil, "Check again: with Full Disk Access it can be ticked")
+            await click("Not now", role: .button, in: window.attachedSheet ?? sheet)
+            _ = await SmokeKit.wait(3) { self.window.attachedSheet == nil }
+        } else {
+            check(false, "the card opened")
+        }
+        facts.setFullDiskAccess(true)
+
+        step("can't move: a collection where nothing goes says so, and why")
+        model.kerb.clear()
+        await select("caches")
+        guard let stuck = model.selectedResult?.items.first(where: { $0.name == "binman-e2e-stuck" }), let caches = model.selectedResult?.category else {
+            check(false, "the stuck cache is a row"); return
+        }
+        model.setAll(true, items: [stuck], in: caches)
+        check(model.kerb.kerb.count == 1, "one thing on the kerb")
+        let summary = await model.collect()
+        check(summary?.collected.isEmpty == true && summary?.failed.first?.problem.code == .noPermission, "nothing went: macOS refused it (\(String(describing: summary?.failed.first?.problem.code)))")
+        check(!model.speech.contains("Mostly") && (model.speech.contains("Nothing") || model.speech.contains("empty") || model.speech.contains("Not a thing")),
+              "his line says nothing went (\(model.speech))")
+        let item = model.kerb.kerb.items.first
+        check(item?.lastProblem?.underlyingCode == -5000 && item?.lastProblem?.errorCode == 513, "the reason and the raw error are kept on the kerb item")
+        model.skipLorry()
+        await SmokeKit.wait(4) { !self.model.isBinning && self.window.attachedSheet == nil }
+        await click("Review", role: .button)
+        var reviewPopover = await waitForPopover()
+        if reviewPopover == nil { await click("Review", role: .button); reviewPopover = await waitForPopover() }
+        if let popover = reviewPopover {
+            snap("review-stuck", popover)
+            check(hasText("macOS wouldn't let Bin Man move it", in: popover), "Review shows why, in plain words")
+            check(node("Copy details", role: .button, in: popover) != nil && node("Show in Finder", in: popover) != nil, "with Copy details and Show in Finder")
+            check(StuckDetails.text(model.kerb.kerb.stuck).contains("code noPermission · NSCocoaErrorDomain 513 · underlying NSOSStatusErrorDomain -5000"),
+                  "Copy details carries the code and the raw error")
+            popover.close()
+            await SmokeKit.sleep(0.3)
+        } else { check(false, "Review opens") }
+        model.kerb.clear()
+
+        step("can't move: something already on the kerb that turns out to be the system's comes off, with the reason")
+        if let mine = model.selectedResult?.items.first(where: { $0.name != "binman-e2e-stuck" }) {
+            model.setAll(true, items: [mine], in: caches)
+            facts.markSystem(mine.url.path)
+            let drops = model.kerb.validate()
+            check(drops.first?.reason == .refused(HoldReason.system.explanation), "validation drops it with the reason")
+            check(model.kerb.kerb.isEmpty, "the kerb is empty")
+            facts.clearSystem()
+        }
     }
 
     // MARK: Chat
