@@ -38,7 +38,7 @@ const CHECKS = [
 const QUESTION = "What's eating my disk?";
 const ANSWER = "Six piles of builder's rubble, 7.9 GB all told. The card below has the ones I'm sure about.";
 const WORDS = ANSWER.split(" ").length;
-const LABELS = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
+const LABELS = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Projects", "4.8 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
 
 const initial = { asked: false, checks: 0, done: 0, words: 0, folded: false, card: false, ticked: [0, 1, 2, 3], settled: false };
 const poster = { asked: true, checks: 3, done: 3, words: WORDS, folded: true, card: true, ticked: [0, 1, 2], settled: false };
@@ -198,7 +198,7 @@ export default function OfficeDemo() {
             <Window className="bmo-win" lead={<ToolbarLead title={wide} />} toolbar={wide ? <ToolbarIcons /> : undefined}>
               <div className="bmo-split">
                 <div className="bmo-main" aria-hidden="true">
-                  <div className="bmo-strip"><StreetStrip cols={wide ? 193 : 114} rows={56} bins={wide ? 8 : 4} selected={2} mood={s.asked && !s.settled ? "onRadio" : "idle"} /></div>
+                  <div className="bmo-strip"><StreetStrip cols={wide ? 193 : 114} rows={56} bins={wide ? 9 : 4} selected={2} mood={s.asked && !s.settled ? "onRadio" : "idle"} /></div>
                   {wide && <BinLabels labels={LABELS} selected={2} />}
                   {wide && (
                     <div className="bmo-filler">

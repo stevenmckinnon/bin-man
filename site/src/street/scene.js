@@ -10,6 +10,8 @@ export const BIN_HEIGHT = 16;
 export const CRAB_SCALE = 1.5;
 export const LORRY_LENGTH = 46;
 export const LORRY_BUDGET = 3.6;
+/** Where an uninstall's crate sits: left of the first bin, against the kerb (StreetView.swift, crateX). */
+export const CRATE_X = 2;
 
 /** Cell size (CSS px) and rows for a street this wide. Mirrored in styles.css (.street-stage heights). */
 export function streetMetrics(width) {
@@ -20,7 +22,7 @@ export function streetMetrics(width) {
 
 /** How many bins fit, at least 20 columns apart (the app's tightest street). */
 export function binsThatFit(cols) {
-  return Math.max(3, Math.min(8, Math.floor((cols - 40) / 20) + 1));
+  return Math.max(3, Math.min(9, Math.floor((cols - 40) / 20) + 1));
 }
 
 export class StreetLayout {
@@ -150,8 +152,10 @@ export function drawStreet(surface, s) {
   drawBackdrop(px, s);
   if (s.bins.length > 1) drawLamps(px, surface, s, lampColumns());
 
+  // An uninstall waiting in its crate at the left end of the pavement is the lorry's first stop (StreetView.swift).
+  const crateGoing = (s.crateAwaitingLorry || 0) > 0;
   const route = s.lorryElapsed != null && !frozen
-    ? new LorryRoute(s.bins.map((b, i) => (b.bagsAwaitingLorry > 0 ? layout.binX(i) + 3 : null)).filter((v) => v != null), layout.cols)
+    ? new LorryRoute((crateGoing ? [CRATE_X + 2] : []).concat(s.bins.map((b, i) => (b.bagsAwaitingLorry > 0 ? layout.binX(i) + 3 : null)).filter((v) => v != null)), layout.cols)
     : null;
   const lorry = route ? route.state(s.lorryElapsed) : null;
 
@@ -251,9 +255,17 @@ export function drawStreet(surface, s) {
 
   function drawKerbBags() {
     const stops = s.bins.map((b, i) => (b.bagsAwaitingLorry > 0 ? i : -1)).filter((i) => i >= 0);
+    const offset = crateGoing ? 1 : 0;
+    if (lorry && crateGoing) {
+      // Still there until the lorry has been and gone from it; lifted into the hopper at its stop.
+      if (lorry.done === 0 && lorry.parkedAt == null) drawCrate(s.crateAwaitingLorry, 0);
+      else if (lorry.parkedAt === 0 && lorry.stopProgress < 0.5) drawCrate(s.crateAwaitingLorry, Math.floor(lorry.stopProgress * 16));
+      else if (s.crate > 0) drawCrate(s.crate, 0);
+    } else if (s.crate > 0) drawCrate(s.crate, 0);
     s.bins.forEach((bin, index) => {
       const x = layout.binX(index);
-      const stop = stops.indexOf(index);
+      const found = stops.indexOf(index);
+      const stop = found < 0 ? -1 : found + offset;
       if (!lorry || stop < 0) return drawBags(bin.bags, x);
       const count = Math.max(bin.bags, bin.bagsAwaitingLorry);
       if (stop > lorry.done || (stop === lorry.done && lorry.parkedAt == null)) drawBags(count, x);
@@ -271,6 +283,29 @@ export function drawStreet(surface, s) {
         }
       } else drawBags(bin.bags, x);
     });
+  }
+
+  /** A wooden crate with an app's icon peeking out: an uninstall waiting for the lorry (two stacked for more). */
+  function drawCrate(count, lift) {
+    const x = CRATE_X, ground = layout.kerbRow - 2 - lift;
+    const wood = "#B07A43", darkWood = "#7A4E25", light = "#D6A56B", ink = "#3A2414";
+    const box = (bx, bottom, w, h) => {
+      const top = bottom - h + 1;
+      px(bx, top, w, h, ink);
+      px(bx + 1, top + 1, w - 2, h - 2, wood);
+      px(bx + 1, top + 1, w - 2, 1, light);
+      for (let slat = top + 3; slat < bottom - 1; slat += 3) px(bx + 1, slat, w - 2, 1, darkWood);
+      px(bx + 1, top + 1, 1, h - 2, darkWood); px(bx + w - 2, top + 1, 1, h - 2, darkWood);
+    };
+    if (lift === 0) px(x, ground + 1, 10, 1, "rgba(0,0,0,0.2)");
+    box(x, ground, 10, 7);
+    if (count > 1) box(x + 1, ground - 7, 8, 5);
+    const top = count > 1 ? ground - 11 : ground - 6;
+    const tileTop = top - 3;
+    px(x + 3, tileTop, 4, 4, "#3A6FD8");
+    px(x + 2, tileTop + 1, 1, 2, "#2A55AE"); px(x + 7, tileTop + 1, 1, 2, "#2A55AE");
+    px(x + 4, tileTop + 1, 2, 2, "#F4F4F0");
+    px(x + 1, top, 8, 1, ink);
   }
 
   function drawCat() {

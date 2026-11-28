@@ -1,5 +1,5 @@
 // The demo lab (demo-lab.html, development only): one demo on the page's real ground, at the width of the slot it
-// has on the homepage. ?demo=collect|office|binday|keep|memory, &ground=night for the safety section's navy,
+// has on the homepage. ?demo=collect|office|binday|keep|memory|uninstall, &ground=night for the safety section's navy,
 // &poster to show the still (as reduced motion does). Used for filming and by scripts/posters.js.
 import { createRoot } from "react-dom/client";
 import "../styles.css";

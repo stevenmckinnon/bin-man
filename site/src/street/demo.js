@@ -2,10 +2,12 @@
 // no React: the canvas reads it every frame, and the React controls subscribe for the few changes they show.
 // Behaviour follows the app's BinManModel (poke escalation, the seagull on the 15th poke, nodding off).
 
-import { BIN_WIDTH, LORRY_BUDGET, StreetLayout, Walk, bagsFor, levelFor } from "./scene.js";
+import { BIN_WIDTH, LORRY_BUDGET, StreetLayout, Walk, bagsFor, binsThatFit, levelFor } from "./scene.js";
 import * as L from "./lines.js";
 
-const PRIORITY = ["caches", "downloads", "xcode", "trash", "bigfiles", "logs", "packages", "backups"];
+// Which bins a narrow street keeps (a phone shows five: caches, downloads, Xcode, the Trash, big files); the rest
+// join as it widens, in this order, and always stand in the app's order.
+const PRIORITY = ["caches", "downloads", "xcode", "trash", "bigfiles", "projects", "logs", "packages", "backups"];
 const POKES_FOR_SEAGULL = 15;
 const SLEEP_AFTER = 45;
 const now = () => performance.now() / 1000;
@@ -69,7 +71,7 @@ export class Demo {
 
   // ---- layout ----
   setLayout(cols, rows) {
-    const count = Math.max(3, Math.min(8, Math.floor((cols - 40) / 20) + 1));
+    const count = binsThatFit(cols);
     const keep = new Set(PRIORITY.slice(0, count));
     this.visible = this.all.filter((b) => keep.has(b.id));
     this.layout = new StreetLayout(cols, rows, this.visible.length);

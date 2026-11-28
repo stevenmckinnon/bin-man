@@ -99,3 +99,7 @@
 .bm-office .bmo-composer { flex: none; margin: 0 12px 12px; }
 .bm-office .bmo-composer .ss-field__box { height: 36px; border-radius: 10px; background: #2a2a2d; font-size: 13px; }
 .bm-office .bmo-send { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #3a3a3c; color: #8e8e93; }
+
+/* Nine labels (0.13.0) in this narrower column: a touch smaller, as the app's own scale down to fit */
+.bm-office .bm-labels { gap: 2px; padding-inline: 2px; }
+.bm-office .bm-label { font-size: 10px; }

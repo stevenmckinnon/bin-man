@@ -6,4 +6,5 @@ export const DEMOS = {
   binday: { load: () => import("./binday/index.jsx") },
   keep: { load: () => import("./keep/index.jsx") },
   memory: { load: () => import("./memory/index.jsx") },
+  uninstall: { load: () => import("./uninstall/index.jsx") },
 };

@@ -75,8 +75,12 @@ export function ToolbarIcons() {
   );
 }
 
-const SAFETY = ["safe", "safe", "safe", "safe", "review", "review", "review", "caution"];
-const LEVELS = [3, 2, 4, 3, 2, 3, 3, 2];
+// The nine bins in the app's order (Catalog.swift, 0.13.0): caches, logs, Xcode, packages; old projects, downloads,
+// big files, backups; the Trash. A narrow strip shows the first `bins` of them.
+const SAFETY = ["safe", "safe", "safe", "safe", "review", "review", "review", "review", "caution"];
+const LEVELS = [3, 2, 4, 3, 3, 2, 3, 3, 2];
+/** The bin labels' names in the same order, for the demos that show them. */
+export const BIN_NAMES = ["Caches", "Logs", "Xcode", "Packages", "Projects", "Downloads", "Big files", "Backups", "Trash"];
 // Dusk, the street the app's own screenshots show: the sky purple, the lamps on.
 export const HOUR = 19;
 // The street is pixel art: it moves in whole cells, a frame at a time, exactly as the app draws it, so it is
@@ -90,7 +94,7 @@ const FPS = 30;
  * time a collection started, and the lorry then drives its real round (LorryRoute: in, a stop at each bin with
  * bags, out, always within 3.6 s).
  */
-export function StreetStrip({ cols, rows, bins: count = 8, selected = 2, bags = 0, lorryAt = null, mood = "idle", hour = HOUR }) {
+export function StreetStrip({ cols, rows, bins: count = 9, selected = 2, bags = 0, lorryAt = null, mood = "idle", hour = HOUR, crate = 0, crab = selected, clear = false }) {
   const [elapsed, setElapsed] = useState(null);
 
   useEffect(() => {
@@ -108,22 +112,27 @@ export function StreetStrip({ cols, rows, bins: count = 8, selected = 2, bags = 
 
   const art = useMemo(() => {
     const collecting = lorryAt != null;
+    // An uninstall's crate (`crate`: 1 while it waits on the kerb) is the lorry's load instead of the bin's bags.
+    const crateRound = collecting && crate > 0;
+    const crabSide = new StreetLayout(cols, rows, count).stand(Math.max(0, crab)).side;
     const binList = Array.from({ length: count }, (_, i) => ({
       safety: SAFETY[i] ?? "safe",
-      level: i === selected && collecting && elapsed != null && elapsed > 1 ? 1 : LEVELS[i] ?? 2,
+      level: i === selected && collecting && !crateRound && elapsed != null && elapsed > 1 ? 1 : LEVELS[i] ?? 2,
       open: i === selected,
       selected: i === selected,
       bags: i === selected && !collecting ? bags : 0,
-      bagsAwaitingLorry: i === selected && collecting ? Math.max(1, bags) : 0,
-      crabSide: i === selected ? 1 : 0,
+      bagsAwaitingLorry: i === selected && collecting && !crateRound ? Math.max(1, bags) : 0,
+      crabSide: i === crab ? crabSide : 0,
     }));
     return streetRuns({
       cols, rows, hour, t: collecting ? elapsed ?? 0 : 0.4, frozen: !collecting,
       bins: binList,
-      crab: (l) => ({ x: crabLeft(l, selected, bags > 0 || collecting), mood, walking: false, side: 1 }),
+      crab: (l) => ({ x: crabLeft(l, crab, clear || bags > 0 || (collecting && !crateRound)), mood, walking: false, side: crabSide }),
       lorryElapsed: collecting ? elapsed ?? 0 : null,
+      crate: collecting ? 0 : crate,
+      crateAwaitingLorry: crateRound ? crate : 0,
     });
-  }, [cols, rows, count, selected, bags, lorryAt, elapsed, mood, hour]);
+  }, [cols, rows, count, selected, bags, lorryAt, elapsed, mood, hour, crate, crab, clear]);
 
   return (
     <svg className="bm-street" data-snap="" viewBox={`0 0 ${art.width} ${art.height}`} preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true" focusable="false">

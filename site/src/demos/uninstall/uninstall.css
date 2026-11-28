@@ -1,0 +1,133 @@
+/* Uninstall. A corner of the Mac's desktop (bin day's wallpaper) fills the stage: Finder's Applications behind on
+   the left, off the stage's edge, and his window in front, inset by one gutter top and bottom and running off the
+   right through its chat pane. The card is the app's sheet (UninstallCard.swift, build/ui-smoke/031), centred on
+   the window's main column under the toolbar. Compact: Finder across the top, one row of apps; his window below. */
+
+.bm-uninstall .ss-stage {
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 85% 0%, #4a3a86 0%, transparent 60%),
+    radial-gradient(90% 80% at 0% 100%, #7a4a8c 0%, transparent 65%),
+    linear-gradient(165deg, #1d2552 0%, #2c2a68 50%, #4b3477 100%);
+}
+
+/* ---- Finder, Applications ---- */
+/* Under his window, one gutter below it, running off the right and the bottom: its toolbar and a row of apps. */
+.bm-uninstall .bmu-finder { position: absolute; left: 24px; top: 552px; width: 900px; height: 300px; }
+.bm-uninstall .bmu-finder .ss-window__bar { background: #2b2b2e; }
+.bm-uninstall .bmu-finder .ss-window__body { background: #232325; }
+.bm-uninstall .bmu-finder__tools { display: flex; gap: 12px; color: #8e8e93; }
+.bm-uninstall .bmu-grid { display: grid; grid-template-columns: repeat(6, 88px); padding: 14px 0 0 8px; }
+.bm-uninstall .bmu-app { display: flex; flex-direction: column; align-items: center; gap: 8px; transition: opacity 0.35s ease; }
+.bm-uninstall .bmu-app .ss-bar { margin-top: 5px; }
+.bm-uninstall .bmu-app__name { font-size: 12px; line-height: 16px; color: var(--ss-text-strong); white-space: nowrap; }
+.bm-uninstall .bmu-app--paintbox[data-lifted] { opacity: 0.45; }
+/* Collected: moved to the Trash, so Applications no longer has it until it's put back */
+.bm-uninstall .bmu-app--paintbox[data-gone] { opacity: 0; }
+
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-finder { left: 16px; top: 374px; width: 700px; height: 300px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-grid { grid-template-columns: repeat(5, 76px); padding: 14px 0 0 2px; }
+
+/* ---- His window ---- */
+.bm-uninstall .bmu-win { position: absolute; left: 24px; top: 24px; width: 1100px; height: 512px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-win { left: 16px; top: 16px; width: 900px; height: 334px; }
+.bm-uninstall .bmu-split { display: flex; height: 100%; }
+.bm-uninstall .bmu-main { position: relative; display: flex; flex-direction: column; width: 576px; flex: none; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-main { width: 342px; }
+.bm-uninstall .bmu-chat { flex: 1; background: #1e1e20; border-left: 1px solid #343436; }
+
+.bm-uninstall .bmu-strip { position: relative; height: 147px; flex: none; overflow: hidden; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-strip { height: 142px; }
+/* The street lights up while an app is carried over it, as a drop target does */
+.bm-uninstall .bmu-strip::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--ss-accent); background: rgba(10, 132, 255, 0.12); opacity: 0; transition: opacity 0.15s ease; pointer-events: none; }
+.bm-uninstall .bmu-strip[data-over]::after { opacity: 1; }
+.bm-uninstall .bmu-bubble { top: 8px; }
+
+/* The bin behind the card (Old projects, the new bin) and its rows as filler */
+.bm-uninstall .bmu-head { padding: 12px 16px; background: var(--ss-surface); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.bm-uninstall .bmu-head__top { display: flex; align-items: baseline; gap: 8px; }
+.bm-uninstall .bmu-bin { font-size: 19px; font-weight: 700; }
+.bm-uninstall .bmu-safety { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c7c7cc; }
+.bm-uninstall .bmu-safety i { width: 7px; height: 7px; border-radius: 50%; background: var(--ss-warning); }
+.bm-uninstall .bmu-list { flex: 1; min-height: 0; padding: 6px 8px 0; overflow: hidden; }
+.bm-uninstall .bmu-row { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 10px; border-radius: 6px; }
+.bm-uninstall .bmu-row:nth-child(even) { background: #292929; }
+.bm-uninstall .bmu-row__lead { display: inline-flex; align-items: center; gap: 12px; }
+.bm-uninstall .bmu-row__size { margin-left: auto; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-list { padding: 6px 8px 0; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-row { height: 48px; }
+
+/* ---- The kerb bar ---- */
+.bm-uninstall .bmu-kerb { display: flex; align-items: center; gap: 12px; flex: none; height: 52px; padding: 0 12px 0 16px; background: #1e1e1e; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.bm-uninstall .bmu-kerb__text { flex: 1; min-width: 0; white-space: nowrap; }
+.bm-uninstall .bmu-note { color: var(--ss-text); }
+.bm-uninstall .bmu-total { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; color: var(--ss-text-strong); }
+.bm-uninstall .bmu-group-name { display: inline-flex; align-items: center; gap: 6px; margin-left: 7px; color: var(--ss-text); }
+.bm-uninstall .bmu-group-name svg { flex: none; }
+.bm-uninstall .bmu-slot { flex: none; }
+
+/* ---- The uninstall card ---- */
+.bm-uninstall .bmu-card {
+  left: 50px; top: 6px; width: 476px; padding: 0; overflow: hidden;
+  --ss-popover-bg: #2c2c2e; --ss-popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 18px 48px rgba(0, 0, 0, 0.55);
+  border-radius: 14px;
+}
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card { left: 16px; top: 4px; width: 310px; }
+/* His line in a paper strip across the top (the card's header, slate as the app draws it) */
+.bm-uninstall .bmu-card__say { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: #4f5b66; }
+.bm-uninstall .bmu-card__crab { width: 44px; height: 34px; flex: none; }
+.bm-uninstall .bmu-card__bubble {
+  display: grid; flex: 1; min-width: 0; padding: 6px 10px 7px;
+  background: #fff8e7; color: #24252b; font: 500 11.5px/1.4 var(--ss-mono); white-space: nowrap;
+  box-shadow: 0 -2px 0 0 #24252b, 0 2px 0 0 #24252b, -2px 0 0 0 #24252b, 2px 0 0 0 #24252b;
+}
+.bm-uninstall .bmu-card__body { display: grid; gap: 9px; padding: 11px 14px 12px; }
+.bm-uninstall .bmu-appinfo { display: flex; align-items: center; gap: 12px; }
+.bm-uninstall .bmu-appinfo__text { display: grid; gap: 2px; min-width: 0; }
+.bm-uninstall .bmu-appinfo__name { font-size: 15px; font-weight: 700; line-height: 19px; }
+.bm-uninstall .bmu-appinfo__name span { font-weight: 400; color: var(--ss-text); }
+.bm-uninstall .bmu-appinfo__path { font: 11.5px/15px var(--ss-mono); color: #c7c7cc; }
+.bm-uninstall .bmu-appinfo__meta { font-size: 11.5px; line-height: 15px; color: var(--ss-text); }
+.bm-uninstall .bmu-group { display: grid; gap: 2px; }
+.bm-uninstall .bmu-group__head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; font-weight: 600; line-height: 15px; }
+.bm-uninstall .bmu-group__head span + span { font-weight: 400; color: var(--ss-text); font-variant-numeric: tabular-nums; }
+.bm-uninstall .bmu-item { display: flex; align-items: center; gap: 8px; min-height: 21px; }
+.bm-uninstall .bmu-item__name { flex: 1; min-width: 0; font: 12px/16px var(--ss-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bm-uninstall .bmu-item__kind { flex: 1; min-width: 0; font-size: 12.5px; line-height: 16px; }
+.bm-uninstall .bmu-item__size { flex: none; font-size: 12px; color: var(--ss-text); font-variant-numeric: tabular-nums; }
+.bm-uninstall .bmu-data { display: grid; gap: 3px; padding: 8px 12px 7px; border-radius: 8px; background: #353537; }
+.bm-uninstall .bmu-data__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; }
+.bm-uninstall .bmu-data__title { font-size: 12px; font-weight: 600; line-height: 15px; white-space: nowrap; }
+.bm-uninstall .bmu-data__total { font-size: 12px; color: var(--ss-text); font-variant-numeric: tabular-nums; }
+.bm-uninstall .bmu-data__kind { font-size: 11.5px; font-weight: 600; line-height: 15px; color: var(--ss-text); }
+/* The pinned row under it: its total and the one switch */
+.bm-uninstall .bmu-pinned { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; background: #353537; font-size: 12.5px; }
+.bm-uninstall .bmu-switch { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 400; white-space: nowrap; color: var(--ss-text-strong); }
+.bm-uninstall .bmu-switch .ss-toggle { flex: none; }
+.bm-uninstall .bmu-card__foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.bm-uninstall .bmu-card__total { margin-right: auto; font-size: 13px; color: var(--ss-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card__say { padding: 7px 12px; gap: 9px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card__crab { width: 31px; height: 24px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card__bubble { padding: 5px 8px 6px; font-size: 10.5px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card__body { gap: 6px; padding: 8px 12px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-appinfo { gap: 10px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-appinfo__name { font-size: 13.5px; line-height: 17px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-data { padding: 6px 10px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-switch { font-size: 12px; gap: 8px; }
+.bm-uninstall .ss-stage[data-layout="compact"] .bmu-card__foot { justify-content: flex-end; padding: 8px 12px; }
+
+/* ---- The confirmation, as collect's ---- */
+.bm-uninstall .bmu-sheet { left: 50%; top: 28px; width: 296px; margin-left: -148px; padding: 18px; --ss-popover-bg: #323234; --ss-popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 18px 48px rgba(0, 0, 0, 0.55); border-radius: 16px; text-align: center; }
+.bm-uninstall .bmu-sheet__icon { width: 52px; height: 40px; margin: 0 auto 10px; }
+.bm-uninstall .bmu-sheet__title { font-size: 13px; font-weight: 700; }
+.bm-uninstall .bmu-sheet__msg { margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: #c7c7cc; }
+.bm-uninstall .bmu-sheet__buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.bm-uninstall .bmu-sheet__buttons .bm-btn { justify-content: center; height: 28px; border-radius: 8px; }
+
+/* ---- The drag image: the icon and its name on a selection pill (upload's) ---- */
+.bm-uninstall .bmu-drag { position: absolute; top: 0; left: 0; z-index: 30; pointer-events: none; opacity: 0; will-change: transform; }
+.bm-uninstall .bmu-drag[data-show] { opacity: 0.88; }
+.bm-uninstall .bmu-drag__inner { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 80px; will-change: transform; }
+.bm-uninstall .bmu-drag[data-dropped] { opacity: 0; transition: opacity 0.22s ease-in; }
+.bm-uninstall .bmu-drag[data-dropped] .bmu-drag__inner { transform: scale(0.5); transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1); }
+.bm-uninstall .bmu-drag__name { padding: 0 5px; border-radius: 4px; background: var(--ss-accent); color: #fff; font-size: 12px; line-height: 16px; white-space: nowrap; }

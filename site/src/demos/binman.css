@@ -60,7 +60,7 @@
 /* The street strip and the bin labels under it */
 .bm-street { display: block; width: 100%; height: 100%; }
 .bm-labels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; height: 44px; padding: 6px; background: #1e1e1e; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
-.bm-label { display: grid; justify-items: center; align-content: center; gap: 1px; border-radius: 5px; font: 600 11px/1.3 var(--ss-mono); color: #ececec; }
+.bm-label { min-width: 0; white-space: nowrap; display: grid; justify-items: center; align-content: center; gap: 1px; border-radius: 5px; font: 600 11px/1.3 var(--ss-mono); color: #ececec; }
 .bm-label__size { font-weight: 400; color: #a1a1a6; }
 .bm-label[data-selected] { background: #1f3a62; }
 .bm-label[data-selected] .bm-label__size { color: #d6e4fa; }

@@ -42,6 +42,7 @@ export function streetRuns(o) {
   drawStreet(s, {
     layout, cell: 1, t: o.t ?? 0.4, frozen: o.frozen ?? true, hour: o.hour ?? 11, minute: 0, life: false,
     bins: o.bins, crab, lorryElapsed: o.lorryElapsed ?? null, seagullOnHead: false,
+    crate: o.crate ?? 0, crateAwaitingLorry: o.crateAwaitingLorry ?? 0,
   });
   return { runs: s.runs, width: o.cols, height: o.rows, layout };
 }

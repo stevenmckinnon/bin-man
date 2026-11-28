@@ -39,7 +39,7 @@ async function script(a) {
   await a.wait(700);
 }
 
-const LABELS = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
+const LABELS = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Projects", "4.8 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
 
 const REST = { wide: { x: 150, y: 330 }, compact: { x: 90, y: 260 } };
 const REST_CLICK = REST;
@@ -64,8 +64,8 @@ export default function BinDayDemo() {
           <MenuBar />
           {/* His window, left open on the desktop: the corner says whose banner and glance these are */}
           <Window className="bmd-win" lead={<ToolbarLead title={layout === "wide"} />} toolbar={layout === "wide" ? undefined : <ToolbarIcons />} aria-hidden="true">
-            <div className="bmd-strip"><StreetStrip cols={layout === "wide" ? 233 : 101} rows={layout === "wide" ? 56 : 50} bins={layout === "wide" ? 8 : 4} selected={2} bags={3} mood="whistling" /></div>
-            <BinLabels labels={LABELS.slice(0, layout === "wide" ? 7 : 4)} selected={2} />
+            <div className="bmd-strip"><StreetStrip cols={layout === "wide" ? 233 : 101} rows={layout === "wide" ? 56 : 50} bins={layout === "wide" ? 9 : 4} selected={2} bags={3} mood="whistling" /></div>
+            <BinLabels labels={LABELS.slice(0, layout === "wide" ? 6 : 4)} selected={2} />
             {layout === "wide" && (
               <div className="bmd-head">
                 <span className="bmd-head__bin">Xcode</span>

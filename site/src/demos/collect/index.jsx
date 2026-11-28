@@ -28,7 +28,7 @@ const ROWS = [
   { name: "BinMan-dqpwyt", when: "Modified today", size: 0.82, label: "820 MB" },
 ];
 const TICKED = [0, 1, 2];
-const LABELS_WIDE = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
+const LABELS_WIDE = [["Caches", "2.5 GB"], ["Logs", "225 MB"], ["Xcode", "8.7 GB"], ["Packages", "3.1 GB"], ["Projects", "4.8 GB"], ["Downloads", "1.7 GB"], ["Big files", "—"], ["Backups", "24 GB"], ["Trash", "1.3 GB"]];
 
 // His lines (Voice.putOut, Voice.collected, Voice.putBack), broken where a bubble on the street breaks them.
 const LINES = {
@@ -81,7 +81,7 @@ async function script(a) {
 // Where the pointer rests between loops: on the bin's header, near the first checkbox it goes to.
 const REST = { wide: { x: 330, y: 300 }, compact: { x: 190, y: 150 } };
 
-const WIDE = { strip: { cols: 260, rows: 56 }, bins: 8 };
+const WIDE = { strip: { cols: 260, rows: 56 }, bins: 9 };
 const COMPACT = { strip: { cols: 114, rows: 40 }, bins: 4 };
 
 export default function CollectDemo() {

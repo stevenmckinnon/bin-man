@@ -51,6 +51,7 @@ export function lid(id, size) {
     case "logs": return say(id, [`Old diaries. ${s}. Nobody reads them unless something's broken.`, `Logs: ${s} of "all fine, all fine, all fine".`]);
     case "xcode": return say(id, [`Ooh. ${s} in Xcode. DerivedData again. Never learns.`, `${s} of builder's rubble (DerivedData). It grows back, you know. Like weeds.`]);
     case "packages": return say(id, [`Package caches: ${s}. They'll download again if anyone needs them.`, `${s} of npm, pip and Homebrew. Spare parts for the spare parts.`]);
+    case "projects": return say(id, [`Old projects, ${s}. Have a look: you'll need the internet to get any of it back.`, `${s} in projects nobody's touched. The files that rebuild it are right beside it.`]);
     case "downloads": return say(id, [`The porch pile. ${s} of installers, zips and that PDF. Have a look.`, `${s} of downloads nobody's opened in months. Your call, these.`]);
     case "bigfiles": return say(id, [`${s} of big lumps nobody's touched in ages. Could be treasure. Check first.`, `The heavy stuff: ${s}. Lift with your knees, and look before you bin.`]);
     case "backups": return say(id, [`The attic. ${s}. Might be the only copy, so look properly.`, `${s} of old backups. Check there's a newer copy before anything goes.`]);
@@ -119,7 +120,7 @@ export const asleep = () => say("asleep", [
 ]);
 export const wake = () => say("wake", [
   "Wha—! I'm up. Just resting me eyes.", "Not asleep. Inspecting the floor.", "Mm? Yes. Rubbish. Where?",
-  "Up! Up. Where were we?", "Hm? Just counting bins. Got to eight.",
+  "Up! Up. Where were we?", "Hm? Just counting bins. Got to nine.",
 ]);
 
 // Demo-only.

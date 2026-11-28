@@ -21,3 +21,5 @@ Unresolved: during the hauled hold the list is one row over the app's empty band
 Not checked: Safari and Firefox (Chrome only); a real phone (touch never matters here: nothing is interactive but Pause); fonts other than macOS's (the stage asks for the system font, so Windows shows Segoe UI).
 
 0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the phone layout drops the title beside it, which no longer fits in the visible crop. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.
+
+0.13.0: nine bins on the street, and Projects in the labels. `--gate` passes at 1280 and 390, loop and `--states`; captures had sampling gaps; posters rephotographed.

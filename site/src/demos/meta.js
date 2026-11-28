@@ -28,4 +28,9 @@ export const DEMO_META = {
     label: "Animated demo of Bin Man's Memory panel. The memory gauge in the window's toolbar turns from Memory to Memory tight, and Bin Man says on his street that memory's getting tight. The gauge is clicked and the Memory panel opens: memory pressure Tight, a bar showing where the memory is, and the open apps biggest first. Figma, with 9 helpers, open 4 days and holding 6.42 GB, carries his note: been open 4 days, quitting and reopening often shrinks it. Quit is pressed on Figma; it closes, the rows below move up, app memory shrinks in the bar, the gauge goes back to Memory, and he says Figma's gone home. Then Back to the bins closes the panel.",
     caption: "When memory's tight he shows you who's using it, and you decide what to quit. There's no \"free up RAM\" button.",
   },
+  uninstall: {
+    wide: [600, 680], compact: [358, 500], below: 600,
+    label: "Animated demo of uninstalling an app with Bin Man. An app called Paintbox is dragged from a Finder window of Applications onto Bin Man's street, which lights up. A card opens: his line says that's Paintbox and its crumbs, 1.3 GB, and its data, 5.5 GB, stays unless you say. Its caches, preferences and saved state are ticked; its data, under its own heading, is unticked, and the switch Also remove its data is off. Put it on the kerb is pressed: a wooden crate appears at the left end of the pavement and the kerb bar says Uninstall Paintbox, 1.3 GB. Collect now is pressed and confirmed, the lorry stops at the crate and takes it, Paintbox leaves the Applications window, and he says its data, 5.5 GB, is still in your Library. Then Put it back is pressed and Paintbox returns to Applications.",
+    caption: "Drop an app on him: it goes with its leftovers, its data stays unless you say, and Put it back fetches the lot out of the Trash.",
+  },
 };
