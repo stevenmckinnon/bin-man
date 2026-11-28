@@ -180,7 +180,7 @@ Then:
 5. **A bag?** If `pickupRoll mod 3 == 0` and `gap >= v × (64 + 12) + 28800` (the random extra made it a long gap): append a pickup at `x = met + floor((next - met) / 2) - 7 × U / 2` (that is, `- 4200`), `y = 22800`, `id = pickupsSpawned`. `pickupsSpawned += 1`.
 6. `nextX = next`.
 
-Why the gaps are fair: the speed when he reaches an obstacle is known exactly when it's placed (speed depends on distance, not time), so each gap is sized for the speed he'll be doing there. The tests prove it two ways: every pair of kinds at the tightest gap (`gapRoll = 0`) at every speed from 800 to 1900 in steps of 100 can be cleared, and 24 whole courses of 150 seconds (past full speed) can be played without a hit, both by a player that decides only 20 times a second.
+Why the gaps are fair: the speed when he reaches an obstacle is known exactly when it's placed (speed depends on distance, not time), so each gap is sized for the speed he'll be doing there. The tests prove it two ways: every pair of kinds at the tightest gap (`gapRoll = 0`) at speeds from 800 to 1900 in steps of 200 (and 1900 itself) can be cleared, and 12 whole courses of 150 seconds (past full speed) can be played without a hit, both by a player that decides only 20 times a second.
 
 ## 7. Score
 

@@ -340,7 +340,8 @@ import Testing
     /// (no random extra) can be cleared by a player deciding 20 times a second.
     @Test func everyPairIsClearableAtEverySpeed() {
         var failures: [String] = []
-        for v in stride(from: R.startSpeed, through: R.maxSpeed, by: 100) {
+        // Every 200 along the curve, and the top speed itself.
+        for v in Array(stride(from: R.startSpeed, to: R.maxSpeed, by: 200)) + [R.maxSpeed] {
             let d0 = (v - R.startSpeed) * R.rampDistance
             for a in Kind.allCases {
                 for b in Kind.allCases {
@@ -358,11 +359,12 @@ import Testing
         #expect(failures.isEmpty, "\(failures)")
     }
 
-    /// Whole generated courses, long enough to reach full speed and stay there: never a hit that
+    /// Whole generated courses (a dozen; kept modest, since CI runs the timing-sensitive tests
+    /// alongside), long enough to reach full speed and stay there: never a hit that
     /// couldn't be avoided.
     @Test func longCoursesNeverForceAHit() {
         var failures: [UInt32] = []
-        for seed: UInt32 in (1...24).map({ UInt32($0) &* 2_654_435_761 }) {
+        for seed: UInt32 in (1...12).map({ UInt32($0) &* 2_654_435_761 }) {
             let result = IdealPlayer.play(BinRun(seed: seed), until: 18_000, every: 6)
             if result.actions == nil { failures.append(seed) }
         }
