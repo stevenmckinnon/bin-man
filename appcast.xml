@@ -3,6 +3,22 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.11.0</title>
+            <pubDate>Sat, 28 Nov 2026 10:08:13 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.11.0</link>
+            <sparkle:version>0.11.0</sparkle:version>
+            <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[A quieter week on the street, and a few things to show for it.
+
+- **A new secret.** Twenty years of dodging bins has made him quick on his feet. On a quiet day, see if he fancies a bit of fun. There are two new trophies on the shelf, if you can work out how to earn them.
+- **Lighter after dark.** The street draws its evenings and street lamps more efficiently, so Bin Man uses less of your Mac once the sun goes down.
+
+As always, nothing moves until you say, and you can put any collection back while it's still in the Trash.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.11.0/Bin-Man-0.11.0.dmg" length="8413220" type="application/octet-stream" sparkle:edSignature="HnTbQDR2R8YP1uH+mb06MVUyx7IQgt3nq2yVEbfEua2nr5zg0yagyGRvVs/nC6h1GmDhHsSg3KvWdZkwNYnMDg=="/>
+        </item>
+        <item>
             <title>0.10.0</title>
             <pubDate>Fri, 27 Nov 2026 21:46:55 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.10.0</link>

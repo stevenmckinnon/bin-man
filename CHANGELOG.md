@@ -2,6 +2,15 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.11.0 (2026-11-28)
+
+A quieter week on the street, and a few things to show for it.
+
+- **A new secret.** Twenty years of dodging bins has made him quick on his feet. On a quiet day, see if he fancies a bit of fun. There are two new trophies on the shelf, if you can work out how to earn them.
+- **Lighter after dark.** The street draws its evenings and street lamps more efficiently, so Bin Man uses less of your Mac once the sun goes down.
+
+As always, nothing moves until you say, and you can put any collection back while it's still in the Trash.
+
 ## Unreleased
 
 - New: the street has a secret. He's been dodging bins for twenty years; on a quiet day, ask him what he does for fun. Two new trophies for the shelf go with it.
