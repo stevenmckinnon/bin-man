@@ -3,6 +3,26 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.13.0</title>
+            <pubDate>Sat, 28 Nov 2026 22:22:00 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.0</link>
+            <sparkle:version>0.13.0</sparkle:version>
+            <sparkle:shortVersionString>0.13.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Old projects, and uninstalling apps.
+
+- **Old projects.** A ninth bin finds the build and dependency folders in projects you haven't touched for a while: `node_modules`, Swift's `.build`, Rust's `target`, CocoaPods and the like. Each one is only listed when the file that makes it again sits right beside it, so one command brings it back. He looks in your project folders (~/Developer, ~/Projects, ~/Code and friends, or any folder you add), grouped by project, with "Keep this project" for the ones you want left alone.
+- **Uninstall an app.** Drop an app on him, or choose File › Uninstall an App…. He shows what goes with it and ticks only what the app makes for itself (caches, logs, preferences). What you made or set up in it, its data, stays unless you flip "Also remove its data" or tick it yourself. Anything shared with your other apps, and any password manager's or browser's private data, is left alone.
+- **Apps he can't move.** Most App Store apps need an administrator's password to move, which only Finder can ask for. For those he offers to clear what the app has left in your Library (its caches and logs) and shows you the app in Finder. He's honest that the app stays installed and starts fresh.
+- **All on the kerb, all put back.** The app and its things go out together, wait in a crate at the end of the street, and go to the Trash with the next collection. Changed your mind? Put it back from Hauls and everything goes back where it was.
+
+Also fixed: Bin Man could offer things you can't actually move (a folder owned by the system in your Logs, say), and when collection then failed it didn't say why. Now he only offers what you can move, counts the rest in one quiet line, and when something does stay on the kerb, Review tells you exactly why and what would help. Removing another app's containers needs Full Disk Access; he says so instead of trying.
+
+What it won't do: uninstall Apple's own apps, or move any app that needs an administrator's password (drag those to the Bin in Finder; he'll tidy up after them). An app that's open has to quit first, and he only ever asks it nicely. Head office can explain an uninstall but can't start one.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.13.0/Bin-Man-0.13.0.dmg" length="10615206" type="application/octet-stream" sparkle:edSignature="ubfD0zvjYA23C/d2FVWxYuVmvEwnJZSb3QuSGG5bGHpPNTiddP8v3jiDj6jOWWF3StKokj02NqX1qj15aT/sDg=="/>
+        </item>
+        <item>
             <title>0.12.0</title>
             <pubDate>Sat, 28 Nov 2026 13:09:47 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.12.0</link>
