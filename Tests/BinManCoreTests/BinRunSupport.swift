@@ -1,4 +1,9 @@
 import Foundation
+
+/// Running under Thread Sanitizer (CI's second test pass). The ideal-player searches are pure,
+/// single-threaded and some ten times slower there, and they'd starve the timing-sensitive tests
+/// running alongside, so they run only in the ordinary pass.
+let underThreadSanitizer: Bool = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__tsan_init") != nil
 @testable import BinManCore
 
 /// A perfect player for Bin Run: searches the inputs (nothing, jump held, down held, decided every

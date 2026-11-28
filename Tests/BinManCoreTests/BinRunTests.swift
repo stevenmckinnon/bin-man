@@ -167,7 +167,7 @@ import Testing
         }
     }
 
-    @Test func kindsArriveOnlyOnceUnlocked() {
+    @Test(.disabled(if: underThreadSanitizer, "a long search; the ordinary test pass runs it")) func kindsArriveOnlyOnceUnlocked() {
         var seen: [Int: BinRun.Obstacle] = [:]
         let play = IdealPlayer.play(BinRun(seed: 5), until: 14_000, every: 6)
         #expect(play.actions != nil)
@@ -338,7 +338,7 @@ import Testing
 
     /// For every pair of kinds, at speeds right along the curve, the generator's tightest gap
     /// (no random extra) can be cleared by a player deciding 20 times a second.
-    @Test func everyPairIsClearableAtEverySpeed() {
+    @Test(.disabled(if: underThreadSanitizer, "a long search; the ordinary test pass runs it")) func everyPairIsClearableAtEverySpeed() {
         var failures: [String] = []
         // Every 200 along the curve, and the top speed itself.
         for v in Array(stride(from: R.startSpeed, to: R.maxSpeed, by: 200)) + [R.maxSpeed] {
@@ -362,7 +362,7 @@ import Testing
     /// Whole generated courses (a dozen; kept modest, since CI runs the timing-sensitive tests
     /// alongside), long enough to reach full speed and stay there: never a hit that
     /// couldn't be avoided.
-    @Test func longCoursesNeverForceAHit() {
+    @Test(.disabled(if: underThreadSanitizer, "a long search; the ordinary test pass runs it")) func longCoursesNeverForceAHit() {
         var failures: [UInt32] = []
         for seed: UInt32 in (1...12).map({ UInt32($0) &* 2_654_435_761 }) {
             let result = IdealPlayer.play(BinRun(seed: seed), until: 18_000, every: 6)
