@@ -57,7 +57,18 @@ extension CleanupCategory {
         }
     }
 
-    /// The nine bins on the street. Every path is relative to `home` so tests can point it at a fake one.
+    public static let movedOutID = "leftovers"
+
+    /// The "Moved out" bin's sources: one per place in ~/Library it looks in.
+    static func movedOutSources(home: URL) -> [CleanupSource] {
+        MovedOutRules.places.map { place in
+            CleanupSource(id: "leftovers." + place.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                          name: place.rawValue, root: home.appendingPathComponent("Library/" + place.rawValue, isDirectory: true),
+                          strategy: .movedOut(place))
+        }
+    }
+
+    /// The ten bins on the street. Every path is relative to `home` so tests can point it at a fake one.
     ///
     /// Package cache locations are the tools' own macOS defaults (checked against each tool's docs);
     /// anyone who has moved theirs simply gets an empty source, never a wrong one.
@@ -126,6 +137,12 @@ extension CleanupCategory {
                 sources: projectSources(home: home, scan: scan)
             ),
             CleanupCategory(
+                id: movedOutID, name: "Moved out", shortName: "Moved out",
+                detail: "What apps that aren't installed any more left in your Library. Anything that might still be in use isn't listed.",
+                quip: Voice.Quip.movedOut, symbol: "shippingbox.and.arrow.backward", safety: .review,
+                sources: movedOutSources(home: home)
+            ),
+            CleanupCategory(
                 id: "downloads", name: "Old downloads", shortName: "Downloads",
                 detail: "Things in Downloads you haven't touched in \(ScanSettings.ageWords(scan.downloadsAgeDays)). Installers, zips, forgotten PDFs.",
                 quip: Voice.Quip.downloads, symbol: "arrow.down.circle", safety: .review,
@@ -133,13 +150,13 @@ extension CleanupCategory {
             ),
             CleanupCategory(
                 id: "bigfiles", name: "Big old files", shortName: "Big files",
-                detail: "Files over \(scan.bigFileMinBytes.bytesString) you haven't changed in \(ScanSettings.ageWords(scan.bigFileAgeDays)), in Movies, Documents and Desktop.",
+                detail: "Files over \(scan.bigFileMinBytes.bytesString) you haven't changed in \(ScanSettings.ageWords(scan.bigFileAgeDays)), in Movies, Documents and Desktop. And downloaded AI models that size, however new: downloading one again takes a while.",
                 quip: Voice.Quip.bigFiles, symbol: "externaldrive", safety: .review,
                 sources: [
                     source("bigfiles.movies", "Movies", "Movies", bigOld),
                     source("bigfiles.documents", "Documents", "Documents", bigOld),
                     source("bigfiles.desktop", "Desktop", "Desktop", bigOld),
-                ]
+                ] + ModelCaches.sources(home: home, minBytes: scan.bigFileMinBytes)
             ),
             CleanupCategory(
                 id: "backups", name: "Backups and archives", shortName: "Backups",

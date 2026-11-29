@@ -32,6 +32,10 @@ public struct CleanupSource: Identifiable, Sendable, Hashable {
         /// Build and dependency folders that can be made again, inside projects under the root
         /// that nobody has worked on for this long (`ProjectFinder`).
         case oldProjects(olderThanDays: Int)
+        /// What removed apps left in one place in ~/Library (`MovedOutFinder`).
+        case movedOut(AppLeftovers.Place)
+        /// Downloaded AI models at least this big, each whole (`ModelCaches`).
+        case models(ModelCaches.Kind, minBytes: Int64)
     }
 
     public let id: String
@@ -105,6 +109,23 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
         public var projectName: String { (project as NSString).lastPathComponent }
     }
 
+    /// For what a removed app left (the "Moved out" bin): whose it was and what it is.
+    public struct LeftoverDetail: Sendable, Hashable, Codable {
+        /// The app's id: items are grouped by it.
+        public let app: String
+        public let appName: String
+        public let kind: LeftoverKind
+        /// The app would make it again. Everything else is "its data", ticked one at a time.
+        public let rebuildable: Bool
+
+        public init(app: String, appName: String, kind: LeftoverKind, rebuildable: Bool) {
+            self.app = app
+            self.appName = appName
+            self.kind = kind
+            self.rebuildable = rebuildable
+        }
+    }
+
     public var id: URL { url }
     public let url: URL
     public let bytes: Int64
@@ -112,17 +133,22 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
     /// Which of the bin's sources this came from.
     public let sourceID: String
     public let project: ProjectDetail?
+    public let leftover: LeftoverDetail?
+    /// A better name than its folder's: "meta-llama/Llama-3" for a downloaded model.
+    public var modelName: String? { ModelCaches.name(forPath: url.path) }
     /// Found, but this user can't move it (scans keep these out of `items`, in `held`).
     public let hold: HoldReason?
 
-    public var name: String { url.lastPathComponent }
+    public var name: String { modelName ?? url.lastPathComponent }
 
-    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil, hold: HoldReason? = nil) {
+    public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil,
+                leftover: LeftoverDetail? = nil, hold: HoldReason? = nil) {
         self.url = url
         self.bytes = bytes
         self.modified = modified
         self.sourceID = sourceID
         self.project = project
+        self.leftover = leftover
         self.hold = hold
     }
 }
@@ -169,6 +195,46 @@ public struct ScanResult: Identifiable, Sendable {
             let mine = items.filter { $0.sourceID == source.id }
             return mine.isEmpty ? nil : Section(source: source, items: mine)
         }
+    }
+
+    /// For the "Moved out" bin: one group per app, biggest first, the things it would make again
+    /// apart from its data and from what macOS guards.
+    public struct LeftoverGroup: Identifiable, Sendable {
+        public var id: String { app }
+        /// The app's bundle id.
+        public let app: String
+        public let name: String
+        public let rebuildable: [ScanItem]
+        public let data: [ScanItem]
+        /// Shown, never offered.
+        public let held: [ScanItem]
+        public var items: [ScanItem] { rebuildable + data }
+        public var all: [ScanItem] { items + held }
+        public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+        public var lastChanged: Date? { all.compactMap(\.modified).max() }
+    }
+
+    public var leftoverGroups: [LeftoverGroup] {
+        var order: [String] = []
+        var byApp: [String: [ScanItem]] = [:]
+        for item in items + held {
+            guard let app = item.leftover?.app else { continue }
+            if byApp[app] == nil { order.append(app) }
+            byApp[app, default: []].append(item)
+        }
+        return order.compactMap { app -> LeftoverGroup? in
+            guard let mine = byApp[app], let name = mine.first?.leftover?.appName else { return nil }
+            let sorted = mine.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.url.path < $1.url.path }
+            let free = sorted.filter { $0.hold == nil }
+            return LeftoverGroup(app: app, name: name, rebuildable: free.filter { $0.leftover?.rebuildable == true },
+                                 data: free.filter { $0.leftover?.rebuildable != true }, held: sorted.filter { $0.hold != nil })
+        }.sorted { $0.totalBytes != $1.totalBytes ? $0.totalBytes > $1.totalBytes : $0.app < $1.app }
+    }
+
+    /// What the bin's own button may put out: everything ("Put all out"), except in "Moved out"
+    /// ("Put the crumbs out"), where the apps' data is only ever ticked one thing at a time.
+    public var putAllItems: [ScanItem] {
+        category.id == CleanupCategory.movedOutID ? items.filter { $0.leftover?.rebuildable == true } : items
     }
 
     /// For the "Old projects" bin: one group per project, biggest first, each with its folders
@@ -225,4 +291,13 @@ extension Int64 {
 
     /// For a size shown on its own as a label: "Empty" rather than the formatter's "Zero KB".
     public var sizeLabel: String { self == 0 ? "Empty" : bytesString }
+}
+
+extension CleanupSource {
+    /// What this source may bin: `PathPolicy.mayBin`, except for "Moved out", which is stricter about
+    /// what counts and has one exception of its own (`MovedOutRules`).
+    func mayBin(_ url: URL, policy: PathPolicy) -> PathPolicy.Verdict {
+        if case .movedOut = strategy { return MovedOutRules.mayBin(url, policy: policy) }
+        return policy.mayBin(url)
+    }
 }

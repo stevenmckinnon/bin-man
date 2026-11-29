@@ -127,7 +127,9 @@ public struct MCPTools: Sendable {
             WebKit, Application Scripts, and sandboxed apps' caches). An item is reported only when no installed \
             app matches it by bundle id or name and no command-line tool of that name exists. Apple's own are \
             skipped, as is anything modified in the last two weeks. Each item carries its evidence and a \
-            confidence: check the evidence before proposing, and treat `low` as a question for the user.
+            confidence: check the evidence before proposing, and treat `low` as a question for the user. Items marked \
+            in_moved_out_bin are already listed in Bin Man's own "Moved out" bin, which uses the same index of \
+            what's installed and stricter rules: point the user there instead of proposing them.
             """,
             inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
         Definition(

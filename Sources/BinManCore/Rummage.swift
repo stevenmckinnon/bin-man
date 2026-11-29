@@ -65,7 +65,7 @@ public enum Rummage {
                                   isOut: (URL) -> Bool, now: Date = Date()) -> [RummageFind] {
         var pool: [(ScanItem, String)] = []
         for result in results where bins.contains(result.id) && !result.category.isTrash {
-            for item in result.items where !seen.contains(item.url.path) && !isOut(item.url) {
+            for item in result.items where !seen.contains(item.url.path) && !isOut(item.url) && item.modelName == nil {
                 pool.append((item, result.id))
             }
         }

@@ -140,8 +140,8 @@ enum CharacterRender {
     // MARK: Sample street
 
     nonisolated static let safeties = CleanupCategory.all.map(\.safety)
-    nonisolated static let levels = [4, 2, 4, 1, 3, 3, 0, 2, 1]
-    nonisolated static let kerbBags = [3, 1, 2, 0, 2, 2, 1, 1, 0]
+    nonisolated static let levels = [4, 2, 4, 1, 3, 2, 3, 0, 2, 1]
+    nonisolated static let kerbBags = [3, 1, 2, 0, 2, 1, 2, 1, 1, 0]
 
     /// The street with sample bins, as the scene would draw it with him at `selected`.
     static func scene(width: Double, selected: Int?, hour: Int = 11, minute: Int = 0, mood: CrabMood = .idle,
@@ -377,7 +377,7 @@ enum CharacterRender {
                 VStack(alignment: .leading, spacing: 10) {
                     shot(width: 560, bin: 0, replies: tiny, speech: "Quiet, isn't it? Fancy a chat?", hour: 11, dark: false, caption: "560 (940 + chat) · 1 reply · left bin · light")
                     shot(width: 560, bin: 3, replies: Array(short.prefix(2)), speech: lineShort, hour: 11, dark: false, caption: "560 · 2 replies · middle bin")
-                    shot(width: 560, bin: 7, replies: short, speech: lineShort, hour: 22, dark: true, caption: "560 · 3 replies · last bin · night · dark")
+                    shot(width: 560, bin: 9, replies: short, speech: lineShort, hour: 22, dark: true, caption: "560 · 3 replies · last bin · night · dark")
                     shot(width: 560, bin: 2, replies: long, speech: lineLong, hour: 11, dark: false, caption: "560 · 3 long labels · longest line")
                     shot(width: 560, bin: 5, replies: long, speech: lineLong, hour: 22, dark: true, caption: "560 · long labels · right half · dark")
                 }
@@ -388,7 +388,7 @@ enum CharacterRender {
                 }
             }
             shot(width: 1300, bin: 3, replies: short, speech: lineLong, hour: 11, dark: false, caption: "1300 (no chat) · 3 replies · light")
-            shot(width: 1300, bin: 7, replies: long, speech: lineShort, hour: 22, dark: true, caption: "1300 · long labels · last bin · dark")
+            shot(width: 1300, bin: 9, replies: long, speech: lineShort, hour: 22, dark: true, caption: "1300 · long labels · last bin · dark")
         }
         .padding(12)
         .background(Color(white: 0.16))

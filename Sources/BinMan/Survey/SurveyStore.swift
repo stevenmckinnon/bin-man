@@ -212,7 +212,7 @@ final class SurveyStore {
         let showing = Set(rows.map(\.path))
         var listed: [String: String] = [:]
         for result in results {
-            for item in result.items where showing.contains(item.url.path) { listed[item.url.path] = result.id }
+            for item in result.items + result.held where showing.contains(item.url.path) { listed[item.url.path] = result.id }
         }
         let home = policy.home.path + "/"
         var out: [String: Detail] = [:]
@@ -222,7 +222,7 @@ final class SurveyStore {
             detail.place = SurveyPlace.known(relative)
             detail.bin = SurveyBins.bin(for: row.path, bins: bins, listed: listed)
             detail.isKept = policy.keep.entry(coveringResolved: row.path) != nil
-            detail.verdict = SurveyPutOut.verdict(for: row, kerb: kerb, bins: kerbBins, policy: policy)
+            detail.verdict = SurveyPutOut.verdict(for: row, kerb: kerb, bins: kerbBins, policy: policy, bin: detail.bin)
             out[row.path] = detail
         }
         return out
@@ -241,13 +241,13 @@ final class SurveyStore {
         guard details[row.path]?.verdict.isAllowed == true, !checking.contains(row.path) else { return }
         model.touch()
         checking.insert(row.path)
-        let kerb = model.kerb.kerb, bins = model.kerb.bins, policy = model.kerb.policy
+        let kerb = model.kerb.kerb, bins = model.kerb.bins, policy = model.kerb.policy, bin = details[row.path]?.bin
         Task { [weak self] in
             let (fresh, verdict) = await Task.detached(priority: .userInitiated) { () -> (SurveyRow?, SurveyPutOut.Verdict) in
-                let first = SurveyPutOut.verdict(for: row, kerb: kerb, bins: bins, policy: policy)
+                let first = SurveyPutOut.verdict(for: row, kerb: kerb, bins: bins, policy: policy, bin: bin)
                 guard first.isAllowed else { return (nil, first) }
                 guard let now = SurveyPutOut.fresh(row, policy: policy) else { return (nil, .refused("It isn't there any more.")) }
-                return (now, SurveyPutOut.verdict(for: now, kerb: kerb, bins: bins, policy: policy))
+                return (now, SurveyPutOut.verdict(for: now, kerb: kerb, bins: bins, policy: policy, bin: bin))
             }.value
             guard let self else { return }
             self.checking.remove(row.path)
@@ -299,7 +299,7 @@ final class SurveyStore {
     }
 
     /// What a row is called on screen.
-    func title(_ row: SurveyRow) -> String { row.simulator?.name ?? row.name }
+    func title(_ row: SurveyRow) -> String { row.simulator?.name ?? ModelCaches.name(forPath: row.path) ?? row.name }
 
     // MARK: Renders and the smoke run
 

@@ -21,17 +21,25 @@ public struct DiskScanner: Sendable {
     private let now: @Sendable () -> Date
     /// For each source, the lowercased child names another source owns, so they aren't counted twice.
     private let ownedChildren: [String: Set<String>]
+    /// What removed apps left, worked out once for the bins that need it. Nil: not looked for.
+    private let movedOut: MovedOutOnce?
 
     private static let ioQueue = DispatchQueue(label: "local.binman.scanner", qos: .userInitiated, attributes: .concurrent)
     private static let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "scanner")
 
     public init(bins: [CleanupCategory] = CleanupCategory.all, policy: PathPolicy = PathPolicy(),
-                concurrencyPerBin: Int = 4, now: @escaping @Sendable () -> Date = { Date() }) {
+                concurrencyPerBin: Int = 4, installed: InstalledWorld? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.bins = bins
         self.policy = policy
         self.concurrencyPerBin = max(1, concurrencyPerBin)
         self.now = now
         self.ownedChildren = Self.ownership(bins.flatMap(\.sources))
+        // Only when its bin is on the street: switched off, its caches and logs are the other bins' again.
+        if let installed, bins.contains(where: { $0.id == CleanupCategory.movedOutID }) {
+            movedOut = MovedOutOnce { MovedOutFinder(policy: policy, world: installed, now: now()).search(cancel: $0) }
+        } else {
+            movedOut = nil
+        }
     }
 
     /// Every bin, streamed as it's measured. Cancelling the consuming task (or dropping the stream)
@@ -82,14 +90,18 @@ public struct DiskScanner: Sendable {
             }
 
             let measured = await measure(units, cancel: flag)
-                .filter { $0.bytes > 0 }
+                // Something guarded can't be measured, but it's still shown.
+                .filter { $0.bytes > 0 || ($0.hold == .needsFullDiskAccess && $0.leftover != nil) }
                 .sorted { $0.bytes > $1.bytes }
             let items = measured.filter { $0.hold == nil }
             let held = measured.filter { $0.hold != nil }
 
             var note: String?
             if items.isEmpty, held.isEmpty {
-                if bin.sources.isEmpty {
+                if bin.id == CleanupCategory.movedOutID {
+                    let problem = await offload { movedOut?.value(cancel: flag).problem }
+                    note = movedOut == nil ? Voice.MovedOut.cantTell(nil) : problem.map { Voice.MovedOut.cantTell($0) } ?? Voice.MovedOut.nothing
+                } else if bin.sources.isEmpty {
                     note = Voice.Projects.noFolders
                 } else if bin.sources.contains(where: { if case .oldProjects = $0.strategy { true } else { false } }) {
                     note = !unreadable.isEmpty ? Voice.binNoAccess : kept == bin.sources.count ? Voice.binKept : Voice.Projects.nothingOld
@@ -110,7 +122,9 @@ public struct DiskScanner: Sendable {
     /// One thing to measure.
     private enum Unit: Sendable {
         /// `threads`: one big cache gets several walkers; many small children are already parallel.
-        case measure(URL, modified: Date?, sourceID: String, threads: Int, project: ScanItem.ProjectDetail? = nil, hold: HoldReason? = nil)
+        case measure(URL, modified: Date?, sourceID: String, threads: Int, project: ScanItem.ProjectDetail? = nil,
+                     leftover: ScanItem.LeftoverDetail? = nil, hold: HoldReason? = nil)
+        case model(URL, sourceID: String, minBytes: Int64, hold: HoldReason?)
         case findLarge(root: URL, source: CleanupSource, minBytes: Int64, olderThanDays: Int)
     }
 
@@ -126,6 +140,29 @@ public struct DiskScanner: Sendable {
     private func plan(_ source: CleanupSource, cancel: CancellationFlag) -> Plan {
         // Hand-picked sources are rooted at home: listing one would mean measuring everything.
         if source.strategy == .handPicked { return .missing }
+        // The search has been all over its places already; a place that's missing or private is just quiet.
+        if case .movedOut(let place) = source.strategy {
+            guard let search = movedOut?.value(cancel: cancel) else { return .units([]) }
+            var units: [Unit] = []
+            for app in search.apps {
+                for item in app.items where item.place == place {
+                    let detail = ScanItem.LeftoverDetail(app: app.id, appName: app.name, kind: item.kind, rebuildable: item.rebuildable)
+                    units.append(.measure(URL(fileURLWithPath: item.path), modified: item.lastChanged, sourceID: source.id, threads: 2,
+                                          leftover: detail, hold: item.hold))
+                }
+            }
+            return .units(units)
+        }
+        if case .models(let kind, let minBytes) = source.strategy {
+            guard case .allowed(let root) = policy.mayList(source.root) else { return .missing }
+            if policy.keep.entry(coveringResolved: root.path) != nil { return .kept }
+            let units = ModelCaches.found(in: source, kind: kind).compactMap { path -> Unit? in
+                let url = URL(fileURLWithPath: path)
+                guard policy.mayBin(url).isAllowed else { return nil }
+                return .model(url, sourceID: source.id, minBytes: minBytes, hold: policy.hold(url))
+            }
+            return .units(units)
+        }
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: source.root.path, isDirectory: &isDirectory), isDirectory.boolValue else { return .missing }
@@ -158,7 +195,7 @@ public struct DiskScanner: Sendable {
         case .largeOldFiles(let minBytes, let days):
             return .units([.findLarge(root: root, source: source, minBytes: minBytes, olderThanDays: days)])
 
-        case .handPicked:
+        case .handPicked, .movedOut, .models:
             return .missing
 
         case .oldProjects(let days):
@@ -179,6 +216,11 @@ public struct DiskScanner: Sendable {
             var cutoff: Date?
             if case .childrenOlderThan(let days) = source.strategy { cutoff = now().addingTimeInterval(-Double(days) * 86_400) }
             let owned = ownedChildren[source.id] ?? []
+            // What a removed app left is the "Moved out" bin's, so it's only counted there.
+            var movedOutPaths = Set<String>()
+            if source.id == "caches.library" || source.id == "logs.library", let search = movedOut?.value(cancel: cancel) {
+                movedOutPaths = Set(search.apps.flatMap(\.items).map(\.path))
+            }
             var units: [Unit] = []
             for child in children {
                 if cancel.isCancelled { break }
@@ -186,6 +228,7 @@ public struct DiskScanner: Sendable {
                 if name == ".DS_Store" || name == ".localized" { continue }
                 if source.excludedPrefixes.contains(where: { name.hasPrefix($0) }) { continue }
                 if owned.contains(name.lowercased()) { continue }
+                if movedOutPaths.contains(child.path) { continue }
 
                 let values = try? child.resourceValues(forKeys: Set(keys))
                 if values?.isSymbolicLink != false { continue } // never follow links out of the folder
@@ -225,9 +268,17 @@ public struct DiskScanner: Sendable {
     /// Blocking.
     private func run(_ unit: Unit, cancel: CancellationFlag) -> [ScanItem] {
         switch unit {
-        case .measure(let url, let modified, let sourceID, let threads, let project, let hold):
+        case .measure(let url, let modified, let sourceID, let threads, let project, let leftover, let hold):
+            // Not a look inside what macOS guards: its size isn't known.
+            if hold == .needsFullDiskAccess, leftover != nil {
+                return [ScanItem(url: url, bytes: 0, modified: modified, sourceID: sourceID, leftover: leftover, hold: hold)]
+            }
             guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: threads, cancel: cancel) else { return [] }
-            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project, hold: hold)]
+            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project, leftover: leftover, hold: hold)]
+
+        case .model(let url, let sourceID, let minBytes, let hold):
+            guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: 4, cancel: cancel), bytes >= minBytes else { return [] }
+            return [ScanItem(url: url, bytes: bytes, modified: ModelCaches.lastModified(url.path), sourceID: sourceID, hold: hold)]
 
         case .findLarge(let root, let source, let minBytes, let days):
             let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
@@ -253,6 +304,8 @@ public struct DiskScanner: Sendable {
     /// the outer source skips that child so the bytes land in exactly one bin.
     static func ownership(_ sources: [CleanupSource]) -> [String: Set<String>] {
         var owned: [String: Set<String>] = [:]
+        // "Moved out" looks in whole places; it owns only what it finds there (see `plan`).
+        let sources = sources.filter { if case .movedOut = $0.strategy { false } else { true } }
         for outer in sources where outer.strategy != .handPicked {
             let prefix = outer.root.path.lowercased() + "/"
             for inner in sources where inner.id != outer.id && inner.strategy != .handPicked {

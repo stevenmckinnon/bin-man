@@ -223,7 +223,7 @@ public enum Dialogue {
     /// A big bin is one worth wincing at.
     public static let bigBinBytes: Int64 = 5_000_000_000
     /// Bins whose contents are personal: head office is worth asking about them.
-    public static let unexplainedBins: Set<String> = ["downloads", "bigfiles", "backups", CleanupCategory.droppedID]
+    public static let unexplainedBins: Set<String> = ["downloads", "bigfiles", "backups", CleanupCategory.movedOutID, CleanupCategory.droppedID]
     static let lotBytes: Int64 = 1_000_000_000
     static let tinyBytes: Int64 = 50_000_000
 

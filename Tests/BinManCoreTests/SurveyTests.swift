@@ -570,6 +570,54 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         #expect(bin("Library/Application Support/Thing") == nil)
     }
 
+    @Test func modelsAreBigFilesAndOnlyWhole() throws {
+        let home = try TempDir()
+        try home.file(".cache/huggingface/hub/models--acme--tiny/blobs/x", bytes: 5_000)
+        try home.file(".cache/huggingface/token", bytes: 50)
+        try home.file(".lmstudio/models/acme/tiny/x.gguf", bytes: 5_000)
+        try home.file(".lmstudio/credentials/key", bytes: 50)
+        try home.file(".ollama/models/blobs/x", bytes: 5_000)
+        try home.file(".ollama/models/manifests/x", bytes: 5_000)
+        try home.file(".ollama/id_ed25519", bytes: 50)
+        let bins = CleanupCategory.catalog(home: home.url)
+        func bin(_ path: String) -> String? { SurveyBins.bin(for: home.url.path + "/" + path, bins: bins)?.id }
+        for path in [".ollama", ".ollama/models", ".lmstudio", ".lmstudio/models", ".lmstudio/models/acme/tiny", ".cache/huggingface",
+                     ".cache/huggingface/hub", ".cache/huggingface/hub/models--acme--tiny"] {
+            #expect(bin(path) == "bigfiles", "\(path)")
+            if SurveyPlace.known(path) != nil { #expect(SurveyPlace.known(path)?.note.contains("Big files looks after") == true, "\(path)") }
+        }
+        #expect(bin(".cache") == nil)
+        // Whole models can go; parts of one, the tools' own things and the folders of models can't.
+        for path in [".cache/huggingface/hub/models--acme--tiny", ".lmstudio/models/acme/tiny", ".ollama/models"] {
+            #expect(verdict(home, path) == .allowed, "\(path)")
+        }
+        for path in [".cache/huggingface", ".cache/huggingface/hub", ".cache/huggingface/hub/models--acme--tiny/blobs", ".lmstudio",
+                     ".lmstudio/models", ".lmstudio/models/acme", ".ollama", ".ollama/models/blobs"] {
+            #expect(verdict(home, path).reason != nil, "\(path)")
+        }
+        // The keys and tokens beside them aren't looked at.
+        let all = everyName(survey(home))
+        #expect(!all.contains("id_ed25519") && !all.contains("token") && !all.contains("credentials") && !all.contains("key"))
+    }
+
+    @Test func whatARemovedAppLeftIsOnlyPutOutFromItsOwnBin() throws {
+        let home = try TempDir()
+        try home.file("Library/Application Support/com.acme.gone/x", bytes: 5_000)
+        try home.file("Library/Containers/com.acme.gone/Data/x", bytes: 5_000)
+        let bins = CleanupCategory.kerbBins(home: home.url)
+        let movedOut = try #require(bins.first { $0.id == CleanupCategory.movedOutID })
+        let path = home.path("Library/Application Support/com.acme.gone").path
+        let row = SurveyRow(kind: .folder, name: "com.acme.gone", path: path, bytes: 10)
+        let bin = SurveyBins.bin(for: path, bins: bins, listed: [path: movedOut.id])
+        #expect(bin?.id == movedOut.id)
+        #expect(SurveyPutOut.verdict(for: row, kerb: KerbStore(items: []), bins: bins, policy: policy(home), bin: bin) == .refused(SurveyPutOut.movedOut))
+        // Its container: refused even when nothing has it listed.
+        #expect(verdict(home, "Library/Containers/com.acme.gone").reason != nil)
+        #expect(verdict(home, "Library/Containers/com.acme.gone/Data").reason != nil)
+        // Not listed there: nothing's said to belong to it.
+        #expect(SurveyBins.bin(for: path, bins: bins) == nil)
+    }
+
     private func verdict(_ home: TempDir, _ relative: String, kerb: KerbStore = KerbStore(items: []), keep: KeepList = KeepList(),
                          facts: any MoveFacts = AlwaysMovable(), _ change: (inout SurveyRow) -> Void = { _ in }) -> SurveyPutOut.Verdict {
         var row = SurveyRow(kind: .folder, name: (relative as NSString).lastPathComponent, path: home.url.path + "/" + relative, bytes: 10)

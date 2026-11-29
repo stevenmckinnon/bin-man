@@ -12,6 +12,9 @@ public struct ToolEnvironment: Sendable {
     /// Folders holding command-line tools. A leftover named like a command (`node`, `gh`) belongs
     /// to a tool that is still installed even though it has no app.
     public var commandFolders: [URL]
+    /// Where else installed software shows itself, and what the system knows. Its app and command
+    /// folders are this environment's (see `world`).
+    public var installed = InstalledWorld(appFolders: [])
     /// For the bin day. Nil: unknown.
     public var preferences: PreferencesStore?
     /// How long one tool call may spend walking and measuring before it answers with what it has.
@@ -43,26 +46,22 @@ public struct ToolEnvironment: Sendable {
     /// The real Mac, for `BinMan --mcp`.
     public static func live() -> ToolEnvironment {
         let home = AppPaths.home
-        let apps = [
-            "/Applications", "/Applications/Utilities", "/Applications/Setapp",
-            "/System/Applications", "/System/Applications/Utilities",
-            home.appendingPathComponent("Applications").path,
-            home.appendingPathComponent("Applications/Setapp").path,
-            // Homebrew casks: the Caskroom keeps a folder per installed cask, named after the cask.
-            "/opt/homebrew/Caskroom", "/usr/local/Caskroom",
-        ].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let commands = [
-            "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin",
-            home.appendingPathComponent(".local/bin").path, home.appendingPathComponent(".cargo/bin").path,
-            home.appendingPathComponent(".bun/bin").path, home.appendingPathComponent("go/bin").path,
-            "/opt/homebrew/Cellar", "/usr/local/Cellar",
-        ].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        var env = ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: apps,
-                                  commandFolders: commands, preferences: PreferencesStore(defaults: AppPaths.defaults),
+        let world = InstalledWorld.live(home: home)
+        var env = ToolEnvironment(home: home, supportDirectory: SupportFiles.defaultDirectory, appFolders: world.appFolders,
+                                  commandFolders: world.commandFolders, preferences: PreferencesStore(defaults: AppPaths.defaults),
                                   memory: { MemoryLook.live() })
+        env.installed = world
         env.uninstallRoots = AppBundlePolicy.liveRoots
         env.signing = SystemSigningReader()
         return env
+    }
+
+    /// Everything that shows what's installed: the bin's index and the tools' are this one.
+    var world: InstalledWorld {
+        var world = installed
+        world.appFolders = appFolders
+        world.commandFolders = commandFolders
+        return world
     }
 
     // MARK: Records (read fresh on every call: the user may keep something mid-conversation)

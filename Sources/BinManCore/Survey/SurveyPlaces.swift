@@ -60,11 +60,15 @@ public struct SurveyPlace: Sendable, Equatable {
         "library/application support/steam": SurveyPlace("Steam and its games.", handsOff: "Uninstall games in Steam, not by hand."),
         ".android/avd": SurveyPlace("Android emulators.", handsOff: "Remove them in Android Studio's Device Manager, not by hand."),
         "library/android/sdk": SurveyPlace("The Android SDK.", handsOff: "Remove parts of it in Android Studio's SDK Manager, not by hand."),
-        ".ollama": SurveyPlace("Ollama and the models it's downloaded."),
-        ".ollama/models": SurveyPlace("Models Ollama has downloaded.", handsOff: "Remove models with Ollama (ollama rm), not by hand."),
-        ".lmstudio": SurveyPlace("LM Studio and the models it's downloaded."),
+        ".ollama": SurveyPlace("Ollama and its models. Big files looks after the models, whole."),
+        ".ollama/models": SurveyPlace("Models Ollama has downloaded. Big files looks after these, as one thing."),
+        ".lmstudio": SurveyPlace("LM Studio and its models. Big files looks after whole models."),
+        ".lmstudio/models": SurveyPlace("Models LM Studio has downloaded. Big files looks after whole ones."),
+        ".cache/lm-studio": SurveyPlace("LM Studio's older folder. Big files looks after whole models."),
+        ".cache/lm-studio/models": SurveyPlace("Models LM Studio has downloaded. Big files looks after whole ones."),
         ".cache": SurveyPlace("Where command-line tools keep their caches."),
-        ".cache/huggingface": SurveyPlace("Models and data sets downloaded from Hugging Face."),
+        ".cache/huggingface": SurveyPlace("Models and data sets from Hugging Face. Big files looks after whole ones."),
+        ".cache/huggingface/hub": SurveyPlace("Models and data sets from Hugging Face. Big files looks after whole ones."),
         ".npm": SurveyPlace("npm's cache and logs."),
         ".cargo": SurveyPlace("Rust's package manager: its cache and installed tools."),
         ".rustup": SurveyPlace("Rust toolchains.", handsOff: "Remove toolchains with rustup, not by hand."),
@@ -108,21 +112,36 @@ public enum SurveyBins {
     /// (big old files, old projects) count only for what they've actually listed.
     public static func bin(for path: String, bins: [CleanupCategory], listed: [String: String] = [:]) -> CleanupCategory? {
         if let id = listed[path], let bin = bins.first(where: { $0.id == id }) { return bin }
-        let lower = path.lowercased()
+        // (`standardizedFileURL`, which sources keep, drops the `/private` that `realpath` adds.)
+        func canonical(_ path: String) -> String {
+            let lower = path.lowercased()
+            return lower.hasPrefix("/private/") ? String(lower.dropFirst("/private".count)) : lower
+        }
+        let lower = canonical(path)
         var best: (bin: CleanupCategory, length: Int)?
         for bin in bins where !bin.isHandPicked {
             for source in bin.sources {
                 switch source.strategy {
-                case .largeOldFiles, .oldProjects, .handPicked: continue
-                case .children, .childrenOlderThan, .wholeFolder: break
+                // (What a removed app left counts only once "Moved out" has listed it.)
+                case .largeOldFiles, .oldProjects, .handPicked, .movedOut: continue
+                case .children, .childrenOlderThan, .wholeFolder, .models: break
                 }
-                let root = source.root.path.lowercased()
+                let root = canonical(source.root.path)
+                if case .models = source.strategy {
+                    // The models, the folder they're in, and the tool's own folder around that.
+                    let around = (root as NSString).deletingLastPathComponent
+                    let isTools = [".ollama", ".lmstudio", "lm-studio", "huggingface"].contains((around as NSString).lastPathComponent)
+                    if lower == root || lower.hasPrefix(root + "/") || (isTools && lower == around), root.count > (best?.length ?? -1) {
+                        best = (bin, root.count)
+                    }
+                    continue
+                }
                 if lower == root {
                     if root.count > (best?.length ?? -1) { best = (bin, root.count) }
                 } else if lower.hasPrefix(root + "/") {
                     // "Old downloads" only takes old ones, and a source can leave some children alone.
                     if case .childrenOlderThan = source.strategy { continue }
-                    let child = path.dropFirst(root.count + 1).split(separator: "/").first.map(String.init) ?? ""
+                    let child = path.suffix(lower.count - root.count - 1).split(separator: "/").first.map(String.init) ?? ""
                     if source.excludedPrefixes.contains(where: { child.hasPrefix($0) }) { continue }
                     if root.count > (best?.length ?? -1) { best = (bin, root.count) }
                 }
@@ -147,15 +166,20 @@ public enum SurveyPutOut {
     static let privateInside = "There's something private inside. I won't put out a folder with that in it."
     static let notLookedInside = "There are places inside I couldn't look in, so I can't say what would go with it."
     static let cloudInside = "Some of it is kept in the cloud. Binning it here could delete it everywhere."
+    static let movedOut = "A removed app left it. Put it out from the Moved out bin, which checks that the app's really gone."
     static let unfinished = "Not weighed all the way through yet."
 
     /// Blocking (it looks at the disk the way `drop` does): call off the main thread for lists.
-    public static func verdict(for row: SurveyRow, kerb: KerbStore, bins: [CleanupCategory], policy: PathPolicy) -> Verdict {
+    /// `bin`: the one that has it listed, or looks after its folder (`SurveyBins`). What "Moved out"
+    /// has listed is only put out from there, where collection checks again that nobody owns it.
+    public static func verdict(for row: SurveyRow, kerb: KerbStore, bins: [CleanupCategory], policy: PathPolicy,
+                               bin: CleanupCategory? = nil) -> Verdict {
         guard row.isItem else { return .refused("It isn't one thing.") }
         if kerb.contains(path: row.path) { return .out }
         if row.isMeasuring || row.isPartial { return .refused(unfinished) }
         guard let relative = policy.relativeToHome(row.path), !relative.isEmpty else { return .refused("It's outside your home folder.") }
         if let why = SurveyPlace.handsOff(relative) { return .refused(why) }
+        if bin?.id == CleanupCategory.movedOutID { return .refused(movedOut) }
         if row.privateInside > 0 || PathPolicy.holdsSensitive(relative) != nil { return .refused(privateInside) }
         // The kerb's own answer, on a copy that's thrown away.
         var copy = kerb

@@ -224,6 +224,7 @@ final class UISmoke {
         await emptySkip()
         await emptyBinState()
         await oldProjects()
+        await movedOut()
         await uninstalling()
         await stuckThings()
         await chatPane()
@@ -629,9 +630,9 @@ final class UISmoke {
     // MARK: Old projects (0.13)
 
     private func oldProjects() async {
-        step("Old projects: the ninth bin, its empty state, adding a folder, the grouped list")
+        step("Old projects: its empty state, adding a folder, the grouped list")
         let home = AppPaths.home
-        check(model.bins.count == 9 && model.bins.contains { $0.id == CleanupCategory.projectsID }, "nine bins on the street, Old projects among them")
+        check(model.bins.count == 10 && model.bins.contains { $0.id == CleanupCategory.projectsID }, "ten bins on the street, Old projects among them")
         check(node("Old projects,", role: .button, exact: false) != nil, "its label is under its bin")
         // With nowhere to look (the stand-in ~/Developer moved aside for a moment): the friendly empty state.
         let developer = home.appendingPathComponent("Developer"), away = home.appendingPathComponent("Developer-away")
@@ -677,6 +678,73 @@ final class UISmoke {
             model.removeKeepFromSettings(model.kerb.keep.entries.first { PathPolicy.samePath($0.path, first.path) }?.path ?? "")
         }
         check(model.kerb.kerb.isEmpty, "the kerb is empty again")
+    }
+
+    // MARK: Moved out (0.14)
+
+    private func movedOut() async {
+        step("Moved out: what a removed app left, its data apart, and an app that comes back")
+        let home = AppPaths.home
+        await model.scan(quietScan: true)
+        check(node("Moved out,", role: .button, exact: false) != nil, "its label is under its bin")
+        await select(CleanupCategory.movedOutID)
+        guard let result = model.selectedResult, result.id == CleanupCategory.movedOutID else {
+            check(false, "the Moved out bin is selected"); return
+        }
+        check(model.bins.firstIndex { $0.id == CleanupCategory.movedOutID } == (model.bins.firstIndex { $0.id == CleanupCategory.projectsID } ?? -9) + 1,
+              "it stands after Projects")
+        let groups = result.leftoverGroups
+        check(groups.map(\.app) == [SmokeFixture.goneID], "only the removed app; the one that changed today isn't listed (\(groups.map(\.app)), \(result.note ?? "no note"))")
+        guard let group = groups.first else { return }
+        check(group.rebuildable.count == 2 && group.data.count == 2, "two things it would make again, two of its data (\(group.rebuildable.count), \(group.data.count))")
+        check(!(model.results.first { $0.id == "caches" }?.items.contains { $0.name == SmokeFixture.goneID } ?? true), "its cache isn't counted in Caches too")
+        check(group.all.allSatisfy { !model.kerb.isOut($0.url) }, "nothing starts ticked")
+        check(hasText("Its data:") && hasText("last changed"), "its data has its own heading, and the app says when it last changed")
+        snap("moved-out-list")
+        check(hasText(Voice.MovedOut.unplugged), "it says what he can't see")
+        let puts = SmokeKit.findAll(window) { $0.name == "Put the crumbs out" && ($0.role == "AXButton" || $0.role == "AXLink") }
+        check(puts.count == 2, "a Put the crumbs out for the bin and one for the app (\(puts.count))")
+        check(SmokeKit.findAll(window) { $0.name == "Put all out" }.isEmpty, "nothing here says Put all out")
+        if let header = puts.first {
+            await SmokeKit.click(SmokeKit.center(of: header, in: window), in: window)
+            check(group.rebuildable.allSatisfy { model.kerb.isOut($0.url) } && group.data.allSatisfy { !model.kerb.isOut($0.url) },
+                  "Put the crumbs out takes its crumbs and never its data")
+        }
+        snap("moved-out-put-out")
+        // It's installed again before bin day: nothing goes, and the kerb says why.
+        let app = home.appendingPathComponent("Applications/Sketchette.app")
+        try? FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": SmokeFixture.goneID, "CFBundlePackageType": "APPL", "CFBundleExecutable": "Main"]
+        try? PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let summary = await model.kerb.collect(trigger: .manual)
+        check(summary?.collected.isEmpty == true && summary?.failed.count == 2, "installed again before collection: nothing moved")
+        check(model.kerb.kerb.stuck.count == 2 && model.kerb.kerb.stuck.allSatisfy { $0.lastProblem?.code == .changed }, "they stay on the kerb with the reason")
+        model.kerb.clear()
+        await model.scan(quietScan: true)
+        check(model.selectedResult?.items.isEmpty == true, "and the next look round doesn't list them")
+        check(node("Nothing listed", role: .staticText) != nil, "the empty state says so")
+        check(node("Put the crumbs out", role: .button) == nil, "no crumbs, no button")
+        snap("moved-out-empty")
+        try? FileManager.default.removeItem(at: app)
+
+        step("Big files: downloaded models, whole, over the size in Settings")
+        let before = app_bigFileMinBytes
+        app_bigFileMinBytes = 1_000_000
+        model.applyScanSettings()
+        await model.scan(quietScan: true)
+        await select("bigfiles")
+        check(model.selectedResult?.items.contains { $0.name == "acme/tiny-model" } == true, "the model, by its own name")
+        check(hasText("Downloading it again takes a while"), "its row says what it costs to get back")
+        check(model.selectedResult?.items.contains { $0.url.path.contains("settings") } == false, "never what's beside it")
+        snap("big-files-models")
+        app_bigFileMinBytes = before
+        model.applyScanSettings()
+        check(model.kerb.kerb.isEmpty, "the kerb is empty again")
+    }
+
+    private var app_bigFileMinBytes: Int64 {
+        get { app.settings.scan.bigFileMinBytes }
+        set { app.settings.scan.bigFileMinBytes = newValue }
     }
 
     // MARK: Uninstalling (0.13)

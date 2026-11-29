@@ -341,7 +341,7 @@ struct ScanningSettings: View {
             } header: {
                 Text("Full Disk Access")
             } footer: {
-                Text("Optional. It lets Bin Man see the Trash and iPhone backups, and remove an app's container and group containers when you uninstall it (macOS guards those from every app without it).")
+                Text("Optional. It lets Bin Man see the Trash and iPhone backups, and remove an app's container and group containers when you uninstall it, or the container of one that's already gone (macOS guards those from every app without it).")
                     .formFooter()
             }
         }

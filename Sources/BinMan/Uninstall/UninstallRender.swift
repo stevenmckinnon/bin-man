@@ -6,6 +6,8 @@ import SwiftUI
 /// - `--render-uninstall out.png`: the uninstall card in each state, light and dark.
 /// - `--render-projects out.png`: the "Old projects" bin's grouped list and its empty state, at
 ///   the narrowest detail column and a wide one.
+/// - `--render-moved-out out.png`: the "Moved out" bin's list, its two empty states, and Big files
+///   with models in it, light and dark.
 @MainActor
 enum UninstallRender {
     static func handle(_ args: [String]) -> Bool {
@@ -15,6 +17,7 @@ enum UninstallRender {
         }
         if let url = path("--render-uninstall") { card(to: url); return true }
         if let url = path("--render-projects") { projects(to: url); return true }
+        if let url = path("--render-moved-out") { movedOut(to: url); return true }
         return false
     }
 
@@ -78,6 +81,59 @@ enum UninstallRender {
             }
             .padding(16)
             .background(Color(nsColor: .underPageBackgroundColor))
+            .environment(\.colorScheme, scheme)
+            let target = suffix.isEmpty ? url : URL(fileURLWithPath: url.deletingPathExtension().path + suffix + ".png")
+            Snapshot.write(sheet.preferredColorScheme(scheme), to: target, appearance: scheme == .dark ? .darkAqua : .aqua)
+        }
+    }
+
+    static func movedOut(to url: URL) {
+        let home = AppPaths.home
+        let bin = CleanupCategory.catalog(home: home).first { $0.id == CleanupCategory.movedOutID }!
+        let big = CleanupCategory.catalog(home: home).first { $0.id == "bigfiles" }!
+        func item(_ app: String, _ name: String, _ place: AppLeftovers.Place, _ file: String, _ bytes: Int64, _ months: Double, hold: HoldReason? = nil) -> ScanItem {
+            let source = bin.sources.first { $0.name == place.rawValue }!
+            let kinds: [AppLeftovers.Place: LeftoverKind] = [.caches: .caches, .savedState: .savedState, .applicationSupport: .applicationSupport,
+                                                             .preferences: .preferences, .containers: .containers, .logs: .logs, .webKit: .webData]
+            return ScanItem(url: source.root.appendingPathComponent(file), bytes: bytes, modified: Date().addingTimeInterval(-months * 30 * 86_400),
+                            sourceID: source.id,
+                            leftover: .init(app: app, appName: name, kind: kinds[place]!, rebuildable: MovedOutRules.isRebuildable(place, name: file)), hold: hold)
+        }
+        let a = "com.example.SketchPad", b = "org.example.a-very-long-maker.VideoStitcher", c = "net.example.Radio"
+        let items = [
+            item(a, "SketchPad", .caches, a, 640_000_000, 14), item(a, "SketchPad", .logs, a, 12_000_000, 14),
+            item(a, "SketchPad", .savedState, a + ".savedState", 40_960, 15),
+            item(a, "SketchPad", .applicationSupport, a, 1_200_000_000, 14), item(a, "SketchPad", .preferences, a + ".plist", 8_192, 14),
+            item(b, "VideoStitcher", .caches, b, 88_000_000, 30), item(b, "VideoStitcher", .webKit, b, 3_000_000, 30),
+        ].sorted { $0.bytes > $1.bytes }
+        let held = [item(a, "SketchPad", .containers, a, 0, 14, hold: .needsFullDiskAccess), item(c, "Radio", .containers, c, 0, 7, hold: .needsFullDiskAccess)]
+        let hub = big.sources.first { $0.id == "bigfiles.huggingface" }!.root, lm = big.sources.first { $0.id == "bigfiles.lmstudio" }!.root
+        let models = [
+            ScanItem(url: hub.appendingPathComponent("models--acme--big-words-70b"), bytes: 141_000_000_000, modified: Date().addingTimeInterval(-86_400 * 12), sourceID: "bigfiles.huggingface"),
+            ScanItem(url: lm.appendingPathComponent("acme/small-words-8b-GGUF"), bytes: 4_900_000_000, modified: Date().addingTimeInterval(-86_400 * 90), sourceID: "bigfiles.lmstudio"),
+            ScanItem(url: home.appendingPathComponent(".ollama/models"), bytes: 22_000_000_000, modified: Date().addingTimeInterval(-86_400 * 40), sourceID: "bigfiles.ollama"),
+            ScanItem(url: home.appendingPathComponent("Movies/Screen Recording.mov"), bytes: 2_000_000_000, modified: Date().addingTimeInterval(-86_400 * 500), sourceID: "bigfiles.movies"),
+        ]
+        func detail(_ result: ScanResult, width: Double, height: Double = 560) -> some View {
+            let app = AppModel(persist: false)
+            app.model.skipLaunch()
+            app.model.results = [result]
+            app.model.selectedCategoryID = result.id
+            return DetailView(confirmEmptyTrash: .constant(false))
+                .environment(app.model).environment(app).environment(app.chat)
+                .frame(width: width, height: height)
+        }
+        let full = ScanResult(category: bin, items: items, held: held)
+        let empty = ScanResult(category: bin, items: [], note: Voice.MovedOut.nothing)
+        let blind = ScanResult(category: bin, items: [], note: Voice.MovedOut.cantTell(.tooFewApps(2)))
+        for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+            let sheet = VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 16) { detail(full, width: 560, height: 700); detail(full, width: 900, height: 700) }
+                HStack(alignment: .top, spacing: 16) { detail(empty, width: 560, height: 380); detail(blind, width: 560, height: 380) }
+                detail(ScanResult(category: big, items: models), width: 900, height: 460)
+            }
+            .padding(16)
+            .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, scheme)
             let target = suffix.isEmpty ? url : URL(fileURLWithPath: url.deletingPathExtension().path + suffix + ".png")
             Snapshot.write(sheet.preferredColorScheme(scheme), to: target, appearance: scheme == .dark ? .darkAqua : .aqua)
