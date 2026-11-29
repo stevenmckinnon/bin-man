@@ -64,9 +64,16 @@ struct CrabView: View {
         let originY: Double = (height - cell * rows) / 2 + Double(padTop) * cell
         let origin = CGPoint(x: originX, y: originY)
         var crab = PixelCrab(t: t, mood: mood ?? self.mood, frozen: frozen)
-        // The tall hat needs the props' room, and he hops too high in it when he's happy.
-        if hat { crab.hat = roomForProps && crab.mood != .happy ? .tall : .small }
-        crab.draw(on: surface, cell: cell, origin: origin)
+        guard hat else {
+            crab.draw(on: surface, cell: cell, origin: origin)
+            return
+        }
+        // Room for the hat: the props' rows above him, or two rows of his legs. He bobs no higher than
+        // it fits.
+        crab.hat = roomForProps ? .tall : .small
+        crab.maxLift = roomForProps ? 1 : 0
+        let down: Double = roomForProps ? 0 : Double(PixelCrab.smallHatRows) * cell
+        crab.draw(on: surface, cell: cell, origin: CGPoint(x: origin.x, y: origin.y + down))
     }
 }
 
@@ -102,9 +109,12 @@ struct PixelCrab {
     var squash = false
     var hat: Hat = .none
 
-    /// His Santa hat. Tall: leans over with the bobble hanging. Small: fits inside the sprite's own
-    /// 16 rows, for little pictures of him.
+    /// His Santa hat, on one eye. Small: two rows lower, for little pictures of him with no room above;
+    /// he's drawn two rows further down to make space, up to his knees.
     enum Hat { case none, tall, small }
+    static let smallHatRows = 2
+    /// How far off the ground he may bob, in rows (pictures of him with no headroom).
+    var maxLift = 99
 
     enum Pose: Equatable, CaseIterable {
         case normal
@@ -123,7 +133,7 @@ struct PixelCrab {
     /// Colour layers, painted in this order.
     enum Tone: CaseIterable {
         // Props held in a claw sit behind it (board, radio), their details in front.
-        case shadow, board, radio, hat, hatShade, fur, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
+        case hat, hatShade, fur, furShade, shadow, board, radio, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
 
         var color: Color {
             switch self {
@@ -147,6 +157,7 @@ struct PixelCrab {
             case .hat: Color(red: 0.80, green: 0.13, blue: 0.17)
             case .hatShade: Color(red: 0.60, green: 0.08, blue: 0.13)
             case .fur: Color(red: 0.97, green: 0.97, blue: 0.99)
+            case .furShade: Color(red: 0.75, green: 0.80, blue: 0.87)
             }
         }
     }
@@ -163,7 +174,9 @@ struct PixelCrab {
         }
     }
 
-    var dy: Int {
+    var dy: Int { max(-maxLift, naturalDy) }
+
+    private var naturalDy: Int {
         switch pose {
         case .run: return squash ? 1 : (runFrame % 2 == 0 ? 0 : -1)
         case .jump, .fall, .tumble: return 0
@@ -193,7 +206,9 @@ struct PixelCrab {
         var blocks: [Tone: [CGRect]] = [:]
         // On his back (a tumble), everything but the shadow is drawn upside down.
         let flipped = pose == .tumble
-        func px(_ x: Int, _ y: Int, _ w: Int = 1, _ h: Int = 1, _ tone: Tone) {
+        let floor = hat == .small ? Self.rows - Self.smallHatRows : 99
+        func px(_ x: Int, _ y: Int, _ w: Int = 1, _ height: Int = 1, _ tone: Tone) {
+            let h = min(height, floor - y)
             guard w > 0, h > 0 else { return }
             let row = flipped && tone != .shadow ? Self.rows - 1 - y - (h - 1) : y
             blocks[tone, default: []].append(CGRect(
@@ -291,16 +306,27 @@ struct PixelCrab {
             break
         }
 
+        // The hat first, outline and all, then him over it, so his eyes keep their own outline.
+        let hatTones: [Tone] = [.hat, .hatShade, .fur, .furShade]
+        if outlined {
+            let o = cell / 2
+            for tone in hatTones {
+                for rect in blocks[tone] ?? [] { surface.fill(rect.insetBy(dx: -o, dy: -o), Tone.ink.color) }
+            }
+        }
+        for tone in hatTones {
+            for rect in blocks[tone] ?? [] { surface.fill(rect, tone.color) }
+        }
         if outlined {
             let o = cell / 2
             let ink = Tone.ink.color
-            for tone in [Tone.hat, .hatShade, .fur, .shade, .shell, .light, .vest, .reflector, .white, .ink, .blush, .board, .paper, .metal, .radio] {
+            for tone in [Tone.shade, .shell, .light, .vest, .reflector, .white, .ink, .blush, .board, .paper, .metal, .radio] {
                 for rect in blocks[tone] ?? [] {
                     surface.fill(rect.insetBy(dx: -o, dy: -o), ink)
                 }
             }
         }
-        for tone in Tone.allCases {
+        for tone in Tone.allCases where !hatTones.contains(tone) {
             let colour = tone.color
             for rect in blocks[tone] ?? [] {
                 surface.fill(rect, colour)
@@ -308,7 +334,9 @@ struct PixelCrab {
         }
     }
 
-    /// Perched on his shell between the eye stalks, painted behind them, so it never hides an eye.
+    /// On top of one eye, at an angle, with the bobble hanging in the gap between them. It goes where
+    /// that eye goes, sits above any brow, and is painted behind it: his eyes are left exactly as they
+    /// are without it.
     private func drawHat(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
         guard hat != .none else { return }
         switch pose {
@@ -319,38 +347,44 @@ struct PixelCrab {
             px(20, 1, 4, 1, .hat); px(21, 2, 3, 1, .hat); px(23, 2, 2, 1, .fur)
             return
         case .duck:
-            // Squashed flat, no taller than his eyes.
-            px(9, 5 + dy, 6, 1, .fur)
-            px(10, 4 + dy, 4, 1, .hat); px(11, 3 + dy, 3, 1, .hat); px(12, 2 + dy, 2, 1, .fur)
+            // Flat out behind him, no higher than his eyes.
+            px(5, 6, 1, 3, .fur)
+            px(3, 6, 2, 3, .hat); px(2, 7, 1, 2, .hat); px(0, 7, 2, 2, .fur)
             return
         default:
             break
         }
-        // The brim, on the shell.
-        px(8 + dx, 5 + dy, 8, 1, .fur)
+        let eye = hatEye(dx: dx, dy: dy)
+        let x = eye.x, y = eye.y - (eye.brow ? 1 : 0)
+        // Without his outline the white brim would run into the white of his eye: a grey one.
+        px(x - 1, y - 1, 5, 1, outlined ? .fur : .furShade)
         guard hat == .tall else {
-            px(9 + dx, 4 + dy, 6, 1, .hat)
-            px(10 + dx, 2 + dy, 4, 2, .hat); px(10 + dx, 3 + dy, 1, 1, .hatShade)
-            px(11 + dx, dy, 2, 2, .fur); px(11 + dx, 1 + dy, 2, 1, .reflector)
+            px(x - 1, y - 2, 4, 1, .hat); px(x, y - 3, 4, 1, .hat)
+            px(x + 4, y - 3, 2, 2, .fur); px(x + 4, y - 2, 2, 1, .furShade)
             return
         }
-        px(9 + dx, 4 + dy, 6, 1, .hat); px(9 + dx, 4 + dy, 1, 1, .hatShade)
-        px(10 + dx, 1 + dy, 4, 3, .hat); px(10 + dx, 2 + dy, 1, 2, .hatShade)
-        px(10 + dx, dy, 5, 1, .hat)
-        px(11 + dx, -1 + dy, 5, 1, .hat)
-        px(12 + dx, -2 + dy, 3, 1, .hat)
-        // The bobble: hangs to one side, flops as he goes, trails behind a jump and lags a fall.
-        let bobble: (x: Int, y: Int)
+        px(x - 1, y - 2, 4, 1, .hat); px(x - 1, y - 2, 1, 1, .hatShade)
+        px(x, y - 3, 4, 1, .hat); px(x + 1, y - 4, 4, 1, .hat); px(x + 4, y - 3, 1, 1, .hat)
+        // The bobble flops as he goes, trails behind a jump and lags a fall.
+        let flop: Int
         switch pose {
-        case .jump: bobble = (17, -2)
-        case .fall: bobble = (15, -4)
-        case .run: bobble = runFrame % 2 == 0 ? (16, -2) : (16, -3)
+        case .jump: flop = 1
+        case .fall: flop = -1
+        case .run: flop = runFrame % 2 == 0 ? 0 : -1
         default:
-            let moving = !frozen && (walking || mood == .scanning || mood == .happy || mood == .whistling)
-            bobble = mood == .sleeping ? (16, -1) : moving && f4 % 2 == 1 ? (16, -3) : (16, -2)
+            let moving: Bool = !frozen && (walking || mood == .scanning || mood == .happy || mood == .whistling)
+            flop = moving && f4 % 2 == 1 ? -1 : 0
         }
-        px(bobble.x + dx, bobble.y + dy, 2, 2, .fur)
-        px(bobble.x + dx, bobble.y + dy + 1, 2, 1, .reflector)
+        px(x + 5, y - 3 + flop, 2, 2, .fur); px(x + 5, y - 2 + flop, 2, 1, .furShade)
+    }
+
+    /// The eye with the hat (the left one as we see it): its left edge, its top, and whether there's a
+    /// brow over it.
+    private func hatEye(dx: Int, dy: Int) -> (x: Int, y: Int, brow: Bool) {
+        guard pose == .normal else { return (7 + dx, 1 + dy, pose == .run) }
+        let droop = (mood == .worried || mood == .sleeping || mood == .sheepish) ? 1 : 0
+        let sway = (mood == .idle && !frozen) ? [0, 0, 1, 0, 0, -1][Int(t * 1.2) % 6] : 0
+        return (7 + dx + sway, 1 + dy + droop, mood == .worried || mood == .sheepish)
     }
 
     /// Two quavers drifting up and to the right.

@@ -652,9 +652,10 @@ struct StreetScene {
         let orb = Color(hex: phase == .night ? 0xF3F1DC : (phase == .dusk ? 0xFFC46B : 0xFFE36B))
         if !(phase == .day && almanac.weather == .rain) {
             if bigMoon {
-                // A proper moon for Christmas Eve.
-                px(ox + 2, oy - 1, 6, 10, orb); px(ox + 1, oy, 8, 8, orb); px(ox, oy + 1, 10, 6, orb)
-                px(ox + 6, oy + 1, 2, 1, Color(hex: 0xDFDDC6)); px(ox + 2, oy + 6, 2, 1, Color(hex: 0xDFDDC6))
+                // Christmas Eve's: a proper one, over the low roofs at that end (see the skyline).
+                for (row, inset) in Self.moonInsets.enumerated() { px(moonX + inset, Self.moonTop + row, 17 - inset * 2, 1, orb) }
+                let crater = Color(hex: 0xE2E0C8)
+                px(moonX + 7, Self.moonTop + 2, 3, 1, crater); px(moonX + 5, Self.moonTop + 14, 2, 1, crater)
             } else {
                 px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb)
             }
@@ -699,7 +700,9 @@ struct StreetScene {
         var index = Int(scrolled) / width
         var x = -6 - Int(scrolled) % width
         while x < layout.cols {
-            let height = 9 + (index * 7) % 3 * 2
+            // Only bungalows under Christmas Eve's moon.
+            let low = bigMoon && x + width > moonX - 2 && x < moonX + 19
+            let height = low ? 2 : 9 + (index * 7) % 3 * 2
             let top = base - height
             px(x, top, width, height, Color(hex: wall))
             for step in 0..<4 { px(x + step * 2 - 1, top - 1 - step, width + 2 - step * 4, 1, Color(hex: roof)) }
@@ -713,7 +716,7 @@ struct StreetScene {
                 px(x + 5, top - 4, width - 10, 1, snow)
                 px(x + 15, top - 7, 2, 1, snow) // and the chimney
             }
-            for (slot, wx) in [4, 14].enumerated() {
+            for (slot, wx) in [4, 14].enumerated() where !low {
                 let id = index * 2 + slot
                 // Each window has its own time to come on, spread over the evening (170 min).
                 let comesOn = (id * 53 + 11) % 170
@@ -1303,34 +1306,47 @@ struct StreetScene {
         }
     }
 
-    /// Christmas Eve, after dark, every so often: something crosses the moon. A shape against it,
-    /// and barely there against the sky.
+    /// Christmas Eve, after dark, once every few minutes: something crosses the moon. Only a shape
+    /// against it; off the moon there's nothing to see.
     private func drawSleigh(_ px: Px) {
-        guard almanac.christmasDay == .eve, phase == .night, life,
-              let (p, _) = happening(every: 173, for: 13, offset: 20) else { return }
-        let moon = (x: layout.cols - 22, y: 3)
-        let x = Int(p * Double(layout.cols + 30)) - 18
-        // A shallow climb, level with the middle of the moon as it gets there.
-        let y = moon.y + (moon.x - x) / 70
-        let shape = Color(hex: 0x0B1030), faint = Color(hex: 0x4A568F)
-        func at(_ dx: Int, _ dy: Int, _ w: Int, _ h: Int = 1) {
-            for i in 0..<w {
-                let col = x + dx + i
-                let overMoon = (moon.x..<moon.x + 10).contains(col) && (moon.y - 1..<moon.y + 9).contains(y + dy)
-                px(col, y + dy, 1, h, overMoon ? shape : faint)
+        guard bigMoon, life, let (p, _) = happening(every: 211, for: 12, offset: 20) else { return }
+        let x = moonX - 14 + Int(p * 32), y = Self.moonTop + (p < 0.3 ? 6 : 5)
+        let shape = Color(hex: 0x0B1030)
+        let picture = f8 / 2 % 2 == 0 ? Self.sleighA : Self.sleighB
+        for (row, line) in picture.enumerated() {
+            let inset = Self.moonInsets[min(16, y + row - Self.moonTop)]
+            for (col, ch) in line.enumerated() where ch == "X" {
+                let cx = x + col
+                if (moonX + inset..<moonX + 17 - inset).contains(cx) { px(cx, y + row, 1, 1, shape) }
             }
         }
-        // The sleigh, whoever's in it, the runner…
-        at(0, 1, 1, 2); at(1, 2, 4); at(2, 0, 1, 2); at(1, 1, 1); at(0, 4, 6); at(1, 3, 1); at(4, 3, 1)
-        // …the reins, and one of the team, nose up.
-        at(5, 2, 2)
-        let leg = f8 / 2 % 2
-        at(7, 2, 3); at(10, 1, 2); at(10, 0, 1); at(11, -1, 1); at(9, -1, 1)
-        at(7 + leg, 3, 1); at(10 - leg, 3, 1)
     }
 
-    /// Christmas Eve's moon, bigger than usual.
-    private var bigMoon: Bool { almanac.christmasDay == .eve && phase == .night }
+    private static let sleighA: [String] = [
+        "..X.......X.X",
+        ".XXX.......X.",
+        "X.XX.......XX",
+        "XXXXXXXXXXXX.",
+        "XXXXX..XXXX..",
+        ".X.X...X..X..",
+        "XXXXX..X..X..",
+    ]
+    private static let sleighB: [String] = [
+        "..X.......X.X",
+        ".XXX.......X.",
+        "X.XX.......XX",
+        "XXXXXXXXXXXX.",
+        "XXXXX..XXXX..",
+        ".X.X...X..X..",
+        "XXXXX...XX...",
+    ]
+
+    /// Christmas Eve's moon: 17 cells across, in the same corner as any other night's. (Not in Bin
+    /// Run, where the rooftops under it are on the move.)
+    private var bigMoon: Bool { almanac.christmasDay == .eve && phase == .night && !bins.isEmpty }
+    private var moonX: Int { layout.cols - 26 }
+    private static let moonTop = 1
+    private static let moonInsets = [6, 4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 6]
 
     private func drawBunting(_ px: Px) {
         let colours: [UInt32] = [0xE84A4A, 0xF2F2F2, 0x3A6FD8, 0xF2C14E, 0x3BA55C]

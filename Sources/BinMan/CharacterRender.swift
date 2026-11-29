@@ -9,8 +9,9 @@ import SwiftUI
 /// - `--render-staging out.png`: the crab at every bin, at the narrowest and a wide street.
 /// - `--render-seasons out.png`: each season's weather and each occasion.
 /// - `--render-christmas out.png`: the Christmas street at every hour, with the snow off, down south,
-///   with the setting off and at three widths (`out-widths.png`), him in the hat in every mood and
+///   with the setting off and at three widths (`out-widths.png`), Christmas Eve's moon (`out-eve.png`), him in the hat in every mood and
 ///   size (`out-crab.png`), and Bin Run (`out-game.png`).
+/// - `--render-hats out.png`: him with and without the Santa hat, side by side.
 /// - `--render-life out.png`: the cat, the birds, the milk float and the cyclist.
 /// - `--render-lorry out.png`: the collection as a strip of frames.
 /// - `--render-onboarding out.png`: every step of the welcome.
@@ -36,7 +37,7 @@ enum CharacterRender {
         if args.contains("--check-game-loop") { exit(GameRender.checkLoop() ? 0 : 1) }
         if args.contains("--print-game-sprites") { GameRender.printSprites(); return true }
         let renders: [(String, (URL) -> Void)] = [
-            ("--render-staging", staging), ("--render-seasons", seasons), ("--render-christmas", christmas), ("--render-life", life),
+            ("--render-staging", staging), ("--render-seasons", seasons), ("--render-christmas", christmas), ("--render-hats", hats), ("--render-life", life),
             ("--render-lorry", lorry), ("--render-onboarding", onboarding), ("--render-find", find),
             ("--render-shelf", shelf), ("--render-about", about), ("--render-icon-sizes", iconSizes),
             ("--render-replies", replies), ("--render-game", GameRender.strip),
@@ -243,7 +244,7 @@ enum CharacterRender {
         let south = A(season: .summer, occasion: .christmas, weather: .clear, christmasDay: .day)
         let off = A(season: .winter, occasion: nil, weather: .clear)
         // Just as the sleigh gets to the moon on an 860 pt street.
-        let crossing = 164.25
+        let crossing = 197.1
         let sheet = HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 label("25 December, snowing")
@@ -291,6 +292,17 @@ enum CharacterRender {
         }
         .padding(10).background(Color.black)
         Snapshot.write(widths, to: side("-widths"))
+
+        let sky = VStack(alignment: .leading, spacing: 6) {
+            ForEach([560.0, 940.0, 1400.0], id: \.self) { width in
+                label("\(Int(width)) pt: no one there, nearing, across, leaving")
+                ForEach([100.0, 193.6, 197.1, 200.6], id: \.self) { t in
+                    scene(width: width, selected: 2, hour: 22, almanac: eve, life: true, t: t)
+                }
+            }
+        }
+        .padding(10).background(Color.black)
+        Snapshot.write(sky, to: side("-eve"))
 
         func stills(_ dark: Bool) -> some View {
             HStack(spacing: 14) {
@@ -341,6 +353,68 @@ enum CharacterRender {
         .environment(\.santaHat, true)
         Snapshot.write(crab, to: side("-crab"))
         GameRender.christmas(to: side("-game"), almanac: lying, snowing: snowing)
+    }
+
+    /// Him with and without the hat, side by side: at street size by day, dusk and night, every mood and
+    /// pose, and small.
+    static func hats(to url: URL) {
+        let days: [(Int, Almanac)] = [(11, Almanac(season: .winter, occasion: .christmas, weather: .snow)),
+                                      (18, Almanac(season: .winter, occasion: .christmas, weather: .clear)),
+                                      (22, Almanac(season: .winter, occasion: .christmas, weather: .clear))]
+        func strip(_ option: String) -> some View {
+            VStack(alignment: .leading, spacing: 4) {
+                label(option == "none" ? "no hat" : option)
+                HStack(spacing: 2) {
+                    ForEach(Array(days.enumerated()), id: \.offset) { _, d in
+                        Canvas { ctx, size in
+                            let w = 1400.0
+                            let layout = StreetLayout(width: w, binCount: 10)
+                            let s = StreetScene(layout: layout, t: 12.3, frozen: true, hour: d.0, almanac: option == "none" ? Almanac(season: .winter, occasion: nil, weather: .snow) : d.1, life: false, bins: [], crabX: 8,
+                                                crabMood: .idle, crabWalking: false, speech: "", typed: 0, lorryElapsed: nil)
+                            s.draw(&ctx)
+                        }.frame(width: 210, height: 236).clipped()
+                    }
+                }
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 2) {
+                        ForEach(Array(CrabMood.allCases.dropFirst(row * 8).prefix(8).enumerated()), id: \.offset) { _, mood in
+                            Canvas { ctx, _ in
+                                    var c = PixelCrab(t: 0.4, mood: mood, frozen: true)
+                                c.outlined = true
+                                if option != "none" { c.hat = .tall }
+                                c.draw(in: &ctx, cell: 6, origin: CGPoint(x: 10, y: 36))
+                            }.frame(width: 164, height: 134).background(Color(hex: 0xC9CDD1))
+                        }
+                    }
+                }
+                HStack(spacing: 2) {
+                    ForEach(Array([PixelCrab.Pose.run, .jump, .fall, .duck, .tumble].enumerated()), id: \.offset) { _, pose in
+                        Canvas { ctx, _ in
+                            var c = PixelCrab(t: 0.4, mood: .idle, frozen: true)
+                            c.outlined = true; c.pose = pose
+                            if option != "none" { c.hat = .tall }
+                            c.draw(in: &ctx, cell: 4, origin: CGPoint(x: 10, y: 26))
+                        }.frame(width: 116, height: 100).background(Color(hex: 0x4A4D56))
+                    }
+                    ForEach([false, true], id: \.self) { dark in
+                        HStack(spacing: 10) {
+                            ForEach([16.0, 20.0, 24.0, 30.0, 48.0], id: \.self) { w in
+                                Canvas { ctx, size in
+                                            var c = PixelCrab(t: 0.4, mood: .idle, frozen: true)
+                                    let cell = Double(size.width) / 24
+                                    var shift = 0.0
+                                    if option != "none" { c.hat = .small; shift = 2 }
+                                    c.draw(in: &ctx, cell: cell, origin: CGPoint(x: 0, y: shift * cell))
+                                }.frame(width: w, height: w * 2 / 3).clipped()
+                            }
+                        }.padding(10).background(dark ? Color(white: 0.12) : Color(white: 0.97))
+                    }
+                }
+            }
+        }
+        let sheet = VStack(alignment: .leading, spacing: 10) { ForEach(["none", "hat"], id: \.self) { strip($0) } }
+            .padding(10).background(Color.black)
+        Snapshot.write(sheet, to: url)
     }
 
     /// `--bench-street`: what a frame of the live street costs at 1400 pt, plain and dressed.
