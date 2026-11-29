@@ -35,7 +35,7 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var url: URL { URL(fileURLWithPath: path) }
-    public var name: String { url.lastPathComponent }
+    public var name: String { ModelCaches.name(forPath: path) ?? url.lastPathComponent }
 
     public var uninstall: UninstallTag? {
         if case .uninstall(let tag) = origin { tag } else { nil }
@@ -259,8 +259,8 @@ public struct KerbStore: Sendable {
         let path = item.url.path
         if paths.contains(path) { return .alreadyOut }
         if bin.isTrash { return .refused("It's already in the Trash. Empty the Trash to get rid of it.") }
-        guard bin.source(id: item.sourceID) != nil else { return .refused("It doesn't belong to that bin.") }
-        if case .denied(let why) = policy.mayBin(item.url) { return .refused(why) }
+        guard let source = bin.source(id: item.sourceID) else { return .refused("It doesn't belong to that bin.") }
+        if case .denied(let why) = source.mayBin(item.url, policy: policy) { return .refused(why) }
         // Allowed isn't enough: it has to be something this user can actually move.
         if let hold = policy.hold(item.url) { return .refused(hold.explanation) }
         if Self.ancestors(of: path).contains(where: paths.contains) {
@@ -317,6 +317,15 @@ public struct KerbStore: Sendable {
                 if case .largeOldFiles = source.strategy { continue }
                 // Nor is "Old projects", which only takes rebuildable folders it found itself.
                 if case .oldProjects = source.strategy { continue }
+                // Nor "Moved out", whose things only count when he found them himself.
+                if case .movedOut = source.strategy { continue }
+                // Models are only ever whole ones.
+                if case .models(let kind, _) = source.strategy {
+                    if let root = PathPolicy.realPath(source.root.path), kind.isWhole(resolved, root: root), root.count > (best?.rootLength ?? -1) {
+                        best = (bin, source, root.count)
+                    }
+                    continue
+                }
                 guard let root = PathPolicy.realPath(source.root.path) else { continue }
                 let matches = resolved == root ? source.strategy == .wholeFolder : inside(root)
                 if matches, root.count > (best?.rootLength ?? -1) { best = (bin, source, root.count) }
@@ -387,10 +396,10 @@ public struct KerbStore: Sendable {
                 reason = .refused(hold.explanation)
             } else if let tag = item.uninstall {
                 reason = Self.uninstallProblem(item, tag, policy: policy, apps: apps)
-            } else if let bin = bins.first(where: { $0.id == item.binID }), !bin.isTrash, bin.source(id: item.sourceID) != nil {
+            } else if let bin = bins.first(where: { $0.id == item.binID }), !bin.isTrash, let source = bin.source(id: item.sourceID) {
                 if policy.keptEntry(for: item.url) != nil {
                     reason = .kept
-                } else if case .denied(let why) = policy.mayBin(item.url) {
+                } else if case .denied(let why) = source.mayBin(item.url, policy: policy) {
                     reason = .refused(why)
                 } else {
                     reason = nil

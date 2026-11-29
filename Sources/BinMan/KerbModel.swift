@@ -27,6 +27,8 @@ final class KerbModel {
     @ObservationIgnored var appRoots: [URL] = AppBundlePolicy.liveRoots
     /// What's running, checked again when an uninstalled app is collected.
     @ObservationIgnored var running: any RunningAppProbe = ProcessTableProbe()
+    /// What shows an app is installed: asked by each scan, and again as "Moved out" things are collected.
+    @ObservationIgnored var installedWorld: () -> InstalledWorld = { .live() }
     @ObservationIgnored var signing: any SigningReader = SystemSigningReader()
     private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "kerb")
 
@@ -145,7 +147,8 @@ final class KerbModel {
         guard !kerb.isEmpty else { return Lorry.Summary(trip: .init(haul: nil, collected: [], failed: []), dropped: dropped) }
         isCollecting = true
         defer { isCollecting = false }
-        let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher, apps: appPolicy, running: running), bins: bins)
+        let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher, apps: appPolicy, running: running,
+                                               movedOut: MovedOutGuard(world: installedWorld())), bins: bins)
         let items = kerb.items
         let trip = await Task.detached(priority: .userInitiated) { lorry.run(items, trigger: trigger) }.value
         Lorry.apply(trip, kerb: &kerb, history: &history)

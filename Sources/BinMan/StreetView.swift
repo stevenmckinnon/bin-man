@@ -239,6 +239,8 @@ struct StreetView: View {
 
     private func labels(layout: StreetLayout, categories: [CleanupCategory]) -> some View {
         let extras = model.streetKerb.extras
+        // Ten bins on the narrowest street: every label a little smaller, rather than just the long ones.
+        let tight = layout.pitch * layout.cell < 62
         return ZStack(alignment: .topLeading) {
             Color.clear
             if !extras.isEmpty { extrasLabel(extras, layout: layout) }
@@ -256,10 +258,10 @@ struct StreetView: View {
                         Text(bytes > 0 ? bytes.bytesString : measuring ? "…" : "–")
                             .foregroundStyle(isSelected ? .primary : .secondary)
                     }
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: tight ? 8 : 10, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, tight ? 0 : 4)
                     .padding(.vertical, 3)
                     .frame(width: labelWidth(index, of: categories.count, layout: layout, extras: !extras.isEmpty))
                     .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.3)) : AnyShapeStyle(.clear),
@@ -296,7 +298,7 @@ struct StreetView: View {
                 Text("Extras").fontWeight(.semibold)
                 Text(pile.bytes.sizeLabel).foregroundStyle(.secondary)
             }
-            .font(.system(size: 10, design: .monospaced))
+            .font(.system(size: layout.pitch * layout.cell < 62 ? 8 : 10, design: .monospaced))
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.vertical, 3)

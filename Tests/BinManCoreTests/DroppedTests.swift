@@ -149,7 +149,9 @@ import Testing
         #expect(downloads.sources.first?.strategy == .childrenOlderThan(days: 30))
         #expect(downloads.detail.contains("30 days"))
         let big = bins.first { $0.id == "bigfiles" }!
-        #expect(big.sources.allSatisfy { $0.strategy == .largeOldFiles(minBytes: 1_000_000_000, olderThanDays: 730) })
+        #expect(big.sources.prefix(3).allSatisfy { $0.strategy == .largeOldFiles(minBytes: 1_000_000_000, olderThanDays: 730) })
+        // The rest are downloaded models, which have a size but no age.
+        #expect(big.sources.dropFirst(3).allSatisfy { if case .models(_, 1_000_000_000) = $0.strategy { true } else { false } })
         #expect(big.detail.contains("2 years"))
         // Defaults match the old hard-coded values.
         let plain = CleanupCategory.catalog(home: home)
@@ -162,7 +164,7 @@ import Testing
         let settings = ScanSettings(disabledBins: ["trash", "bigfiles"])
         let street = CleanupCategory.street(home: home, scan: settings).map(\.id)
         #expect(!street.contains("trash") && !street.contains("bigfiles"))
-        #expect(street.count == 7)
+        #expect(street.count == 8)
         let kerb = CleanupCategory.kerbBins(home: home, scan: settings).map(\.id)
         #expect(kerb.contains("bigfiles"))
         #expect(kerb.suffix(2) == [CleanupCategory.droppedID, KerbStore.uninstallBinID])

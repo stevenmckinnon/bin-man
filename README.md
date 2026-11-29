@@ -1,6 +1,6 @@
 # Bin Man
 
-A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, forgotten downloads, big old files, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
+A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, what removed apps left behind, forgotten downloads, big old files and AI models, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
 
 ![The street, the Xcode bin open, and head office's proposal](docs/screenshots/main-dark.png)
 

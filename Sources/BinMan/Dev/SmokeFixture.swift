@@ -94,6 +94,20 @@ enum SmokeFixture {
         try file("Work-e2e/busy-app/src/today.js", kb: 2)                       // worked on today
         try file("Work-e2e/no-manifest/build/output.bin", kb: 300, modified: old)  // a build folder alone: never
 
+        // What a removed app left (0.14): crumbs, and data that's only ever ticked by hand. Nothing
+        // recent anywhere in it, folders included. And one that changed today: never listed.
+        let movedOut = ["Library/Caches/\(goneID)", "Library/Saved Application State/\(goneID).savedState",
+                        "Library/Application Support/\(goneID)"]
+        try file(movedOut[0] + "/cache.db", kb: 700, modified: old)
+        try file(movedOut[1] + "/window.data", kb: 8, modified: old)
+        try file(movedOut[2] + "/drawings.db", kb: 300, modified: old)
+        try file("Library/Preferences/\(goneID).plist", kb: 4, modified: old)
+        for folder in movedOut { try fm.setAttributes([.modificationDate: old], ofItemAtPath: home.appendingPathComponent(folder).path) }
+        try file("Library/Application Support/org.zz-e2e-busy.Plotter/today.db", kb: 90)
+        // A downloaded model, and things beside it that are never touched.
+        try file(".lmstudio/models/acme/tiny-model/weights.gguf", kb: 1_600)
+        try file(".lmstudio/settings.json", kb: 2)
+
         // Can't move: "root-owned" logs (by the smoke run's stand-in facts), and a cache the Trash refuses.
         try file("Library/Logs/binman-e2e-system-logs/daemon.log", kb: 80)
         try file("Library/Caches/binman-e2e-stuck/cache.db", kb: 150)
@@ -102,6 +116,7 @@ enum SmokeFixture {
 
     /// The fake Applications folder (`<stand-in home>/Applications`, the only one an isolated run
     /// may uninstall from) and what the apps in it leave in the stand-in Library.
+    static let goneID = "com.zz-e2e-gone.Sketchette"
     static let gadget = "binman-e2e-Gadget.app"
     static let gadgetID = "com.example.gadget"
 

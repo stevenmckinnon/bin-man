@@ -321,6 +321,10 @@ public enum Voice {
         case "backups": say(["The attic. Might be the only copy, so look properly.",
                              "Old backups. Handle with care. I always do.",
              "Backups. Check there's a newer copy before anything goes."])
+        case CleanupCategory.movedOutID:
+            say(["Apps that moved out and left a cupboard full. Crumbs can go; check their papers first.",
+                 "No forwarding address, this lot. Caches are safe enough; settings are your call.",
+                 "Moved out. If you're ever having one of these apps back, keep its data."])
         case "trash": say(["The skip. It's in your Trash already. Emptying it is for good.",
                            "Skip's here. Nothing comes back out once it's emptied.",
              "Your Trash. Empty it and the space is properly yours."])
@@ -441,7 +445,7 @@ public enum Voice {
         say(["Wha—! I'm up. Just resting me eyes.", "Not asleep. Inspecting the floor.", "Mm? Yes. Rubbish. Where?",
              "I was listening. Something about seagulls?", "Up! Up. Where were we?",
              "Eh? Awake. Was checking the lids from the inside.",
-             "Hm? Just counting bins. Got to nine."])
+             "Hm? Just counting bins. Got to ten."])
     }
 
     // MARK: Bins
@@ -458,6 +462,7 @@ public enum Voice {
         public static let trash = "Already in the skip. Empty it and it's gone for good. No take-backs."
         public static let dropped = "Things you handed me yourself. I'll take 'em, but they're your call."
         public static let projects = "The skip round the back of the workshop. Old projects' rubble: all of it comes back with one command."
+        public static let movedOut = "What apps left in the cupboards when they moved out. Crumbs I'll sweep up; their papers are your call."
     }
 
     /// Why a bin came back empty: nothing there at all.
@@ -790,6 +795,9 @@ public enum Voice {
                                   "Large, old and untouched. Often screen recordings or disk images. Your call."])
             case "backups": say(["Old backups and archives. Might be the only copy. Have a proper look first.",
                                  "Phone backups and old builds. Check you've a newer copy before binning."])
+            case CleanupCategory.movedOutID:
+                say(["What removed apps left behind. Caches can go. Their data, only if you're sure.",
+                     "Apps you've got rid of, and what they left in your Library. Have a look first."])
             case "trash": say(["Already in your Trash. Emptying it frees the space, for good.",
                                "The skip. Things you've binned already. Empty it and they're gone."])
             default: say(["Things you dropped on me. Your call, all of it.",
@@ -930,6 +938,7 @@ public enum Voice {
             case "downloads": say(["Once an app's in Applications, its installer is just packaging. Bin the disk image."])
             case "caches": say(["Caches come back, and that's fine. Binning them is for space, not speed."])
             case "packages": say(["Package caches refill on the next install. Bin them when you're short of space."])
+            case CleanupCategory.movedOutID: say(["Never having an app back? Then its data can go too. If you might, press Keep these."])
             case "bigfiles": say(["Screen recordings are the usual whoppers. Check Movies and the Desktop."])
             case "backups": say(["Old iPhone backups can be huge. Keep the newest; check before binning the rest."])
             case "logs": say(["Logs only matter when something's broken. If nothing is, bin away."])
@@ -1527,6 +1536,38 @@ extension Voice {
             say(["Right, I'll check \(name) for old projects on every round.",
                  "\(name), noted. I'll have a look in there.",
                  "Lovely, \(name)'s on my round now."])
+        }
+    }
+}
+
+// MARK: - Moved out (0.14)
+
+extension Voice {
+    public enum MovedOut {
+        /// The bin's empty state when he looked and found nothing.
+        public static var nothing: String {
+            say(["Nobody's moved out and left a mess. Or I'm not sure enough to say so.",
+                 "Nothing left behind that I'd swear to. If I'm not certain, it stays.",
+                 "Cupboards are clear. Anything that might still be in use, I leave alone."])
+        }
+
+        /// …and when he couldn't tell what's installed, so he lists nothing. The reason is said plainly.
+        public static func cantTell(_ problem: MovedOutSearch.Problem?) -> String {
+            switch problem {
+            case .unreadable(let what):
+                return "I can't tell what's installed (\(what)), so I'm not calling anything moved out."
+            case .tooFewApps(let n):
+                return "I can only find \(n) app\(n == 1 ? "" : "s") installed, which can't be right. So I'm not calling anything moved out."
+            case nil:
+                return "I haven't checked what's installed yet, so I'm not calling anything moved out."
+            }
+        }
+
+        /// "Keep these": that app's leftovers are never suggested again.
+        public static func kept(_ name: String) -> String {
+            say(["Right, \(name)'s things stay put. Won't mention them again.",
+                 "Keeping \(name)'s cupboard as it is. Safe as houses.",
+                 "\(name) might be back, eh? I'll leave it all alone."])
         }
     }
 }

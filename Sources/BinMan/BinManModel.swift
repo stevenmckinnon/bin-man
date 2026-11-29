@@ -273,7 +273,7 @@ final class BinManModel {
         if !quietScan { speech = Voice.scanStart }
         scanningBins = []
 
-        let scanner = DiskScanner(bins: bins, policy: kerb.policy)
+        let scanner = DiskScanner(bins: bins, policy: kerb.policy, installed: kerb.installedWorld())
         let started = Date()
         let task = Task { [weak self] in
             for await event in scanner.scan() {
@@ -741,6 +741,20 @@ final class BinManModel {
         scheduleSave()
     }
 
+    /// "Keep these": nothing this removed app left is suggested again.
+    func keepLeftovers(_ group: ScanResult.LeftoverGroup) {
+        guard !game.isUp else { return }
+        touch()
+        let entries = group.all.compactMap { kerb.keep($0.url) }
+        kerb.forgetUndo()
+        for index in results.indices {
+            results[index].items.removeAll { item in entries.contains { $0.covers(item.url) } }
+            results[index].held.removeAll { item in entries.contains { $0.covers(item.url) } }
+        }
+        speech = Voice.MovedOut.kept(group.name)
+        scheduleSave()
+    }
+
     /// Taken off the keep list in Settings: a quiet rescan brings it back onto the street.
     func removeKeepFromSettings(_ path: String) {
         kerb.removeKeep(path: path)
@@ -847,6 +861,7 @@ final class BinManModel {
 
     /// An enormous file or an ancient one is worth a mention; otherwise his opinion of the bin.
     static func remark(on result: ScanResult, now: Date = Date()) -> String {
+        if result.id == CleanupCategory.movedOutID { return Voice.binOpinion(result.id) }
         if let huge = result.items.max(by: { $0.bytes < $1.bytes }), huge.bytes >= 10_000_000_000, !result.category.isTrash {
             return Voice.enormousFile(huge.name, bytes: huge.bytes)
         }

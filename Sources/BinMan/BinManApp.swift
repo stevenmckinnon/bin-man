@@ -21,13 +21,13 @@ struct BinManApp: App {
         }
         // `BinMan --render-street out.png` writes the street at four times of day, with sample bins.
         if let i = args.firstIndex(of: "--render-street"), i + 1 < args.count {
-            // The real street's shape (nine bins: caches, logs, xcode, packages, projects, downloads,
+            // The real street's shape (ten bins: caches, logs, xcode, packages, projects, moved out, downloads,
             // big files, backups, trash) at the narrowest street (a 940 pt window with the chat
             // open), the narrowest window without it, and a wide one.
             let safeties = CleanupCategory.all.map(\.safety)
-            let levels = [4, 2, 3, 1, 3, 3, 0, 2, 1]
-            // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, old projects, a backup.
-            let kerbBags = [3, 1, 2, 0, 2, 2, 0, 1, 0]
+            let levels = [4, 2, 3, 1, 3, 2, 3, 0, 2, 1]
+            // Bags on the kerb: a lot of caches, a little in logs, some Xcode rubble, old projects, a removed app's crumbs, a backup.
+            let kerbBags = [3, 1, 2, 0, 2, 1, 2, 0, 1, 0]
             func scene(width: Double, hour: Int, selected: Int, mood: CrabMood, speech: String, lorry: Double?,
                        bags: [Int] = kerbBags, awaiting: [Int] = [], crate: Int = 1, crateAwaiting: Int = 0,
                        extras: Int = 2, extrasAwaiting: Int = 0) -> some View {
@@ -64,14 +64,14 @@ struct BinManApp: App {
                     VStack(alignment: .leading, spacing: 8) {
                         scene(width: width, hour: 11, selected: 0, mood: .idle, speech: "Morning! Bins out? Let's have a rummage.", lorry: nil)
                         scene(width: width, hour: 14, selected: 4, mood: .idle, speech: "Old projects, 3.1 GB. All of it comes back with one command.", lorry: nil, crate: 2, extras: 5)
-                        scene(width: width, hour: 6, selected: 6, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
+                        scene(width: width, hour: 6, selected: 5, mood: .onRadio, speech: "Checking with head office…", lorry: nil)
                         // Collection under way: the crate goes first, then the bins in order.
                         scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
-                              lorry: 0.3, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
+                              lorry: 0.3, bags: Array(repeating: 0, count: 10), awaiting: kerbBags, crate: 0, crateAwaiting: 1)
                         scene(width: width, hour: 18, selected: 5, mood: .happy, speech: "Lovely. 4.2 GB hauled off.",
-                              lorry: 1.6, bags: Array(repeating: 0, count: 9), awaiting: kerbBags, crate: 0, crateAwaiting: 1,
+                              lorry: 1.6, bags: Array(repeating: 0, count: 10), awaiting: kerbBags, crate: 0, crateAwaiting: 1,
                               extras: 0, extrasAwaiting: 5)
-                        scene(width: width, hour: 23, selected: 8, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
+                        scene(width: width, hour: 23, selected: 9, mood: .sleeping, speech: "Zzz… (poke me if you need something)", lorry: nil)
                         // The live view, labels and all (no scan results, so every bin is empty).
                         live(width)
                     }

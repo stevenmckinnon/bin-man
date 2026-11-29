@@ -5,6 +5,9 @@ import Foundation
 /// is written, no file moved, the keep list is read without ever being set aside.
 /// - `--projects-probe`: the project folders found, then every old project with its candidate
 ///   folders, sizes and "last worked on", with timings.
+/// - `--leftovers-probe [--why]`: what the "Moved out" bin would list, from the real index of what's
+///   installed; `--why` adds every id left alone and the reason.
+/// - `--models-probe`: the AI models the Big files bin would list.
 /// - `--uninstall-probe <path to .app>`: what the uninstall card would list for that app, with
 ///   the match evidence, what's left alone and why, or why it would be refused.
 @MainActor
@@ -18,6 +21,8 @@ enum Probes {
         }
         if args.contains("--collect-preview") { collectPreview(); return true }
         if args.contains("--scan-probe") { scanProbe(); return true }
+        if args.contains("--leftovers-probe") { leftovers(verbose: args.contains("--why")); return true }
+        if args.contains("--models-probe") { models(); return true }
         if let i = args.firstIndex(of: "--uninstall-probe") {
             let paths = args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }
             for path in paths { uninstall(path) }
@@ -71,7 +76,7 @@ enum Probes {
         let policy = PathPolicy(home: AppPaths.home, keep: keep)
         let apps = AppBundlePolicy.live(keep: keep)
         let bins = CleanupCategory.kerbBins(home: AppPaths.home, scan: PreferencesStore(defaults: AppPaths.defaults).scan)
-        let collector = Collector(policy: policy, apps: apps)
+        let collector = Collector(policy: policy, apps: apps, movedOut: MovedOutGuard(world: .live()))
         print("Full Disk Access: \(policy.moveFacts.hasFullDiskAccess ? "on" : "off") · \(kerb.count) thing\(kerb.count == 1 ? "" : "s") on the kerb")
         for item in kerb.items {
             let verdict: String
@@ -103,7 +108,7 @@ enum Probes {
                 let target = Collector.Target(item: ScanItem(url: item.url, bytes: item.bytes, modified: nil, sourceID: item.sourceID), bin: bin)
                 switch collector.check(target) {
                 case .denied(let why): verdict = "REFUSED [refused]: \(why)"
-                case .allowed: verdict = "WOULD MOVE"
+                case .allowed: verdict = collector.movedOutProblem(target).map { "WOULD STAY [\($0.code.rawValue)]: \($0.message)" } ?? "WOULD MOVE"
                 }
             } else {
                 verdict = "WOULD DROP OFF: it doesn't belong to any bin now [noBin]"
@@ -122,7 +127,7 @@ enum Probes {
         let done = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var results: [ScanResult] = []
         Task.detached {
-            for await event in DiskScanner(bins: bins, policy: policy).scan() {
+            for await event in DiskScanner(bins: bins, policy: policy, installed: .live()).scan() {
                 if case .finished(let r) = event { results.append(r) }
             }
             done.signal()
@@ -136,6 +141,46 @@ enum Probes {
             for h in r.held.prefix(5) { print("    \(h.hold?.rawValue ?? "?")  \(display(h.url.path))  \(h.bytes.bytesString)") }
         }
         print("In all: \(totalItems) offered, \(totalHeld) found but not movable by this user. \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+    }
+
+    static func leftovers(verbose: Bool) {
+        let started = Date()
+        let policy = PathPolicy(home: AppPaths.home, keep: keep)
+        let world = InstalledWorld.live()
+        let installed = world.index()
+        print("Index: \(installed.summary) · \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
+        let searching = Date()
+        let search = MovedOutFinder(policy: policy, world: world).search(installed: installed)
+        print("Full Disk Access: \(policy.moveFacts.hasFullDiskAccess ? "on" : "off") · searched in \(String(format: "%.2f", Date().timeIntervalSince(searching))) s")
+        if let problem = search.problem { print("Lists nothing: \(problem.reason)"); return }
+        var total: Int64 = 0
+        for app in search.apps {
+            print("\n\(app.name)  (\(app.id))")
+            for item in app.items {
+                let bytes = item.hold == .needsFullDiskAccess ? 0 : ItemSize.onDisk(URL(fileURLWithPath: item.path)) ?? 0
+                if item.hold == nil { total += bytes }
+                let what = item.hold.map { "HELD (\($0.rawValue))" } ?? (item.rebuildable ? "rebuildable" : "its data")
+                print("  \(display(item.path))  \(bytes.sizeLabel)  \(what)  changed \(item.lastChanged.map { ProjectActivity.ago($0) } ?? "unknown")")
+            }
+        }
+        print("\n\(search.apps.count) apps, \(search.apps.flatMap(\.items).count) things, \(total.bytesString). Left alone: \(search.claimed) ids claimed, \(search.recent) with signs of life, \(search.kept) kept.")
+        if verbose { for (id, why) in search.leftAlone.sorted(by: { $0.key < $1.key }) { print("  \(id): \(why)") } }
+    }
+
+    static func models() {
+        let policy = PathPolicy(home: AppPaths.home, keep: keep)
+        let bins = CleanupCategory.street(home: AppPaths.home, scan: PreferencesStore(defaults: AppPaths.defaults).scan).filter { $0.id == "bigfiles" }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var results: [ScanResult] = []
+        Task.detached {
+            for bin in bins { results.append(await DiskScanner(bins: bins, policy: policy).scan(bin)) }
+            done.signal()
+        }
+        while done.wait(timeout: .now() + 0.05) == .timedOut { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        for item in results.flatMap(\.items) where item.sourceID.contains("models") || item.modelName != nil {
+            print("\(item.name)  \(item.bytes.bytesString)  \(display(item.url.path))")
+        }
+        print("\(results.flatMap(\.items).filter { $0.modelName != nil }.count) models")
     }
 
     static func uninstall(_ raw: String) {

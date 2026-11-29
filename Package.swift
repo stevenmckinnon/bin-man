@@ -16,7 +16,7 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
-        // Pure logic: no SwiftUI, no AppKit. Everything that touches the disk lives here and is tested.
+        // Pure logic: no SwiftUI, no AppKit but NSWorkspace (is an app installed?). Everything that touches the disk lives here and is tested.
         .target(
             name: "BinManCore",
             path: "Sources/BinManCore",

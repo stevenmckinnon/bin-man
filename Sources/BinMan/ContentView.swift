@@ -265,8 +265,10 @@ struct DetailView: View {
                                 .disabled(model.isBinning)
                                 .help("Delete everything listed here for good")
                             } else {
-                                PutAllButton(items: result.items, category: result.category)
-                                    .controlSize(.small)
+                                if !result.putAllItems.isEmpty {
+                                    PutAllButton(items: result.putAllItems, category: result.category)
+                                        .controlSize(.small)
+                                }
                             }
                         }
                     }
@@ -286,6 +288,8 @@ struct DetailView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("projects-no-folders")
+                } else if result.category.id == CleanupCategory.movedOutID {
+                    MovedOutList(result: result)
                 } else if result.items.isEmpty {
                     // Centred in what's left of the column, below the header, at any width.
                     ContentUnavailableView {
@@ -417,7 +421,7 @@ private struct MoreRow: View {
 }
 
 /// "Put all out" / "Take all back in" for a bin or one of its sections.
-private struct PutAllButton: View {
+struct PutAllButton: View {
     @Environment(BinManModel.self) private var model
     let items: [ScanItem]
     let category: CleanupCategory
@@ -498,7 +502,7 @@ private struct SourceHeader: View {
     }
 }
 
-private struct ItemRow: View {
+struct ItemRow: View {
     @Environment(BinManModel.self) private var model
     @Environment(ChatStore.self) private var chat
     let item: ScanItem
@@ -507,13 +511,15 @@ private struct ItemRow: View {
 
     var body: some View {
         let isOut = model.kerb.isOut(item.url)
+        // A removed app's things share its id for a name; what each one is tells them apart.
+        let spoken = item.leftover.map { "\(item.name), \($0.kind.title)\($0.rebuildable ? "" : ", its data")" } ?? item.name
         HStack(spacing: 10) {
             if !category.isTrash {
                 Toggle(isOn: Binding(get: { isOut }, set: { _ in model.toggle(item, in: category) })) { EmptyView() }
                     .labelsHidden()
                     .toggleStyle(.checkbox)
                     .disabled(model.isBinning)
-                    .accessibilityLabel(isOut ? "On the kerb: \(item.name)" : "Put \(item.name) on the kerb")
+                    .accessibilityLabel(isOut ? "On the kerb: \(spoken)" : "Put \(spoken) on the kerb")
                     .accessibilityValue(item.bytes.sizeLabel)
                     // What the hover button and the context menu offer, for VoiceOver too.
                     .accessibilityAction(named: "Keep this, stop suggesting it") { model.keep(item) }
@@ -530,6 +536,12 @@ private struct ItemRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(project.reason)
+                } else if let leftover = item.leftover {
+                    MovedOutCaption(leftover: leftover, modified: item.modified)
+                } else if item.modelName != nil {
+                    Text((item.modified.map { "Modified \($0.formatted(.relative(presentation: .named))). " } ?? "") + ModelCaches.restore)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else if let modified = item.modified {
                     Text("Modified \(modified, format: .relative(presentation: .named))")
                         .font(.caption)

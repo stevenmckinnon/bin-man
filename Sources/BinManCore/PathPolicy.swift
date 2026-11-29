@@ -87,6 +87,13 @@ public struct PathPolicy: Sendable {
         ("Library/Application Support/KeePassXC", "a password manager"),
         ("Library/Group Containers/2BUA8C4S2C.com.1password", "a password manager"),
         ("Library/Containers/com.bitwarden.desktop", "a password manager"),
+        // AI tools' sign-ins and keys, beside the models the Big files bin lists.
+        (".cache/huggingface/token", "a sign-in token"),
+        (".cache/huggingface/stored_tokens", "sign-in tokens"),
+        (".huggingface/token", "a sign-in token"),
+        (".ollama/id_ed25519", "Ollama's private key"),
+        (".ollama/id_ed25519.pub", "Ollama's key"),
+        (".lmstudio/credentials", "sign-in details"),
         // Our own records (kerb, history, last scan): binning them would lose track of what was binned.
         ("Library/Application Support/BinMan", "Bin Man's own records"),
     ]
@@ -108,6 +115,60 @@ public struct PathPolicy: Sendable {
     public static func sensitiveApp(_ bundleID: String) -> String? {
         let lower = bundleID.lowercased()
         return sensitiveApps.first { lower == $0.prefix || lower.hasPrefix($0.prefix + ".") || lower.hasPrefix($0.prefix) }?.why
+    }
+
+    /// More apps whose leftovers are never offered at all by the "Moved out" bin, which has only a
+    /// bundle id to go on: mail, messages, VPNs, wallets, authenticators, backup and sync.
+    static let privateApps: [(prefix: String, why: String)] = [
+        ("com.keepersecurity", "a password manager"), ("com.callpod", "a password manager"), ("com.roboform", "a password manager"),
+        ("com.siber", "a password manager"), ("com.outercorner.secrets", "a password manager"), ("com.selznick", "a password manager"),
+        ("com.markmcguill.strongbox", "a password manager"), ("com.strongbox", "a password manager"), ("me.proton", "a private app"),
+        ("ch.proton", "a private app"), ("com.proton", "a private app"), ("com.authy", "an authenticator"), ("com.yubico", "an authenticator"),
+        ("com.duckduckgo", "a browser"), ("com.maxthon", "a browser"), ("com.colliderli", "a private app"), ("net.waterfox", "a browser"),
+        ("org.waterfox", "a browser"), ("com.sigmaos", "a browser"), ("com.pushplaylabs", "a browser"), ("io.gitlab.librewolf", "a browser"),
+        ("com.ledger", "a wallet"), ("com.exodus", "a wallet"), ("exodus", "a wallet"), ("io.exodus", "a wallet"), ("io.trezor", "a wallet"), ("org.electrum", "a wallet"),
+        ("com.electrum", "a wallet"), ("org.bitcoin", "a wallet"), ("org.ethereum", "a wallet"), ("io.atomicwallet", "a wallet"),
+        ("org.monero", "a wallet"), ("com.coinbase", "a wallet"), ("io.metamask", "a wallet"), ("app.phantom", "a wallet"), ("com.sparrow", "a wallet"),
+        ("com.readdle.smartemail", "mail"), ("com.airmailapp", "mail"), ("it.bloop", "mail"), ("com.mimestream", "mail"), ("com.superhuman", "mail"),
+        ("com.postbox", "mail"), ("com.freron", "mail"), ("com.canarymail", "mail"), ("io.canarymail", "mail"), ("com.edisonmail", "mail"),
+        ("com.hey", "mail"), ("email.dove", "mail"), ("com.missiveapp", "mail"), ("com.sparkmailapp", "mail"), ("com.eudora", "mail"),
+        ("org.whispersystems", "messages"), ("net.whatsapp", "messages"), ("desktop.whatsapp", "messages"), ("ru.keepcoder", "messages"),
+        ("org.telegram", "messages"), ("com.tdesktop", "messages"), ("ch.threema", "messages"), ("com.wire", "messages"), ("com.viber", "messages"),
+        ("com.automattic.beeper", "messages"), ("com.skype", "messages"), ("im.riot", "messages"), ("im.vector", "messages"), ("org.signal", "messages"),
+        ("net.tunnelblick", "a VPN"), ("com.nordvpn", "a VPN"), ("com.expressvpn", "a VPN"), ("net.mullvad", "a VPN"),
+        ("com.surfshark", "a VPN"), ("com.cisco", "a VPN"), ("com.viscosityvpn", "a VPN"), ("com.wireguard", "a VPN"), ("io.tailscale", "a VPN"),
+        ("com.tailscale", "a VPN"), ("com.privateinternetaccess", "a VPN"), ("com.windscribe", "a VPN"), ("com.tunnelbear", "a VPN"),
+        ("net.ivpn", "a VPN"), ("com.fortinet", "a VPN"), ("com.paloaltonetworks", "a VPN"), ("org.openvpn", "a VPN"), ("com.cloudflare.1dot1dot1dot1", "a VPN"),
+        ("com.bombich", "a backup app"), ("com.shirt-pocket", "a backup app"), ("com.haystacksoftware", "a backup app"), ("com.arqbackup", "a backup app"),
+        ("com.backblaze", "a backup app"), ("com.crashplan", "a backup app"), ("com.code42", "a backup app"), ("com.econtechnologies", "a backup app"),
+        ("com.acronis", "a backup app"), ("com.carbonite", "a backup app"), ("com.duplicati", "a backup app"), ("com.imazing", "a backup app"),
+        ("com.digidna", "a backup app"), ("com.getdropbox", "a sync app"), ("com.dropbox", "a sync app"), ("com.box", "a sync app"),
+        ("com.pcloud", "a sync app"), ("mega", "a sync app"), ("nz.mega", "a sync app"), ("com.nextcloud", "a sync app"), ("com.owncloud", "a sync app"),
+        ("com.resilio", "a sync app"), ("net.syncthing", "a sync app"), ("com.tresorit", "a sync app"), ("com.sync", "a sync app"),
+        ("com.synology", "a sync app"), ("com.egnyte", "a sync app"), ("com.insynchq", "a sync app"), ("com.expandrive", "a sync app"),
+        ("com.yandex.disk", "a sync app"), ("ru.yandex", "a sync app"), ("com.agiletortoise", "a notes app"),
+    ]
+
+    /// Words in an id that mean the same wherever they turn up.
+    private static let privateWords: [(word: String, why: String)] = [
+        ("password", "a password manager"), ("keychain", "a password manager"), ("vault", "a password manager"), ("keepass", "a password manager"),
+        ("authenticator", "an authenticator"), ("2fa", "an authenticator"), ("totp", "an authenticator"),
+        ("browser", "a browser"), ("firefox", "a browser"), ("chrom", "a browser"), ("safari", "a browser"),
+        ("wallet", "a wallet"), ("bitcoin", "a wallet"), ("crypto", "a wallet"), ("ledger", "a wallet"), ("ethereum", "a wallet"),
+        ("mail", "mail"), ("inbox", "mail"), ("outlook", "mail"), ("thunderbird", "mail"), ("messenger", "messages"), ("whatsapp", "messages"),
+        ("telegram", "messages"), ("signal", "messages"), ("vpn", "a VPN"), ("wireguard", "a VPN"), ("backup", "a backup app"),
+        ("timemachine", "a backup app"), ("sync", "a sync app"), ("dropbox", "a sync app"), ("onedrive", "a sync app"), ("gdrive", "a sync app"),
+        ("googledrive", "a sync app"), ("drivefs", "a sync app"), ("nextcloud", "a sync app"),
+    ]
+
+    /// What kind of private app an id names, or nil.
+    static func privateApp(_ bundleID: String) -> String? {
+        if let why = sensitiveApp(bundleID) { return why }
+        let lower = bundleID.lowercased()
+        if let found = privateApps.first(where: { lower == $0.prefix || lower.hasPrefix($0.prefix) }) { return found.why }
+        // Not the first part: `email.dove` is named above, and every `.email` address isn't mail.
+        let words = lower.split(separator: ".").dropFirst().joined(separator: ".")
+        return privateWords.first { words.contains($0.word) }?.why
     }
 
     /// Libraries that are bundles of someone's memories. Matched by extension anywhere in the path.
@@ -157,6 +218,7 @@ public struct PathPolicy: Sendable {
             break
         }
         let lower = parts.map { $0.lowercased() }
+        if let why = ModelCaches.refusal(parts: lower) { return .denied(why) }
         // Group containers are shared app data (password managers, chat apps); none of it is rubbish to us.
         if lower[0] == "library", lower[1] == "group containers" {
             return .denied("That's shared app data in a Group Container.")

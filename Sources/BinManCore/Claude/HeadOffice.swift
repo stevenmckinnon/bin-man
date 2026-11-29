@@ -55,6 +55,14 @@ public enum HeadOffice {
          shows it), point the user at the bin rather than proposing it again. It only looks in the user's project \
          folders (Settings › Scanning lists them); find_dev_leftovers can look elsewhere.
          """),
+        ("0.14: the street has a \"Moved out\" bin for removed apps' leftovers, from the same index find_app_leftovers uses. Proposing what it lists is noise, and its data rows are the user's to tick.",
+         """
+         The street has a "Moved out" bin: what apps that aren't installed any more left in ~/Library. It's \
+         stricter than find_app_leftovers, which marks what's already in it with in_moved_out_bin: point the user \
+         at the bin for those rather than proposing them. Anything the tool finds that the bin doesn't list is \
+         less certain: ask before proposing it. Downloaded AI models (Hugging Face, LM Studio, Ollama) are in the \
+         "Big files" bin, whole; parts of one can't be proposed.
+         """),
         ("0.13: uninstalling. Only the user starts one, by dropping an app on him or File › Uninstall an App…; head office has no power here, by design (apps live outside home).",
          """
          Uninstalling apps: the user drops an app on Bin Man (or uses File › Uninstall an App…) and he shows what \

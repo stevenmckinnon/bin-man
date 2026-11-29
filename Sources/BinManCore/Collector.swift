@@ -69,18 +69,21 @@ public struct Collector: Sendable {
     public let apps: AppBundlePolicy?
     /// What's running, so an app that's open again isn't pulled out from under itself.
     public let running: any RunningAppProbe
+    /// Asked about every "Moved out" thing right before it goes. Nil: none of them is ever moved.
+    public let movedOut: MovedOutGuard?
     private let trasher: any Trasher
     private let remover: any PermanentRemover
     private static let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "collector")
 
     public init(policy: PathPolicy = PathPolicy(), trasher: any Trasher = SystemTrasher(),
                 remover: any PermanentRemover = SystemRemover(), apps: AppBundlePolicy? = nil,
-                running: any RunningAppProbe = ProcessTableProbe()) {
+                running: any RunningAppProbe = ProcessTableProbe(), movedOut: MovedOutGuard? = nil) {
         self.policy = policy
         self.trasher = trasher
         self.remover = remover
         self.apps = apps
         self.running = running
+        self.movedOut = movedOut
     }
 
     // MARK: Uninstalling
@@ -152,7 +155,9 @@ public struct Collector: Sendable {
     /// Moves each item to the Trash. Refuses anything from the Trash bin: that has its own,
     /// explicit path below.
     public func moveToTrash(_ targets: [Target]) -> [Report] {
-        targets.map { target in
+        // What's installed now, worked out once per collection and only when it's needed.
+        var installed: AppLeftovers.Installed?
+        return targets.map { target in
             var report: Report
             if target.bin.isTrash {
                 report = Report(item: target.item, outcome: .refused("It's already in the Trash."),
@@ -164,6 +169,8 @@ public struct Collector: Sendable {
                 case .allowed(let url):
                     if let hold = policy.hold(url) {
                         report = Report(item: target.item, outcome: .refused(hold.explanation), problem: .hold(hold))
+                    } else if let problem = movedOutProblem(target, at: url, installed: &installed) {
+                        report = Report(item: target.item, outcome: .refused(problem.message), problem: problem)
                     } else {
                         report = attempt(url, item: target.item)
                     }
@@ -172,6 +179,25 @@ public struct Collector: Sendable {
             log(name: target.item.name, report)
             return report
         }
+    }
+
+    /// For a "Moved out" thing: why it stays, when its app may be back or it can't be told. Nil for
+    /// anything else, and for what's still nobody's.
+    func movedOutProblem(_ target: Target, at url: URL, installed: inout AppLeftovers.Installed?) -> CollectProblem? {
+        guard let source = target.bin.source(id: target.item.sourceID), case .movedOut = source.strategy else { return nil }
+        guard let movedOut else {
+            return CollectProblem(code: .refused, message: "Bin Man can't check what's installed just now.")
+        }
+        let index = installed ?? movedOut.world.index()
+        installed = index
+        return movedOut.problem(with: url, installed: index, policy: policy)
+    }
+
+    /// What `moveToTrash` would say about a "Moved out" thing. For the preview probe.
+    public func movedOutProblem(_ target: Target) -> CollectProblem? {
+        var installed: AppLeftovers.Installed?
+        guard case .allowed(let url) = check(target) else { return nil }
+        return movedOutProblem(target, at: url, installed: &installed)
     }
 
     /// One trash call, with the error classified when it throws.
@@ -222,7 +248,7 @@ public struct Collector: Sendable {
         if let values = try? item.url.resourceValues(forKeys: [.isSymbolicLinkKey]), values.isSymbolicLink == true {
             return .denied("It's a link, not the real thing.")
         }
-        let verdict = policy.mayBin(item.url)
+        let verdict = source.mayBin(item.url, policy: policy)
         guard case .allowed(let resolved) = verdict else { return verdict }
         // The path must still lead straight to the thing that was put out. If it now resolves
         // somewhere else, a folder on the way was swapped for a link after it went on the kerb.
@@ -234,7 +260,16 @@ public struct Collector: Sendable {
         }
         let path = resolved.path
         let inside = path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
-        let isWholeFolder = source.strategy == .wholeFolder && path == root
+        var isWholeFolder = source.strategy == .wholeFolder && path == root
+        // A model is whole or nothing.
+        if case .models(let kind, _) = source.strategy {
+            guard kind.isWhole(path, root: root) else { return .denied("It isn't a whole model.") }
+            isWholeFolder = true
+        }
+        // A removed app's thing sits directly in its place.
+        if case .movedOut = source.strategy, !PathPolicy.samePath((path as NSString).deletingLastPathComponent, root) {
+            return .denied("It isn't something a removed app left.")
+        }
         guard inside || isWholeFolder else {
             return .denied("It isn't inside \(source.name) any more.")
         }

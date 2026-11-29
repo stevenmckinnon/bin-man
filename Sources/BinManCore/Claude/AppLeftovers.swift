@@ -7,11 +7,11 @@ import Foundation
 /// The places, owner names, Apple and system exclusions and the index of installed apps here are
 /// the one implementation shared with uninstalling (`UninstallPlanner`), which asks the opposite
 /// question: what in ~/Library belongs to *this* installed app.
-struct AppLeftovers {
+public struct AppLeftovers {
     let environment: ToolEnvironment
 
     /// What's installed, as lowercased bundle ids and squashed names.
-    struct Installed {
+    public struct Installed: Sendable {
         /// One per app bundle found, for the uninstall planner (which needs to know *which* app).
         var apps: [InstalledApp] = []
         var bundleIDs: Set<String> = []
@@ -20,10 +20,15 @@ struct AppLeftovers {
         /// The vendor part of each bundle id (`com.microsoft`), for helper ids that don't match exactly.
         var vendors: Set<String> = []
         var commands: Set<String> = []
+        /// First two parts of every id, two-part ids included (`com.microsoft`).
+        var makers: Set<String> = []
+        /// Why this can't be trusted to say something *isn't* installed (a folder that couldn't be
+        /// read). The uninstall planner only asks what *is*, so it doesn't mind.
+        public internal(set) var problem: String?
     }
 
     /// ~/Library folders where apps leave things, and how a child's name maps to an owner.
-    enum Place: String, CaseIterable {
+    public enum Place: String, CaseIterable, Sendable, Hashable {
         case applicationSupport = "Application Support"
         case caches = "Caches"
         case preferences = "Preferences"
@@ -64,7 +69,11 @@ struct AppLeftovers {
     func find() -> MCPTools.Outcome {
         let env = environment, policy = env.policy
         let format = ToolFormat(home: env.home, now: env.now())
-        let installed = Self.installed(appFolders: env.appFolders, commandFolders: env.commandFolders)
+        let installed = Self.installed(in: env.world)
+        // The "Moved out" bin's own answer, from the same index: what it lists is marked, so head
+        // office can point at the bin instead of proposing it again.
+        let movedOut = MovedOutFinder(policy: policy, world: env.world, now: env.now()).search(installed: installed)
+        let inBin = Set(movedOut.apps.flatMap(\.items).map(\.path))
         let library = policy.home.appendingPathComponent("Library", isDirectory: true).path
         let recent = env.now().addingTimeInterval(-Self.staleAfterDays * 86_400)
         let deadline = Deadline(seconds: env.timeBudget)
@@ -133,7 +142,24 @@ struct AppLeftovers {
             f.merge(format.sizeFields(bytes)) { a, _ in a }
             f.merge(format.dateFields(c.modified)) { a, _ in a }
             if policy.keep.entry(coveringResolved: c.path) != nil { f["kept"] = true }
+            if inBin.contains(c.path) { f["in_moved_out_bin"] = true }
             rows.append((f, bytes ?? -1))
+        }
+        // The bin's own list is always reported, whatever this hunt's looser matching made of it.
+        let reported = Set(candidates.map(\.path))
+        for app in movedOut.apps {
+            for item in app.items where !reported.contains(item.path) && item.hold == nil && policy.mayBin(URL(fileURLWithPath: item.path)).isAllowed {
+                let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: item.path, threads: 4, cancel: deadline.flag)
+                if bytes == nil { timedOut += 1 }
+                var f: [String: JSONValue] = [
+                    "path": .string(format.display(item.path)), "owner": .string(item.id), "place": .string(item.place.rawValue),
+                    "evidence": .array([.string("no installed app has the bundle id \(item.id)")]), "confidence": "high",
+                    "in_moved_out_bin": true,
+                ]
+                f.merge(format.sizeFields(bytes)) { a, _ in a }
+                f.merge(format.dateFields(item.lastChanged)) { a, _ in a }
+                rows.append((f, bytes ?? -1))
+            }
         }
         rows.sort { $0.bytes > $1.bytes }
         let limit = 40
@@ -147,6 +173,11 @@ struct AppLeftovers {
             "items": .array(shown.map { .object($0.fields) }),
             "headline": .string("Checked for leftovers of removed apps · \(rows.count) found"),
         ]
+        var bin: [String: JSONValue] = ["apps": .array(movedOut.apps.prefix(40).map { app in
+            ["id": .string(app.id), "name": .string(app.name), "things": .int(Int64(app.items.count))]
+        })]
+        if let problem = movedOut.problem { bin["lists_nothing_because"] = .string(problem.reason) }
+        out["moved_out_bin"] = .object(bin)
         if timedOut > 0 { out["note"] = .string("Ran out of time measuring \(timedOut) of them.") }
         return MCPTools.success(out)
     }
@@ -226,19 +257,26 @@ struct AppLeftovers {
 
     static func installed(appFolders: [URL], commandFolders: [URL]) -> Installed {
         var result = Installed()
+        var indexed = Set<String>()
         func addApp(_ url: URL) {
+            // Utilities is seen from /Applications and as a folder of its own.
+            guard indexed.insert(url.path.lowercased()).inserted else { return }
             let name = url.deletingPathExtension().lastPathComponent
             result.names.insert(squash(name))
             var app = InstalledApp(path: PathPolicy.realPath(url.path) ?? url.path, bundleID: nil, names: [name], executable: nil)
             defer { result.apps.append(app) }
             let plist = url.appendingPathComponent("Contents/Info.plist")
-            guard let data = try? Data(contentsOf: plist),
-                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return }
-            if let id = info["CFBundleIdentifier"] as? String {
+            // An iPhone app keeps its Info.plist elsewhere; one that can't be read could be anybody's.
+            switch BundleIndex.identifier(of: url.path) {
+            case .id(let id):
                 result.bundleIDs.insert(id.lowercased())
                 if let vendor = vendor(of: id.lowercased()) { result.vendors.insert(vendor) }
                 app.bundleID = id
+            case .unreadable: result.problem = result.problem ?? "\(name) couldn't be read"
+            case .none: break
             }
+            guard let data = try? Data(contentsOf: plist),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return }
             for key in ["CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"] {
                 if let value = info[key] as? String, !value.isEmpty {
                     result.names.insert(squash(value))
@@ -247,16 +285,32 @@ struct AppLeftovers {
             }
         }
         for folder in appFolders {
-            guard let children = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { continue }
+            guard let children = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
+                if somethingExists(atPath: folder.path) { result.problem = result.problem ?? "\(folder.path) couldn't be read" }
+                continue
+            }
             let isCaskroom = folder.lastPathComponent == "Caskroom"
             for child in children where !child.hasPrefix(".") {
                 let url = folder.appendingPathComponent(child)
-                if isCaskroom { result.names.insert(squash(child)); result.commands.insert(child.lowercased()); continue }
+                if isCaskroom {
+                    result.names.insert(squash(child)); result.commands.insert(child.lowercased())
+                    // Caskroom/<cask>/<version>/Some.app, usually a link to where the app was put.
+                    for version in (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] where !version.hasPrefix(".") {
+                        let inside = url.appendingPathComponent(version)
+                        for app in (try? FileManager.default.contentsOfDirectory(atPath: inside.path)) ?? [] where app.hasSuffix(".app") {
+                            addApp(inside.appendingPathComponent(app))
+                        }
+                    }
+                    continue
+                }
                 if child.hasSuffix(".app") {
                     addApp(url)
-                } else if Entry.at(url.path)?.kind == .folder,
-                          let inner = try? FileManager.default.contentsOfDirectory(atPath: url.path) {
+                } else if isFolderOrLinkToOne(url.path) {
                     // Vendor folders: /Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app
+                    guard let inner = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+                        result.problem = result.problem ?? "\(url.path) couldn't be read"
+                        continue
+                    }
                     for app in inner where app.hasSuffix(".app") { addApp(url.appendingPathComponent(app)) }
                 }
             }
@@ -266,6 +320,53 @@ struct AppLeftovers {
             for child in children where !child.hasPrefix(".") { result.commands.insert(child.lowercased()) }
         }
         return result
+    }
+
+    /// Also a link to a folder: apps kept on another disk are often linked into Applications.
+    private static func isFolderOrLinkToOne(_ path: String) -> Bool {
+        var st = stat()
+        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// Everything above, plus everything that shows part of an app is still here: what's inside the
+    /// apps, plug-ins, launch agents and helpers, what's running, and what Spotlight has indexed.
+    static func installed(in world: InstalledWorld) -> Installed {
+        var result = installed(appFolders: world.appFolders, commandFolders: world.commandFolders)
+        let fm = FileManager.default
+        for folder in world.requiredFolders where (try? fm.contentsOfDirectory(atPath: folder.path)) == nil {
+            result.problem = result.problem ?? "\(folder.path) couldn't be read"
+        }
+        if !world.facts.answers { result.problem = result.problem ?? "macOS wouldn't say which apps it knows" }
+        var ids = Set<String>()
+        // Apple's own parts are nobody else's, and Apple's ids are never candidates.
+        for app in result.apps where !app.path.hasPrefix("/System/") {
+            var budget = 600
+            ids.formUnion(BundleIndex.embedded(in: app.path, budget: &budget))
+        }
+        var pluginNames = Set<String>()
+        for folder in world.pluginFolders { ids.formUnion(BundleIndex.pluginIDs(in: folder.path, names: &pluginNames)) }
+        for folder in world.launchFolders { ids.formUnion(BundleIndex.launchIDs(in: folder.path)) }
+        for folder in world.helperFolders { ids.formUnion((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []) }
+        // A folder of plug-ins or agents that's there but shut hides who's installed.
+        for folder in world.pluginFolders + world.launchFolders + world.helperFolders
+        where somethingExists(atPath: folder.path) && isFolderOrLinkToOne(folder.path) && (try? fm.contentsOfDirectory(atPath: folder.path)) == nil {
+            result.problem = result.problem ?? "\(folder.path) couldn't be read"
+        }
+        ids.formUnion(world.facts.runningIDs())
+        ids.formUnion(world.facts.spotlightIDs())
+        for id in ids {
+            let lower = id.lowercased()
+            result.bundleIDs.insert(lower)
+            if let vendor = vendor(of: lower) { result.vendors.insert(vendor) }
+        }
+        result.names.formUnion(pluginNames.filter { $0.count >= 3 })
+        result.makers = Set(result.bundleIDs.compactMap(MovedOutRules.maker(of:)))
+        return result
+    }
+
+    /// Apps found outside /System: a Mac with hardly any isn't believed.
+    static func ownApps(_ installed: Installed) -> Int {
+        Set(installed.apps.filter { !$0.path.hasPrefix("/System/") }.map { $0.path.lowercased() }).count
     }
 }
 
