@@ -168,6 +168,9 @@ enum FileWalker {
         "lrlibrary", "lrdata", "aplibrary", "dvdmedia", "pkg", "mpkg", "docarchive",
     ]
 
+    /// Whether a name's extension alone says it's a package. Touches nothing on disk.
+    static func isPackageExtension(_ ext: String) -> Bool { packageExtensions.contains(ext) }
+
     private static func isPackage(path: String, name: String) -> Bool {
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
         let ext = name[name.index(after: dot)...].lowercased()

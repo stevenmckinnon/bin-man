@@ -85,80 +85,26 @@ enum BulkSizer {
         guard fd >= 0 else { return [] }
         defer { close(fd) }
 
-        var request = attrlist()
-        request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-        request.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_DEVID)
-            | attrgroup_t(ATTR_CMN_OBJTYPE) | attrgroup_t(ATTR_CMN_FILEID) | attrgroup_t(ATTR_CMN_ERROR)
-        request.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
-
-        let bufferSize = 128 * 1024
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectory.bufferSize, alignment: 8)
         defer { buffer.deallocate() }
 
         var subdirs: [String] = []
         let prefix = dir.hasSuffix("/") ? dir : dir + "/"
-        while true {
-            let count = getattrlistbulk(fd, &request, buffer, bufferSize, 0)
-            if count <= 0 { break }
-            var entry = buffer
-            for _ in 0..<count {
-                let length = Int(entry.loadUnaligned(as: UInt32.self))
-                defer { entry += length }
-                var field = entry + 4
-                let returned = field.loadUnaligned(as: attribute_set_t.self)
-                field += MemoryLayout<attribute_set_t>.size
-
-                // Attributes come in bit order, and only those that were actually returned.
-                var name = ""
-                if returned.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 {
-                    let offset = Int(field.loadUnaligned(as: Int32.self))
-                    name = String(cString: (field + offset).assumingMemoryBound(to: CChar.self))
-                    field += MemoryLayout<attrreference_t>.size
+        _ = BulkDirectory.read(fd, buffer: buffer) { entry in
+            // (Anything on another device is another volume mounted inside.)
+            guard entry.error == 0, (entry.device ?? device) == device else { return }
+            switch entry.kind {
+            case .folder:
+                if entry.nameLength > 0 { subdirs.append(prefix + entry.nameString) }
+            case .file:
+                if entry.links > 1 {
+                    tally.linked[FileKey(device: device, inode: entry.inode)] = entry.bytes
+                } else {
+                    tally.bytes += entry.bytes
+                    tally.files += 1
                 }
-                var entryDevice = device
-                if returned.commonattr & attrgroup_t(ATTR_CMN_DEVID) != 0 {
-                    entryDevice = field.loadUnaligned(as: Int32.self)
-                    field += MemoryLayout<dev_t>.size
-                }
-                var type: UInt32 = 0
-                if returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE) != 0 {
-                    type = field.loadUnaligned(as: UInt32.self)
-                    field += MemoryLayout<fsobj_type_t>.size
-                }
-                var inode: UInt64 = 0
-                if returned.commonattr & attrgroup_t(ATTR_CMN_FILEID) != 0 {
-                    inode = field.loadUnaligned(as: UInt64.self)
-                    field += MemoryLayout<UInt64>.size
-                }
-                if returned.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 {
-                    let error = field.loadUnaligned(as: UInt32.self)
-                    field += MemoryLayout<UInt32>.size
-                    if error != 0 { continue }
-                }
-                guard entryDevice == device else { continue } // another volume mounted inside
-
-                switch type {
-                case UInt32(VDIR.rawValue):
-                    if !name.isEmpty { subdirs.append(prefix + name) }
-                case UInt32(VREG.rawValue):
-                    var links: UInt32 = 1
-                    if returned.fileattr & attrgroup_t(ATTR_FILE_LINKCOUNT) != 0 {
-                        links = field.loadUnaligned(as: UInt32.self)
-                        field += MemoryLayout<UInt32>.size
-                    }
-                    var bytes: Int64 = 0
-                    if returned.fileattr & attrgroup_t(ATTR_FILE_ALLOCSIZE) != 0 {
-                        bytes = field.loadUnaligned(as: Int64.self)
-                    }
-                    if links > 1 {
-                        tally.linked[FileKey(device: entryDevice, inode: inode)] = bytes
-                    } else {
-                        tally.bytes += bytes
-                        tally.files += 1
-                    }
-                default:
-                    break // symlinks, sockets, devices: never followed, not counted
-                }
+            case .other:
+                break // symlinks, sockets, devices: never followed, not counted
             }
         }
         return subdirs

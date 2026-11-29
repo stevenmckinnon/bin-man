@@ -5,6 +5,8 @@ import Foundation
 /// is written, no file moved, the keep list is read without ever being set aside.
 /// - `--projects-probe`: the project folders found, then every old project with its candidate
 ///   folders, sizes and "last worked on", with timings.
+/// - `--survey-probe`: a whole weigh-in of home, with the time, the memory and the biggest rows
+///   (`--threads N`; `--names` prints names, otherwise only sizes and counts).
 /// - `--uninstall-probe <path to .app>`: what the uninstall card would list for that app, with
 ///   the match evidence, what's left alone and why, or why it would be refused.
 @MainActor
@@ -16,6 +18,7 @@ enum Probes {
             projects(extra: Array(args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }), days: days)
             return true
         }
+        if args.contains("--survey-probe") { SurveyProbe.run(args); return true }
         if args.contains("--collect-preview") { collectPreview(); return true }
         if args.contains("--scan-probe") { scanProbe(); return true }
         if let i = args.firstIndex(of: "--uninstall-probe") {
