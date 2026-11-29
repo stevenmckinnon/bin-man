@@ -3,6 +3,27 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.14.0</title>
+            <pubDate>Sun, 29 Nov 2026 15:34:51 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.0</link>
+            <sparkle:version>0.14.0</sparkle:version>
+            <sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[What's eating your disk, and what moved out.
+
+- **The weigh-in.** Click the free-space gauge, or press ⌘D. He weighs your home folder and shows the biggest lumps first; click one to look inside. No Claude needed. He tells you where the space went. He won't tell you what to bin.
+- **Moved out.** A tenth bin, for what apps you've removed left in your Library. It's fussy: if anything on your Mac might still own it, he leaves it alone. Caches and logs can go together; an app's data you tick one thing at a time. If the app lives on a disk that isn't plugged in, he can't know, so have a look first.
+- **AI models.** Big files now lists models downloaded by Hugging Face, LM Studio and Ollama. Whole ones only.
+
+A privacy fix you should know about. Since the first release, asking the chat how big a folder was could add up what was inside private places too: your mail, say, in the total for your Library. Bin Man listed those folders on your Mac to do it, which he'd said he never did. Names and contents from inside them weren't sent to Claude. Totals and counts that included them were, and so, at times, was the name of a private file sitting in an ordinary folder (a `.netrc` or a keychain file). That's fixed: private places are left out, and the chat is told when they are.
+
+And a safety fix. A folder with something private inside it, such as a Photos library in a Downloads folder, could be put out and collected: by a tick, a drop, a chat card you put on the kerb, or a bin day set to collect by itself. Now he refuses the whole folder, and looks again before the lorry takes anything. If you're not sure, check the Trash and Hauls: anything still in the Trash can be put back. If the Trash has been emptied since, it's gone.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.14.0/Bin-Man-0.14.0.dmg" length="12036956" type="application/octet-stream" sparkle:edSignature="foGEaXEFfgEZg9aHxOSsumGBl5p1Pp7KOwdTWJNn9vBZC9yJFPXA/l1M/UND4Hb3mle6ifrKimKozdhvfa3aDw=="/>
+        </item>
+        <item>
             <title>0.13.2</title>
             <pubDate>Sat, 28 Nov 2026 23:46:11 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.13.2</link>

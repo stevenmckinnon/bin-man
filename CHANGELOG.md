@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.14.0 (unreleased)
+## 0.14.0 (2026-11-29)
 
 - New: **the weigh-in**, "What's eating my disk?" without Claude. He weighs your home folder and shows the biggest lumps first, with pixel bars; click one to look inside. Open it from the free-space gauge, the toolbar, View › Weigh-In (⌘D), his replies, or the chat pane when Claude isn't connected. It says what the disk says is used, what he found and the rest, without guessing at a breakdown. Nothing is suggested, and nothing is saved: results last until you quit.
 - The weigh-in counts space on disk, hard links once, and follows no links, crosses onto no other disk and downloads nothing from the cloud. Private places are never looked in, and places macOS won't open are listed as not measured. Without Full Disk Access it leaves out other apps' containers and the Music library, so macOS has nothing new to ask. Copies that share storage (APFS clones) count in full, so totals are "up to".
