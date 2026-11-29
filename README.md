@@ -1,6 +1,6 @@
 # Bin Man
 
-A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, what removed apps left behind, forgotten downloads, big old files and AI models, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside a file.
+A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, what removed apps left behind, forgotten downloads, big old files and AI models, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside your files.
 
 The Moved out bin lists what removed apps left only when nothing installed could own it. An app on a disk that isn't plugged in can look like it's gone, so have a look before you tick.
 
@@ -37,6 +37,8 @@ Drag files or folders onto the street or the menu bar icon to put them out too. 
 
 **Old projects.** The Old projects bin finds `node_modules`, `.build`, `target`, `Pods`, `.venv` and similar folders in projects you haven't worked on for a while (90 days by default), each only when the file that rebuilds it is right beside it. It looks in `~/Developer`, `~/Projects`, `~/Code` and the other usual places that exist, plus any folder you add. "Keep this project" stops it suggesting anything inside one.
 
+**What's eating my disk?** Click the free-space gauge (or ⌘D) for the weigh-in: he weighs your home folder and shows the biggest lumps first, and you can look inside them. It says where the space went, not what to bin.
+
 **Uninstalling an app.** Drop an app on him (or File › Uninstall an App…). He shows what belongs to it in your Library, ticks only what matches its bundle id, leaves shared and private things alone, and puts the app and its things on the kerb as one group, which can be put back as one. He won't touch Apple's apps, apps that need an administrator to move (most App Store apps), or anything you've kept, and an open app has to quit first.
 
 ![Collecting: the question, and the lorry on its round](docs/screenshots/collect.png)
@@ -58,7 +60,7 @@ Bin Man is not sandboxed: it needs to look across your home folder and to start 
 
 ## Privacy
 
-Bin Man reads names, sizes and dates, never what's inside a file, and its only network connection of its own is the daily update check (a plain download of the release list from GitHub; you can turn it off). The chat sends a short summary of your scan, what you type, and the results of the read-only tools Claude uses (names, paths, sizes, dates), through your Claude Code sign-in, and only when you use it. Keys, credentials, mail, messages, browser profiles, password managers, iCloud Drive and photo libraries are never looked into. The full list is in [PRIVACY.md](PRIVACY.md).
+Bin Man reads names, sizes and dates, never what's inside your files, and its only network connection of its own is the daily update check (a plain download of the release list from GitHub; you can turn it off). The chat sends a short summary of your scan, what you type, and the results of the read-only tools Claude uses (names, paths, sizes, dates), through your Claude Code sign-in, and only when you use it. Keys, credentials, mail, messages, browser profiles, password managers, iCloud Drive and photo libraries are never looked into, and are left out of every total. The full list is in [PRIVACY.md](PRIVACY.md).
 
 ## FAQ
 

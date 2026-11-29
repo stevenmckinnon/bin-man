@@ -122,6 +122,13 @@ enum SmokeFixture {
         try file("Documents/\(lump)/blob.bin", 6_000, nil)
         try file("Documents/binman-e2e-mixed/film.bin", 2_000, nil)
         try file("Documents/binman-e2e-mixed/Family.photoslibrary/original", 2_000, nil)
+        // Old enough for the Downloads bin, but with something private inside: held, never offered.
+        let old = Date().addingTimeInterval(-400 * 86_400)
+        try file("Downloads/binman-e2e-private/plain.bin", 200, old)
+        try file("Downloads/binman-e2e-private/Family.photoslibrary/original", 400, old)
+        let privateFolder = home.appendingPathComponent("Downloads/binman-e2e-private")
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: privateFolder.path)
+        setAddedDate(old, path: privateFolder.path)
         let device = "Library/Developer/CoreSimulator/Devices/E2E0E2E0-0000-0000-0000-000000000000"
         try file(device + "/data/blob.bin", 3_000, nil)
         try PropertyListSerialization.data(fromPropertyList: ["name": "iPhone E2E", "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0"],

@@ -78,7 +78,6 @@ private struct SurveyHeader: View {
             } else if survey.hasResults {
                 if let home = survey.folder, home.path.isEmpty, !home.rows.isEmpty {
                     Text(Voice.WeighIn.whereItGoes(total: home.bytes, top: home.rows.filter(\.isItem).prefix(3).map { (survey.title($0), $0.bytes) }))
-                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("survey-where")
@@ -145,7 +144,7 @@ private struct ReckoningLine: View {
             PixelBar(fraction: reckoning.used > 0 ? Double(min(reckoning.found, reckoning.used)) / Double(reckoning.used) : 0, height: 10)
                 .accessibilityHidden(true)
             Text(words)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

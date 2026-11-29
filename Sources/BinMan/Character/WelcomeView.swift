@@ -93,7 +93,7 @@ struct WelcomeView: View {
                 }
             }
         case .folders:
-            Label("He only reads names, sizes and dates. Never what's inside a file.", systemImage: "lock")
+            Label("He only reads names, sizes and dates. Never what's inside your files.", systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary)
         case .fullDisk:
             let on = fullDiskOverride ?? fullDisk

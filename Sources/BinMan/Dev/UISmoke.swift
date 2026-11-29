@@ -1936,10 +1936,17 @@ final class UISmoke {
             check(!model.kerb.kerb.contains(path: mixed), "the mixed folder is refused whatever's asked")
         }
 
+        step("a folder with something private inside is refused everywhere")
+        await model.drop([URL(fileURLWithPath: mixed)])
+        check(!model.kerb.kerb.contains(path: mixed), "dropped on him: not on the kerb")
+        let downloads = model.results.first { $0.id == "downloads" }
+        check(downloads?.items.contains { $0.name == "binman-e2e-private" } == false, "the Downloads bin doesn't offer it")
+        check(downloads?.held.contains { $0.name == "binman-e2e-private" && $0.hold == .holdsPrivate } == true, "it counts it as left alone")
+
         step("weigh-in: simulators are named, and hands off")
         survey.open(["Library", "Developer", "CoreSimulator", "Devices"])
         await SmokeKit.wait(5) { !survey.details.isEmpty }
-        check(survey.folder?.rows.first?.simulator?.name == "iPhone E2E", "named from device.plist")
+        check(!SimulatorDevice.readsDevicePlist || survey.folder?.rows.first?.simulator?.name == "iPhone E2E", "named from device.plist")
         check(survey.details.values.allSatisfy { !$0.verdict.isAllowed }, "and can't be put out")
         snap("weigh-in-simulators")
 

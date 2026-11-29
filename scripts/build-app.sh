@@ -123,11 +123,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSSupportsSuddenTermination</key><false/>
   <!-- Shown by macOS the first time each folder is looked in. In his voice, and exactly true. -->
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>Bin Man looks in Downloads for old installers and forgotten files. He only reads names, sizes and dates, and nothing moves until you say so.</string>
+  <string>Bin Man looks in Downloads for old installers and forgotten files, and adds up what's in it when you ask what's eating your disk. He only reads names, sizes and dates, and nothing moves until you say so.</string>
   <key>NSDocumentsFolderUsageDescription</key>
-  <string>Bin Man looks in Documents for very big files you haven't touched in a long while. He only reads names, sizes and dates, and nothing moves until you say so.</string>
+  <string>Bin Man looks in Documents for very big files you haven't touched in a long while, and adds up what's in it when you ask what's eating your disk. He only reads names, sizes and dates, and nothing moves until you say so.</string>
   <key>NSDesktopFolderUsageDescription</key>
-  <string>Bin Man looks on the Desktop for very big files you haven't touched in a long while, and for things you drag onto him. Nothing moves until you say so.</string>
+  <string>Bin Man looks on the Desktop for very big files you haven't touched in a long while and for things you drag onto him, and adds up what's on it when you ask what's eating your disk. He only reads names, sizes and dates, and nothing moves until you say so.</string>
   <key>NSRemovableVolumesUsageDescription</key>
   <string>Something you dragged onto Bin Man is on an external drive. He only reads its name and size, and nothing moves until you say so.</string>
   <key>NSNetworkVolumesUsageDescription</key>
