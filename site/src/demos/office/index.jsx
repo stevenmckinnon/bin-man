@@ -105,7 +105,7 @@ function ChatPane({ s, wide }) {
           <div className="bmo-empty">
             <Crab className="bmo-empty__crab" />
             <div className="bmo-empty__title">Right then. What are we looking at?</div>
-            <div className="bmo-empty__text">I'll radio head office and have a proper look round. Only names, sizes and dates leave your Mac, never what's inside.</div>
+            <div className="bmo-empty__text">I'll radio head office and have a proper look round. What you type, a short summary, and names, sizes and dates go to Claude. Never what's inside your files.</div>
             <div className="bmo-chips">
               <span className="bmo-chip" data-target="chip" data-cursor="pointer">{QUESTION}</span>
               <span className="bmo-chip">Find old project leftovers</span>
