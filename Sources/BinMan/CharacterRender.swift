@@ -8,6 +8,9 @@ import SwiftUI
 /// - `--render-moods out.png`: every mood and prop.
 /// - `--render-staging out.png`: the crab at every bin, at the narrowest and a wide street.
 /// - `--render-seasons out.png`: each season's weather and each occasion.
+/// - `--render-christmas out.png`: the Christmas street at every hour, with the snow off, down south,
+///   with the setting off and at three widths (`out-widths.png`), him in the hat in every mood and
+///   size (`out-crab.png`), and Bin Run (`out-game.png`).
 /// - `--render-life out.png`: the cat, the birds, the milk float and the cyclist.
 /// - `--render-lorry out.png`: the collection as a strip of frames.
 /// - `--render-onboarding out.png`: every step of the welcome.
@@ -29,10 +32,11 @@ enum CharacterRender {
         if let url = path("--render-sound") { renderSound(to: url); return true }
         if let url = path("--render-cg-street") { cgStreet(to: url); return true }
         if args.contains("--bench-game") { GameRender.bench(); return true }
+        if args.contains("--bench-street") { benchStreet(); return true }
         if args.contains("--check-game-loop") { exit(GameRender.checkLoop() ? 0 : 1) }
         if args.contains("--print-game-sprites") { GameRender.printSprites(); return true }
         let renders: [(String, (URL) -> Void)] = [
-            ("--render-staging", staging), ("--render-seasons", seasons), ("--render-life", life),
+            ("--render-staging", staging), ("--render-seasons", seasons), ("--render-christmas", christmas), ("--render-life", life),
             ("--render-lorry", lorry), ("--render-onboarding", onboarding), ("--render-find", find),
             ("--render-shelf", shelf), ("--render-about", about), ("--render-icon-sizes", iconSizes),
             ("--render-replies", replies), ("--render-game", GameRender.strip),
@@ -147,7 +151,8 @@ enum CharacterRender {
     static func scene(width: Double, selected: Int?, hour: Int = 11, minute: Int = 0, mood: CrabMood = .idle,
                       almanac: Almanac = Almanac(season: .autumn, occasion: nil, weather: .clear), life: Bool = false,
                       t: Double = 12.3, speech: String = "", bags: [Int] = kerbBags, awaiting: [Int] = [],
-                      lorry: Double? = nil, seagull: Bool = false, crabX: Int? = nil, crate: Int = 1) -> some View {
+                      lorry: Double? = nil, seagull: Bool = false, crabX: Int? = nil, crate: Int = 1, extras: Int = 0, extrasAwaiting: Int = 0,
+                      frozen: Bool = false, levels: [Int] = levels) -> some View {
         let layout = StreetLayout(width: width, binCount: safeties.count)
         let stand = selected.map { layout.stand(forBin: $0) }
         let bins = levels.indices.map {
@@ -155,10 +160,11 @@ enum CharacterRender {
                             bags: bags[$0], bagsAwaitingLorry: $0 < awaiting.count ? awaiting[$0] : 0,
                             crabSide: $0 == selected ? stand?.side ?? 0 : 0)
         }
-        let s = StreetScene(layout: layout, t: t, frozen: false, hour: hour, minute: minute, almanac: almanac, life: life,
+        let s = StreetScene(layout: layout, t: t, frozen: frozen, hour: hour, minute: minute, almanac: almanac, life: life,
                             bins: bins, crabX: crabX ?? stand?.x ?? (layout.cols - layout.crabCols) / 2, crabMood: mood,
                             crabWalking: false, crabSide: crabX == nil ? stand?.side ?? 0 : 0, speech: speech, typed: 999,
-                            lorryElapsed: lorry, seagullOnHead: seagull, crate: crate)
+                            lorryElapsed: lorry, seagullOnHead: seagull, crate: crate, extras: extras,
+                            extrasAwaitingLorry: extrasAwaiting)
         return Canvas { ctx, _ in s.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
     }
 
@@ -223,6 +229,150 @@ enum CharacterRender {
         Snapshot.write(sheet, to: url)
     }
 
+    // MARK: Christmas
+
+    static func christmas(to url: URL) {
+        typealias A = Almanac
+        func side(_ suffix: String) -> URL {
+            url.deletingPathExtension().deletingLastPathComponent()
+                .appendingPathComponent(url.deletingPathExtension().lastPathComponent + suffix + ".png")
+        }
+        let snowing = A(season: .winter, occasion: .christmas, weather: .snow, christmasDay: .day)
+        let lying = A(season: .winter, occasion: .christmas, weather: .clear)
+        let eve = A(season: .winter, occasion: .christmas, weather: .snow, christmasDay: .eve)
+        let south = A(season: .summer, occasion: .christmas, weather: .clear, christmasDay: .day)
+        let off = A(season: .winter, occasion: nil, weather: .clear)
+        // Just as the sleigh gets to the moon on an 860 pt street.
+        let crossing = 164.25
+        let sheet = HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                label("25 December, snowing")
+                scene(width: 860, selected: 4, almanac: snowing, life: true, speech: "Merry Christmas! I got socks. Three pairs. Somebody counted.")
+                label("dawn, snow lying, none falling")
+                scene(width: 860, selected: 1, hour: 6, almanac: lying, life: true)
+                label("day, snow lying, none falling, extras")
+                scene(width: 860, selected: 2, almanac: lying, life: true, extras: 5)
+                label("dusk")
+                scene(width: 860, selected: 6, hour: 18, minute: 20, almanac: lying, life: true, extras: 3)
+                label("night")
+                scene(width: 860, selected: 7, hour: 22, almanac: lying, life: true, extras: 5)
+                label("night, Reduce Motion")
+                scene(width: 860, selected: 8, hour: 22, almanac: snowing, life: false, frozen: true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                label("Christmas Eve, something crossing the moon")
+                scene(width: 860, selected: 3, hour: 21, almanac: eve, life: true, t: crossing)
+                label("Christmas Eve, dusk")
+                scene(width: 860, selected: 5, hour: 19, minute: 10, almanac: eve, life: true)
+                label("down south: hat, lights and presents, no snow")
+                scene(width: 860, selected: 4, almanac: south, life: true, extras: 4)
+                label("dress up off")
+                scene(width: 860, selected: 4, almanac: off, life: true, extras: 4)
+                label("the lorry")
+                scene(width: 860, selected: 9, mood: .waving, almanac: lying, life: true, bags: Array(repeating: 0, count: safeties.count),
+                      awaiting: kerbBags, lorry: 1.1)
+                label("a gull on the lamp with a mince pie; every bin shut")
+                scene(width: 860, selected: nil, almanac: lying, life: true, t: 42, bags: Array(repeating: 0, count: safeties.count),
+                      crate: 0, levels: [1, 2, 1, 2, 1, 0, 1, 2, 1, 1])
+                label("the gull has had the hat")
+                scene(width: 860, selected: 2, mood: .wincing, almanac: lying, life: true, t: 3, speech: Voice.seagullEasterEgg, seagull: true)
+            }
+        }
+        .padding(10).background(Color.black)
+        Snapshot.write(sheet, to: url)
+
+        let widths = VStack(alignment: .leading, spacing: 6) {
+            ForEach([560.0, 940.0, 1400.0], id: \.self) { width in
+                label("\(Int(width)) pt")
+                scene(width: width, selected: 3, almanac: snowing, life: true, speech: "Merry Christmas. Kettle's on, hat's on. The lids can wait.", extras: 5)
+                scene(width: width, selected: 7, hour: 18, minute: 30, almanac: lying, life: true, extras: 5)
+                scene(width: width, selected: 9, hour: 22, mood: .sleeping, almanac: eve, life: true, speech: "Zzz… lovely bit of… sprout…", extras: 5)
+            }
+        }
+        .padding(10).background(Color.black)
+        Snapshot.write(widths, to: side("-widths"))
+
+        func stills(_ dark: Bool) -> some View {
+            HStack(spacing: 14) {
+                Image(nsImage: CrabIcon.menuBar)
+                Image(nsImage: CrabIcon.menuBarHat)
+                ForEach([21.0, 24.0, 30.0, 48.0, 66.0, 96.0], id: \.self) { w in
+                    CrabView(mood: .idle, still: true, roomForProps: false).frame(width: w, height: w * 2 / 3)
+                }
+                CrabView(mood: .idle, still: true).frame(width: 66, height: 44)
+                CrabView(mood: .waving, still: true).frame(width: 168, height: 140)
+                CrabView(mood: .happy, still: true).frame(width: 104, height: 80)
+            }
+            .padding(12)
+            .background(dark ? Color(white: 0.12) : Color(white: 0.97))
+            .environment(\.santaHat, true)
+        }
+        let moods = CrabMood.allCases
+        let crab = VStack(alignment: .leading, spacing: 12) {
+            ForEach(0..<3, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(Array(moods.dropFirst(row * 5).prefix(5).enumerated()), id: \.offset) { _, mood in
+                        VStack(spacing: 2) {
+                            CrabView(mood: mood, still: true).frame(width: 182, height: 140)
+                            label(String(describing: mood))
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                let poses: [(PixelCrab.Pose, Int, String)] = [(.run, 0, "run 1"), (.run, 1, "run 2"), (.jump, 0, "jump"),
+                                                              (.fall, 0, "fall"), (.duck, 0, "duck"), (.tumble, 0, "tumble")]
+                ForEach(Array(poses.enumerated()), id: \.offset) { _, p in
+                    VStack(spacing: 2) {
+                        Canvas { ctx, _ in
+                            var c = PixelCrab(t: 0.4, mood: .idle, frozen: true)
+                            c.pose = p.0; c.runFrame = p.1; c.outlined = true; c.hat = .tall
+                            c.draw(in: &ctx, cell: 6, origin: CGPoint(x: 6, y: 30))
+                        }
+                        .frame(width: 156, height: 136)
+                        label(p.2)
+                    }
+                }
+            }
+            stills(false)
+            stills(true)
+        }
+        .padding(16).background(Color(white: 0.16))
+        .environment(\.santaHat, true)
+        Snapshot.write(crab, to: side("-crab"))
+        GameRender.christmas(to: side("-game"), almanac: lying, snowing: snowing)
+    }
+
+    /// `--bench-street`: what a frame of the live street costs at 1400 pt, plain and dressed.
+    static func benchStreet() {
+        let width = 1400.0, scale = 2.0
+        guard let ctx = CGContext(data: nil, width: Int(width * scale), height: Int(StreetView.sceneHeight * scale), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.scaleBy(x: scale, y: scale)
+        let layout = StreetLayout(width: width, binCount: safeties.count)
+        let bins = levels.indices.map {
+            StreetScene.Bin(safety: safeties[$0], level: levels[$0], open: $0 == 3, selected: $0 == 3, bags: kerbBags[$0], crabSide: $0 == 3 ? 1 : 0)
+        }
+        let days: [(String, Almanac)] = [("plain", Almanac(season: .winter, occasion: nil, weather: .clear)),
+                                         ("plain, snowing", Almanac(season: .winter, occasion: nil, weather: .snow)),
+                                         ("christmas", Almanac(season: .winter, occasion: .christmas, weather: .clear)),
+                                         ("christmas, snowing", Almanac(season: .winter, occasion: .christmas, weather: .snow, christmasDay: .eve))]
+        for hour in [11, 22] {
+            for (name, almanac) in days {
+                func frame(_ i: Int) {
+                    StreetScene(layout: layout, t: 1000 + Double(i) / 30, frozen: false, hour: hour, almanac: almanac, life: true, bins: bins,
+                                crabX: 100, crabMood: .idle, crabWalking: false, crabSide: 1, speech: "", typed: 0, lorryElapsed: nil,
+                                crate: 1, extras: 5).draw(on: CGSurface(ctx), speech: false)
+                }
+                for i in 0..<60 { frame(i) }
+                let n = 400, t0 = CACurrentMediaTime()
+                for i in 0..<n { frame(i) }
+                print(String(format: "%02d:00  %-20@ %.3f ms", hour, name as NSString, (CACurrentMediaTime() - t0) / Double(n) * 1000))
+            }
+        }
+    }
+
     // MARK: Life
 
     /// The passers-by, each at a moment it's on screen.
@@ -272,7 +422,7 @@ enum CharacterRender {
                          route.duration, route.stops.count, route.stopTime, LorryRoute.budget))
             ForEach(Array(times.enumerated()), id: \.offset) { _, frame in
                 label(frame.0)
-                scene(width: width, selected: 4, mood: .scanning, t: frame.1 * 3, speech: Voice.collecting,
+                scene(width: width, selected: 4, mood: .scanning, t: frame.1 * 3, speech: Voice.collecting(),
                       bags: Array(repeating: 0, count: safeties.count), awaiting: kerbBags, lorry: frame.1)
             }
             label("after: waving it off")

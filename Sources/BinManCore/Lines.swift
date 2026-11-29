@@ -25,6 +25,12 @@ public final class LineMemory: @unchecked Sendable {
         last = [:]
     }
 
+    /// True about `odds` of the time.
+    func chance(_ odds: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return random() < odds
+    }
+
     /// One of `options`, avoiding whatever this `key` said last time.
     public func pick(_ key: String, _ options: [String]) -> String {
         Lines.capture?.add(key, options)
@@ -64,6 +70,15 @@ public enum Lines {
         try $capture.withValue(capture) { try body() }
         return capture.all
     }
+}
+
+/// A remark that has seasonal variants today: one of those about a third of the time, otherwise one
+/// of the usual ones. No seasonal ones, and it's exactly `say`.
+func say(_ usual: [String], seasonal: [String], odds: Double = 1.0 / 3, key: String = #function) -> String {
+    guard !seasonal.isEmpty else { return LineMemory.shared.pick(key, usual) }
+    Lines.capture?.add(key, usual)
+    Lines.capture?.add(key, seasonal)
+    return LineMemory.shared.pick(key, LineMemory.shared.chance(odds) ? seasonal : usual)
 }
 
 /// Shorthand: `say(["…", "…"])`, keyed by the calling line's name so each remark has its own memory.

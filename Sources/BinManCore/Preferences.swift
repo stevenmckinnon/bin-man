@@ -74,9 +74,11 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
     public var hintsShown: Set<String>
     /// He offers a few things to say back when he speaks (game-style replies).
     public var offerReplies: Bool
+    /// He and the street dress up for Christmas, Halloween and the rest, with a few lines to match.
+    public var dressUp: Bool
 
     public init(soundsOn: Bool = true, soundVolume: Double = 0.6, showMenuBarIcon: Bool = true, dockBadge: Bool = true,
-                rummage: RummageFrequency = .sometimes, hintsShown: Set<String> = [], offerReplies: Bool = true) {
+                rummage: RummageFrequency = .sometimes, hintsShown: Set<String> = [], offerReplies: Bool = true, dressUp: Bool = true) {
         self.soundsOn = soundsOn
         self.soundVolume = min(1, max(0, soundVolume))
         self.showMenuBarIcon = showMenuBarIcon
@@ -84,9 +86,10 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
         self.rummage = rummage
         self.hintsShown = hintsShown
         self.offerReplies = offerReplies
+        self.dressUp = dressUp
     }
 
-    private enum Keys: String, CodingKey { case soundsOn, soundVolume, showMenuBarIcon, dockBadge, rummage, hintsShown, offerReplies }
+    private enum Keys: String, CodingKey { case soundsOn, soundVolume, showMenuBarIcon, dockBadge, rummage, hintsShown, offerReplies, dressUp }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -97,7 +100,8 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
                   dockBadge: (try? c.decodeIfPresent(Bool.self, forKey: .dockBadge)).flatMap { $0 } ?? d.dockBadge,
                   rummage: (try? c.decodeIfPresent(RummageFrequency.self, forKey: .rummage)).flatMap { $0 } ?? d.rummage,
                   hintsShown: try c.decodeIfPresent(Set<String>.self, forKey: .hintsShown) ?? d.hintsShown,
-                  offerReplies: (try? c.decodeIfPresent(Bool.self, forKey: .offerReplies)).flatMap { $0 } ?? d.offerReplies)
+                  offerReplies: (try? c.decodeIfPresent(Bool.self, forKey: .offerReplies)).flatMap { $0 } ?? d.offerReplies,
+                  dressUp: (try? c.decodeIfPresent(Bool.self, forKey: .dressUp)).flatMap { $0 } ?? d.dressUp)
     }
 }
 

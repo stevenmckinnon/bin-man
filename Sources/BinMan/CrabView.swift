@@ -32,25 +32,26 @@ struct CrabView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.animationsPaused) private var animationsPaused
+    @Environment(\.santaHat) private var santaHat
 
     var body: some View {
         Group {
             if still || reduceMotion {
                 // A still sprite: a plain Canvas, which also works in image renders.
-                Canvas { ctx, size in paint(CanvasSurface(ctx: ctx), size, t: 0.4, frozen: true) }
+                Canvas { ctx, size in paint(CanvasSurface(ctx: ctx), size, t: 0.4, frozen: true, hat: santaHat) }
             } else {
                 // Moving: drawn by a plain view on its own clock, 8 frames a second (his animation
                 // steps at 8), and not at all while its window is hidden.
-                let mood = mood, paused = animationsPaused
+                let mood = mood, paused = animationsPaused, hat = santaHat
                 PixelCanvas(draw: { surface, size, now in
-                    paint(surface, size, t: now.timeIntervalSinceReferenceDate, frozen: false, mood: mood)
+                    paint(surface, size, t: now.timeIntervalSinceReferenceDate, frozen: false, mood: mood, hat: hat)
                 }, interval: { _ in paused ? nil : 1.0 / 8 })
             }
         }
         .accessibilityLabel("Bin Man the crab")
     }
 
-    private func paint(_ surface: PixelSurface, _ size: CGSize, t: Double, frozen: Bool, mood: CrabMood? = nil) {
+    private func paint(_ surface: PixelSurface, _ size: CGSize, t: Double, frozen: Bool, mood: CrabMood? = nil, hat: Bool) {
         // Props reach 4 cells above the grid and a cell either side.
         // Everything typed as Double up front: older Swift compilers find the mixed
         // CGFloat/Double arithmetic here ambiguous.
@@ -62,13 +63,18 @@ struct CrabView: View {
         let originX: Double = (width - cell * cols) / 2 + Double(padX) * cell
         let originY: Double = (height - cell * rows) / 2 + Double(padTop) * cell
         let origin = CGPoint(x: originX, y: originY)
-        PixelCrab(t: t, mood: mood ?? self.mood, frozen: frozen).draw(on: surface, cell: cell, origin: origin)
+        var crab = PixelCrab(t: t, mood: mood ?? self.mood, frozen: frozen)
+        // The tall hat needs the props' room, and he hops too high in it when he's happy.
+        if hat { crab.hat = roomForProps && crab.mood != .happy ? .tall : .small }
+        crab.draw(on: surface, cell: cell, origin: origin)
     }
 }
 
 extension EnvironmentValues {
     /// The window can't be seen: anything animating should stop.
     @Entry var animationsPaused = false
+    /// It's Christmas on the street: pictures of him wear the hat (the app's icon never does).
+    @Entry var santaHat = false
 }
 
 struct PixelCrab {
@@ -94,6 +100,11 @@ struct PixelCrab {
     var runFrame = 0
     /// Just landed: squashed down a row.
     var squash = false
+    var hat: Hat = .none
+
+    /// His Santa hat. Tall: leans over with the bobble hanging. Small: fits inside the sprite's own
+    /// 16 rows, for little pictures of him.
+    enum Hat { case none, tall, small }
 
     enum Pose: Equatable, CaseIterable {
         case normal
@@ -112,7 +123,7 @@ struct PixelCrab {
     /// Colour layers, painted in this order.
     enum Tone: CaseIterable {
         // Props held in a claw sit behind it (board, radio), their details in front.
-        case shadow, board, radio, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
+        case shadow, board, radio, hat, hatShade, fur, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
 
         var color: Color {
             switch self {
@@ -133,6 +144,9 @@ struct PixelCrab {
             case .metal: Color(red: 0.70, green: 0.74, blue: 0.78)
             case .radio: Color(red: 0.22, green: 0.24, blue: 0.27)
             case .lamp: Color(red: 1.0, green: 0.30, blue: 0.22)
+            case .hat: Color(red: 0.80, green: 0.13, blue: 0.17)
+            case .hatShade: Color(red: 0.60, green: 0.08, blue: 0.13)
+            case .fur: Color(red: 0.97, green: 0.97, blue: 0.99)
             }
         }
     }
@@ -220,6 +234,7 @@ struct PixelCrab {
             px(x + dx, bodyBottom + 1, 1, length, .shade)
         }
 
+        drawHat(dx: dx, dy: dy, px: px)
         for side in 0..<2 { drawClaw(side: side, dx: dx, dy: dy, px: px) }
         drawStalksAndEyes(dx: dx, dy: dy, px: px)
 
@@ -279,7 +294,7 @@ struct PixelCrab {
         if outlined {
             let o = cell / 2
             let ink = Tone.ink.color
-            for tone in [Tone.shade, .shell, .light, .vest, .reflector, .white, .ink, .blush, .board, .paper, .metal, .radio] {
+            for tone in [Tone.hat, .hatShade, .fur, .shade, .shell, .light, .vest, .reflector, .white, .ink, .blush, .board, .paper, .metal, .radio] {
                 for rect in blocks[tone] ?? [] {
                     surface.fill(rect.insetBy(dx: -o, dy: -o), ink)
                 }
@@ -291,6 +306,51 @@ struct PixelCrab {
                 surface.fill(rect, colour)
             }
         }
+    }
+
+    /// Perched on his shell between the eye stalks, painted behind them, so it never hides an eye.
+    private func drawHat(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
+        guard hat != .none else { return }
+        switch pose {
+        case .tumble:
+            // Knocked off, lying on the road beside him (rows counted from the ground up: he's
+            // drawn upside down).
+            px(19, 0, 5, 1, .fur)
+            px(20, 1, 4, 1, .hat); px(21, 2, 3, 1, .hat); px(23, 2, 2, 1, .fur)
+            return
+        case .duck:
+            // Squashed flat, no taller than his eyes.
+            px(9, 5 + dy, 6, 1, .fur)
+            px(10, 4 + dy, 4, 1, .hat); px(11, 3 + dy, 3, 1, .hat); px(12, 2 + dy, 2, 1, .fur)
+            return
+        default:
+            break
+        }
+        // The brim, on the shell.
+        px(8 + dx, 5 + dy, 8, 1, .fur)
+        guard hat == .tall else {
+            px(9 + dx, 4 + dy, 6, 1, .hat)
+            px(10 + dx, 2 + dy, 4, 2, .hat); px(10 + dx, 3 + dy, 1, 1, .hatShade)
+            px(11 + dx, dy, 2, 2, .fur); px(11 + dx, 1 + dy, 2, 1, .reflector)
+            return
+        }
+        px(9 + dx, 4 + dy, 6, 1, .hat); px(9 + dx, 4 + dy, 1, 1, .hatShade)
+        px(10 + dx, 1 + dy, 4, 3, .hat); px(10 + dx, 2 + dy, 1, 2, .hatShade)
+        px(10 + dx, dy, 5, 1, .hat)
+        px(11 + dx, -1 + dy, 5, 1, .hat)
+        px(12 + dx, -2 + dy, 3, 1, .hat)
+        // The bobble: hangs to one side, flops as he goes, trails behind a jump and lags a fall.
+        let bobble: (x: Int, y: Int)
+        switch pose {
+        case .jump: bobble = (17, -2)
+        case .fall: bobble = (15, -4)
+        case .run: bobble = runFrame % 2 == 0 ? (16, -2) : (16, -3)
+        default:
+            let moving = !frozen && (walking || mood == .scanning || mood == .happy || mood == .whistling)
+            bobble = mood == .sleeping ? (16, -1) : moving && f4 % 2 == 1 ? (16, -3) : (16, -2)
+        }
+        px(bobble.x + dx, bobble.y + dy, 2, 2, .fur)
+        px(bobble.x + dx, bobble.y + dy + 1, 2, 1, .reflector)
     }
 
     /// Two quavers drifting up and to the right.

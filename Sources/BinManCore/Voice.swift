@@ -14,9 +14,12 @@ public struct Moment: Sendable {
     public var binDayTomorrow: Bool
     /// Today is the anniversary of the first launch: how many years. Nil any other day.
     public var anniversaryYears: Int?
+    /// The street's almanac, when the app has one (it knows about the "Dress up" setting).
+    private var known: Almanac?
 
     public init(date: Date = Date(), calendar: Calendar = .current, firstVisit: Bool = false, daysAway: Int? = nil,
-                binDayToday: Bool = false, binDayTomorrow: Bool = false, anniversaryYears: Int? = nil) {
+                binDayToday: Bool = false, binDayTomorrow: Bool = false, anniversaryYears: Int? = nil,
+                almanac: Almanac? = nil) {
         self.date = date
         self.calendar = calendar
         self.firstVisit = firstVisit
@@ -24,6 +27,7 @@ public struct Moment: Sendable {
         self.binDayToday = binDayToday
         self.binDayTomorrow = binDayTomorrow
         self.anniversaryYears = anniversaryYears
+        known = almanac
     }
 
     /// Whole years since `first`, when today is its anniversary (and at least a year has passed).
@@ -39,7 +43,7 @@ public struct Moment: Sendable {
     public var hour: Int { calendar.component(.hour, from: date) }
     /// 1 = Sunday … 7 = Saturday.
     public var weekday: Int { calendar.component(.weekday, from: date) }
-    public var almanac: Almanac { Almanac(date: date, calendar: calendar) }
+    public var almanac: Almanac { known ?? Almanac(date: date, calendar: calendar) }
     public var isFridayAfternoon: Bool { weekday == 6 && (13..<18).contains(hour) }
     public var isMondayMorning: Bool { weekday == 2 && (5..<12).contains(hour) }
     public var isWeekend: Bool { weekday == 1 || weekday == 7 }
@@ -77,6 +81,7 @@ public enum Voice {
                        "Anniversary! \(years) years of your bins. Still my favourite street.",
                        "\(years) years today. I've grown attached to these bins. Don't tell them."])
         }
+        if m.almanac.christmasDay == .day { return say(Christmas.day) }
         if let away = m.daysAway, away >= 90 {
             return say(["Three months, near enough! I'd started forwarding your crumbs.",
                         "There you are. I was about to put up posters.",
@@ -106,6 +111,10 @@ public enum Voice {
                         "Bin day eve. My favourite. Anything for the lorry?"])
         }
         if let occasion = occasionGreeting(m) { return occasion }
+        return everydayGreeting(m)
+    }
+
+    private static func everydayGreeting(_ m: Moment) -> String {
         if m.isSmallHours {
             return say(["Small hours. Even the seagulls have gone to bed.",
                         "Night shift. Just us and the foxes.",
@@ -170,9 +179,11 @@ public enum Voice {
     private static func occasionGreeting(_ m: Moment) -> String? {
         switch m.almanac.occasion {
         case .christmas?:
-            return say(["Fairy lights are up. Boxing Day's my busiest day, you know.",
-                        "Christmas round. Wrapping paper season. Brace yourself.",
-                        "Season's greetings! Mind the tinsel, it gets everywhere."])
+            // A day with lines of its own gets them about half the time; the rest of the window, a third.
+            let special = Christmas.greetings(for: m.almanac.christmasDay)
+            let pool = special.isEmpty ? Christmas.greetings : special
+            Lines.capture?.add("greeting", pool)
+            return LineMemory.shared.chance(special.isEmpty ? 1.0 / 3 : 0.5) ? LineMemory.shared.pick("greeting", pool) : nil
         case .newYear?:
             return say(["Happy new year! Fresh start. Fresh bins.",
                         "New year, same round. Twenty-one years now. Or is it twenty?"])
@@ -194,6 +205,64 @@ public enum Voice {
         case nil:
             return nil
         }
+    }
+
+    /// The Christmas lines (29 November to 27 December), kept together. None of them carries a
+    /// number, a warning or a question that matters: those lines are the same all year.
+    enum Christmas {
+        static let greetings = ["Fairy lights are up. Boxing Day's my busiest day, you know.",
+                                "Christmas round. Wrapping paper season. Brace yourself.",
+                                "Season's greetings! Mind the tinsel, it gets everywhere.",
+                                "Hat's council issue. The bobble's my own.",
+                                "Tree's up, I see. I'll be back for the box.",
+                                "Twenty years of sprouts in bins. Nobody's ever finished a bag.",
+                                "Wrapping paper tip: scrunch it. If it stays scrunched, it recycles.",
+                                "Bin day moves about at Christmas. Mine stays where you put it."]
+        static let day = ["Merry Christmas! I got socks. Three pairs. Somebody counted.",
+                          "Merry Christmas. Kettle's on, hat's on. The lids can wait.",
+                          "Merry Christmas! Nothing here that won't keep till tomorrow."]
+        static func greetings(for day: Almanac.ChristmasDay?) -> [String] {
+            switch day {
+            case .eve?: ["Christmas Eve. One quick look, then it's mince pies.",
+                         "Christmas Eve. If you hear something on the roof, it's not me. I use the road."]
+            case .day?: Christmas.day
+            case .boxing?: ["Boxing Day. It's mostly boxes, in my experience."]
+            case .after?: ["The 27th. Nobody knows what day it is. I only know if it's bin day."]
+            case nil: []
+            }
+        }
+        static func lid(_ binID: String) -> [String] {
+            switch binID {
+            case "caches": ["Crumbs. Mince pie ones, by the look. Safe to bin."]
+            case "logs": ["Logs. Not the sort for the fire. Safe to bin."]
+            case "xcode": ["Builder's rubble (DerivedData). Back every year, like the jumper. Safe to bin."]
+            case "packages": ["Package caches. Not that sort of package. They'll download again."]
+            case "downloads": ["The porch pile. Could be somebody's present in there. Have a look."]
+            default: []
+            }
+        }
+        static let collecting = ["Lorry's coming. She's got the antlers on. Say nothing…"]
+        static let putBack = ["Put back where it was. Like a jumper on the 27th, but no receipt.",
+                              "All back where it was. Returns desk's open all month."]
+        static let asleep = ["Zzz… lovely bit of… sprout…",
+                             "Zzz… batteries not included… zzz…",
+                             "Zzz… who wrapped this… zzz…"]
+        static let poke = ["Careful. The hat's only balanced.",
+                           "That's not a cracker, that's my claw.",
+                           "Dead batteries? Not in the bins, please. They've a box of their own at the shops."]
+        static let empty = ["Empty. Not so much as a sprout.",
+                            "Nothing in here. Not even a bit of sticky tape."]
+        static let kerb = ["Kerb's clear. Tick something and I'll carry it out. Bow optional.",
+                           "Nothing out. The tree stays till you say, and so does everything else."]
+    }
+
+    /// "Dress up for the season" was switched off.
+    public static var hatOff: String {
+        say(["Right you are. Just the vest, then.", "Decorations down. Back to plain old bins.", "Fair enough. All packed away."])
+    }
+
+    private static func seasonal(_ occasion: Almanac.Occasion?, _ lines: [String]) -> [String] {
+        occasion == .christmas ? lines : []
     }
 
     private static func seasonMorning(_ s: Almanac.Season) -> String {
@@ -298,23 +367,24 @@ public enum Voice {
     }
 
     /// Lifting a lid for the first time this session: his opinion of the bin.
-    public static func binOpinion(_ binID: String) -> String {
-        switch binID {
+    public static func binOpinion(_ binID: String, _ occasion: Almanac.Occasion? = nil) -> String {
+        let festive: [String] = seasonal(occasion, Christmas.lid(binID))
+        return switch binID {
         case "caches": say(["Crumbs. Apps drop them, apps make more. Safe to bin.",
                             "Caches. I could do these in my sleep. Have done, once.",
-             "Crumbs. Safe as houses. Apps bake fresh ones."])
+             "Crumbs. Safe as houses. Apps bake fresh ones."], seasonal: festive)
         case "logs": say(["Old diaries. Nobody reads them unless something's broken.",
              "Logs. Every app's diary. Mostly 'all fine, all fine, all fine'.",
-                          "Logs. Pages and pages of everything being fine. Bin away."])
+                          "Logs. Pages and pages of everything being fine. Bin away."], seasonal: festive)
         case "xcode": say(["Builder's rubble (DerivedData). It'll be back. It's always back.",
                            "Xcode's lot. Rebuilds itself if you bin it. Like weeds, but duller.",
-             "Builder's rubble. Safe to bin; Xcode builds it again."])
+             "Builder's rubble. Safe to bin; Xcode builds it again."], seasonal: festive)
         case "packages": say(["Package caches. They'll download again if anyone needs them.",
                               "Package caches: npm, pip, Homebrew. Spare parts for the spare parts.",
-             "Package caches. Copies of copies. They'll fetch them again."])
+             "Package caches. Copies of copies. They'll fetch them again."], seasonal: festive)
         case "downloads": say(["The porch pile. Installers, zips and that PDF. Have a look.",
              "The porch pile. Some treasure, mostly boxes. Have a rummage.",
-                               "Downloads nobody's opened in months. Your call, these."])
+                               "Downloads nobody's opened in months. Your call, these."], seasonal: festive)
         case "bigfiles": say(["Big lumps nobody's touched in ages. Could be treasure. Check first.",
                               "The heavy stuff. Lift with your knees, and look before you bin.",
              "Big old lumps. Treasure or rubbish, only you know."])
@@ -410,7 +480,7 @@ public enum Voice {
              "I'm not a button. Well. I suppose I am.", "Hello! Still on the clock. Still in the vest.", "That's my shell you're knocking on. Nobody's in. Well, I am.",
             "Hello. Yes, still here. Where else would I be?",
             late ? "It's gone midnight. Even I'm off the clock, nearly." : "Have you tried ticking something?",
-        ])
+        ], seasonal: seasonal(m.almanac.occasion, Christmas.poke))
     }
 
     public static var pokedTooMuch: String {
@@ -432,13 +502,13 @@ public enum Voice {
         say(["And stay off.", "Good riddance. Nicked a crumb, probably.", "He'll be back. They always are."])
     }
 
-    public static var asleep: String {
+    public static func asleep(_ occasion: Almanac.Occasion? = nil) -> String {
         say(["Zzz… (poke me if you need something)",
              "Zzz… just resting me eyes…",
              "Zzz… lovely bit of… bin…",
              "Zzz… twenty years… never missed a Thursday…",
              "Zzz… mind the lid… zzz…",
-             "Zzz… not the seagulls… zzz…"])
+             "Zzz… not the seagulls… zzz…"], seasonal: seasonal(occasion, Christmas.asleep))
     }
 
     public static var wake: String {
@@ -489,10 +559,10 @@ public enum Voice {
     }
 
     /// A bin with nothing worth listing.
-    public static var nothingToBin: String {
+    public static func nothingToBin(_ occasion: Almanac.Occasion? = nil) -> String {
         say(["Nothing worth binning here.", "Empty. I checked twice.", "Not a crumb. Lovely.",
              "Clean as a whistle.", "Nothing in here but fresh air.",
-             "Bare as a bone. Lovely."])
+             "Bare as a bone. Lovely."], seasonal: seasonal(occasion, Christmas.empty))
     }
 
     // MARK: The kerb
@@ -538,13 +608,13 @@ public enum Voice {
     }
 
     /// The kerb bar, when nothing's out. One line in a toolbar, so short.
-    public static var kerbEmpty: String {
+    public static func kerbEmpty(_ occasion: Almanac.Occasion? = nil) -> String {
         say(["Kerb's empty. Tick something and I'll carry it out.",
              "Nothing on the kerb. Tick what you want gone; nothing moves till you say.",
              "Clear kerb. Tick things to put them out for collection.",
              "Kerb's bare. The seagulls are very disappointed.",
              "Nothing out. Tick what can go and I'll do the lugging.",
-             "Empty kerb. Tick something and I'll bag it up."])
+             "Empty kerb. Tick something and I'll bag it up."], seasonal: seasonal(occasion, Christmas.kerb))
     }
 
     /// Things came off the kerb by themselves: gone, kept, or no longer allowed.
@@ -553,10 +623,10 @@ public enum Voice {
              "\(things(count).capitalizedFirst) weren't where I left them, so they're off the kerb."])
     }
 
-    public static var collecting: String {
+    public static func collecting(_ occasion: Almanac.Occasion? = nil) -> String {
         say(["Lorry's coming. Stand back…", "Heave… ho…", "Into the lorry it goes…", "Mind your toes, lorry reversing…",
              "Here she comes. Mind the kerb…", "Beep, beep, beep. That's the lorry reversing…",
-             "Lorry's here. Mind the bags…"])
+             "Lorry's here. Mind the bags…"], seasonal: seasonal(occasion, Christmas.collecting))
     }
 
     /// Everything on the kerb went.
@@ -583,13 +653,13 @@ public enum Voice {
     }
 
     /// Put back after a collection: he looks sheepish.
-    public static func putBack(count: Int) -> String {
+    public static func putBack(count: Int, _ occasion: Almanac.Occasion? = nil) -> String {
         say(["Put back where it was. \(things(count).capitalizedFirst), safe and sound.",
              "Fished \(things(count)) out of the skip and put them back. No questions asked.",
              "Back on the shelf. Like it never happened.",
              "Ah. Sorry about that. All back where it was.",
              "All back where it was. My fault, probably.",
-             "Put back. Every bit where you left it."])
+             "Put back. Every bit where you left it."], seasonal: seasonal(occasion, Christmas.putBack))
     }
 
     public static func putBackPartly(restored: Int, skipped: Int) -> String {
@@ -1250,7 +1320,7 @@ public enum Voice {
     }
 
     public static let chatEmptyTitle = "Right then. What are we looking at?"
-    public static let chatEmptyBody = "I'll radio head office and have a proper look round. Only names, sizes and dates leave your Mac, never what's inside."
+    public static let chatEmptyBody = "I'll radio head office and have a proper look round. What you type, a short summary, and names, sizes and dates go to Claude. Never what's inside your files."
 
     public static let chatUnavailableTitle = "My radio's not set up"
     public static let chatUnavailableBody = "Head office is Claude, through the Claude Code app on your Mac. I can't find it yet. Three steps and we're talking:"

@@ -1626,6 +1626,49 @@ final class UISmoke {
 
     // MARK: Settings
 
+    /// "Dress up for the season", on a pretend Christmas Day: the hat, the lights and the lines go and
+    /// come back at once, for every occasion, and other days aren't affected.
+    private func dressUp(_ settingsWin: NSWindow) async {
+        let label = "Dress up for the season"
+        let before = (AlmanacOverride.value, AlmanacOverride.date, AlmanacOverride.southern)
+        func pretend(_ month: Int, _ day: Int, southern: Bool = false) {
+            AlmanacOverride.value = nil
+            AlmanacOverride.southern = southern
+            AlmanacOverride.date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))
+            model.almanacChangedForSmoke()
+        }
+        pretend(12, 25)
+        await SmokeKit.sleep(0.4)
+        let startedOn = app.settings.general.dressUp
+        if !startedOn { app.settings.general.dressUp = true }
+        check(model.wearsHat && model.almanac.snowLies && model.almanac.weather == .snow, "25 December: hat on, snow down and falling")
+        snap("christmas-day")
+        check(SmokeKit.find(settingsWin, role: .checkBox) { $0.name == label } != nil, "General has \(label)")
+        await click(label, role: .checkBox, in: settingsWin)
+        check(!app.settings.general.dressUp, "unticking it switches it off")
+        check(!model.wearsHat && model.almanac.occasion == nil && !model.almanac.snowLies, "the hat and the rest go at once")
+        check(!model.speech.contains("Christmas"), "and so does the greeting (\(model.speech))")
+        await SmokeKit.sleep(0.4)
+        snap("christmas-day-off")
+        for (month, day) in [(10, 31), (11, 5), (12, 31), (2, 14)] {
+            pretend(month, day)
+            check(model.almanac.occasion == nil, "off on \(day)/\(month) too")
+        }
+        pretend(12, 25)
+        await click(label, role: .checkBox, in: settingsWin)
+        check(app.settings.general.dressUp && model.wearsHat, "ticking it dresses him again")
+        pretend(12, 25, southern: true)
+        check(model.wearsHat && !model.almanac.snowLies && model.almanac.weather != .snow, "down south: the hat, no snow")
+        pretend(12, 28)
+        check(!model.wearsHat, "28 December: packed away")
+        pretend(10, 31)
+        check(model.almanac.occasion == .halloween && !model.wearsHat, "Halloween's pumpkins, and no hat")
+        (AlmanacOverride.value, AlmanacOverride.date, AlmanacOverride.southern) = before
+        app.settings.general.dressUp = startedOn
+        model.almanacChangedForSmoke()
+        await SmokeKit.sleep(0.2)
+    }
+
     private func settingsWindow() async {
         step("Settings: every tab, controls change the model")
         await SmokeKit.key(",", code: 43, flags: .command, in: window)
@@ -1665,6 +1708,7 @@ final class UISmoke {
         await SmokeKit.sleep(0.5)
         check(SmokeKit.find(settingsWin, role: .checkBox) { $0.name.hasPrefix("Show Bin Man in the menu bar") }?.enabled == false,
               "the menu bar checkbox is locked on while bin day is on")
+        await dressUp(settingsWin)
         for name in ["Sounds", "Show the kerb count on the Dock icon"] {
             let before = SmokeKit.find(settingsWin, role: .checkBox) { $0.name == name }?.value
             await click(name, role: .checkBox, in: settingsWin)
@@ -2179,7 +2223,7 @@ final class UISmoke {
                 await select("xcode")
                 await SmokeKit.sleep(0.8)
                 snap("main-\(name)-\(Int(width))")
-                let kerbLine = SmokeKit.find(window, role: .staticText) { $0.value.hasPrefix("On the kerb") || $0.value == Voice.kerbEmpty }
+                let kerbLine = SmokeKit.find(window, role: .staticText) { $0.value.hasPrefix("On the kerb") || $0.value == Voice.kerbEmpty() }
                 if let kerbLine {
                     check(kerbLine.frame.width > 120, "\(name) \(Int(width)): the kerb line has room (\(Int(kerbLine.frame.width)) pt)")
                 }

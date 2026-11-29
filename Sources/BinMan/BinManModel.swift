@@ -76,7 +76,11 @@ final class BinManModel {
     @ObservationIgnored private var winced: Set<String> = []
     @ObservationIgnored private var offeredFind = false
     @ObservationIgnored private var sessionPokes = 0
-    @ObservationIgnored private var almanacCache: (day: Date, value: Almanac)?
+    @ObservationIgnored private var almanacCache: (day: Date, dressUp: Bool, value: Almanac)?
+    /// The day on the calendar. Changes at midnight (or with the clock or time zone), which is what
+    /// redraws the still pictures of him; the street reads the date itself, every frame.
+    private(set) var calendarDay = Calendar.current.startOfDay(for: Date())
+    @ObservationIgnored private var dayObservers: [NSObjectProtocol] = []
     /// Days since the window was last opened, worked out once at launch.
     @ObservationIgnored private var daysAway: Int?
 
@@ -153,6 +157,7 @@ final class BinManModel {
         }
         speech = Voice.greeting(moment())
         configureGame()
+        watchTheDate()
         if persist {
             settings.character.lastOpened = Date()
             if settings.character.firstLaunch == nil { settings.character.firstLaunch = Date() }
@@ -162,6 +167,7 @@ final class BinManModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self else { return }
+                self.refreshDay()
                 // Playing: he's busy. (The time counts from when the game goes away.)
                 if self.game.isUp { self.lastActivity = Date(); continue }
                 let idle = Date().timeIntervalSince(self.lastActivity)
@@ -172,7 +178,7 @@ final class BinManModel {
                 }
                 if !self.sleeping, self.mood == .idle, self.find == nil, self.replies.isEmpty, idle > 60 {
                     self.sleeping = true
-                    self.speech = Voice.asleep
+                    self.speech = Voice.asleep(self.almanac.occasion)
                     self.sounds.play(.snore)
                 }
             }
@@ -204,16 +210,44 @@ final class BinManModel {
                       daysAway: daysAway,
                       binDayToday: next.map { calendar.isDate($0, inSameDayAs: now) } ?? false,
                       binDayTomorrow: next.map { calendar.isDateInTomorrow($0) } ?? false,
-                      anniversaryYears: Moment.anniversary(of: settings.character.firstLaunch, on: now, calendar: calendar))
+                      anniversaryYears: Moment.anniversary(of: settings.character.firstLaunch, on: now, calendar: calendar),
+                      almanac: almanac)
     }
 
-    /// Today's season, occasion and weather, worked out once a day.
+    /// Today's season, occasion and weather, worked out once a day (and again when "Dress up for the
+    /// season" changes). Reading `calendarDay` is what tells SwiftUI about midnight.
     var almanac: Almanac {
+        _ = calendarDay
+        let dressUp = settings.general.dressUp
         let today = Calendar.current.startOfDay(for: Date())
-        if let cached = almanacCache, cached.day == today { return cached.value }
-        let value = AlmanacOverride.value ?? Almanac(date: Date())
-        almanacCache = (today, value)
+        if let cached = almanacCache, cached.day == today, cached.dressUp == dressUp { return cached.value }
+        let value = AlmanacOverride.almanac(dressUp: dressUp) ?? Almanac(date: Date(), dressUp: dressUp)
+        almanacCache = (today, dressUp, value)
         return value
+    }
+
+    /// He's in his Christmas hat.
+    var wearsHat: Bool { almanac.isChristmas }
+
+    /// Midnight, a changed clock or a new time zone. (The nodding-off clock checks too, in case the
+    /// Mac slept through it.)
+    private func watchTheDate() {
+        dayObservers = [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshDay() }
+            }
+        }
+    }
+
+    private func refreshDay() {
+        let today = Calendar.current.startOfDay(for: Date())
+        if calendarDay != today { calendarDay = today }
+    }
+
+    /// `--ui-smoke`: the pretend day (`AlmanacOverride`) was changed.
+    func almanacChangedForSmoke() {
+        almanacCache = nil
+        calendarDay = calendarDay.addingTimeInterval(1)
     }
 
     var totalReclaimable: Int64 { results.reduce(0) { $0 + $1.totalBytes } }
@@ -458,7 +492,7 @@ final class BinManModel {
             speech = Voice.kerbTidied(dropped.count)
             return nil
         }
-        speech = Voice.collecting
+        speech = Voice.collecting(almanac.occasion)
         lorryKerb = streetKerb
         let started = Date()
         lorryStart = started
@@ -626,7 +660,7 @@ final class BinManModel {
         let app = reports.first { $0.item.uninstall?.role == .app && $0.outcome.succeeded }?.item.uninstall?.app
         switch PutBack.result(of: reports) {
         case .all:
-            speech = app.map(Voice.Uninstall.putBack) ?? Voice.putBack(count: restored)
+            speech = app.map(Voice.Uninstall.putBack) ?? Voice.putBack(count: restored, almanac.occasion)
             worried = false
             act(.sheepish, for: 3)
             offer(.putBack)
@@ -858,7 +892,7 @@ final class BinManModel {
         // The first time each bin is opened this session: what he makes of it.
         guard !remarked.contains(binID), find == nil, replies.isEmpty, !result.items.isEmpty else { return }
         remarked.insert(binID)
-        let line = Self.remark(on: result)
+        let line = Self.remark(on: result, occasion: almanac.occasion)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.6))
             guard let self, self.selectedCategoryID == binID, self.find == nil, self.replies.isEmpty else { return }
@@ -867,7 +901,7 @@ final class BinManModel {
     }
 
     /// An enormous file or an ancient one is worth a mention; otherwise his opinion of the bin.
-    static func remark(on result: ScanResult, now: Date = Date()) -> String {
+    static func remark(on result: ScanResult, now: Date = Date(), occasion: Almanac.Occasion? = nil) -> String {
         if result.id == CleanupCategory.movedOutID { return Voice.binOpinion(result.id) }
         if let huge = result.items.max(by: { $0.bytes < $1.bytes }), huge.bytes >= 10_000_000_000, !result.category.isTrash {
             return Voice.enormousFile(huge.name, bytes: huge.bytes)
@@ -877,7 +911,7 @@ final class BinManModel {
            let years = calendar.dateComponents([.year], from: old.1, to: now).year, years >= 5 {
             return Voice.ancientFile(old.0.name, year: calendar.component(.year, from: old.1))
         }
-        return Voice.binOpinion(result.id)
+        return Voice.binOpinion(result.id, occasion)
     }
 
     /// Head office sent a proposal: he holds up the clipboard.
@@ -986,6 +1020,12 @@ final class BinManModel {
 
     /// The "Offer replies" setting.
     var offersReplies: Bool { settings.general.offerReplies }
+
+    /// The "Dress up for the season" setting was switched: what he's saying may be a line for the day.
+    func dressUpChanged() {
+        guard !isScanning, !isBinning, !isThinking, find == nil, replies.isEmpty else { return }
+        speech = settings.general.dressUp ? Voice.greeting(moment()) : Voice.hatOff
+    }
 
     /// What the dialogue provider needs to know, from the stores as they are now.
     func situation(now: Date = Date()) -> Situation {
@@ -1293,16 +1333,35 @@ extension BinManModel {
     func suspendGame() { game.suspend() }
 }
 
-/// `--almanac season/occasion/weather` (debug and renders): pretend it's another day on the street.
+/// `--almanac season/occasion/weather[/eve|day|boxing|after]` or `--almanac 2026-12-25` (debug and
+/// renders): pretend it's another day on the street. `--southern` with a date: below the equator.
+/// The "Dress up for the season" switch still has the last word.
 enum AlmanacOverride {
     nonisolated(unsafe) static var value: Almanac?
+    nonisolated(unsafe) static var date: Date?
+    nonisolated(unsafe) static var southern: Bool?
+
+    static func almanac(dressUp: Bool) -> Almanac? {
+        if let date {
+            return Almanac(date: date, southern: southern ?? Almanac.southernHemisphere(), dressUp: dressUp)
+        }
+        guard let value else { return nil }
+        return dressUp ? value : Almanac(season: value.season, occasion: nil, weather: value.weather)
+    }
 
     static func apply(_ args: [String]) {
         guard let i = args.firstIndex(of: "--almanac"), i + 1 < args.count else { return }
+        if args.contains("--southern") { southern = true }
+        let day = args[i + 1].split(separator: "-").compactMap { Int($0) }
+        if day.count == 3 {
+            date = Calendar(identifier: .gregorian).date(from: DateComponents(year: day[0], month: day[1], day: day[2], hour: 12))
+            return
+        }
         let parts = args[i + 1].split(separator: "/").map(String.init)
         let season = parts.first.flatMap(Almanac.Season.init(rawValue:)) ?? .autumn
         let occasion = parts.count > 1 ? Almanac.Occasion(rawValue: parts[1]) : nil
         let weather = parts.count > 2 ? Almanac.Weather(rawValue: parts[2]) ?? .clear : .clear
-        value = Almanac(season: season, occasion: occasion, weather: weather)
+        let special = parts.count > 3 ? Almanac.ChristmasDay(rawValue: parts[3]) : nil
+        value = Almanac(season: season, occasion: occasion, weather: weather, christmasDay: special)
     }
 }

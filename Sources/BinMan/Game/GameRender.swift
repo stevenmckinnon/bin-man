@@ -157,6 +157,41 @@ enum GameRender {
         }
     }
 
+    /// Bin Run dressed for Christmas (part of `--render-christmas`).
+    static func christmas(to url: URL, almanac: Almanac, snowing: Almanac) {
+        let v = BinRun.speed(at: 0), u = BinRun.Rules.U
+        func picture(_ caption: String, _ course: [(BinRun.Kind, Int)], sky: Int, _ day: Almanac, ticks: Int = 4,
+                     width: Double = 860, start: Int = 6_000_000, input: (Int) -> BinRun.Input = { _ in .none }) -> some View {
+            let obstacles: [BinRun.Obstacle] = course.enumerated().map {
+                BinRun.Obstacle(kind: $0.element.0, x: start + v * ticks + $0.element.1 * u, id: $0.offset, variant: $0.offset)
+            }
+            var run = BinRun(seed: 7, startDistance: start, course: obstacles)
+            var crashed: Int?
+            for i in 0..<ticks {
+                run.step(input(i))
+                if run.crashed, crashed == nil { crashed = i }
+            }
+            var scene = BinRunScene(layout: StreetLayout(width: width, binCount: 0), run: run, distance: Double(run.distance),
+                                    height: Double(run.y), skyPhase: sky, almanac: day, t: 3.1)
+            scene.best = 1840
+            if let crashed { scene.crashAgo = Double(ticks - crashed) / 120 + 0.3 }
+            return VStack(alignment: .leading, spacing: 2) {
+                CharacterRender.label(caption)
+                Canvas { ctx, _ in scene.draw(on: CanvasSurface(ctx: ctx)) }.frame(width: width, height: StreetView.sceneHeight)
+            }
+        }
+        let sheet = VStack(alignment: .leading, spacing: 6) {
+            picture("day, every obstacle", [(.bin, 40), (.doubleBin, 70), (.overflowBin, 110), (.bag, 140), (.cone, 165)], sky: 0, almanac)
+            picture("snowing, the cat and the gulls", [(.cat, 40), (.gullLow, 95), (.gullHigh, 140)], sky: 0, snowing)
+            picture("a jump", [(.bin, 4)], sky: 1, almanac, ticks: 40, input: { i in BinRun.Input(jumpPressed: i == 0, jumpHeld: i < 20) })
+            picture("ducking, night", [(.gullLow, 4)], sky: 2, snowing, ticks: 26, input: { _ in BinRun.Input(downHeld: true) })
+            picture("a bump, dawn", [(.bin, 30 - v * 30 / u)], sky: 3, almanac, ticks: 30)
+            picture("560 pt", [(.bin, 60), (.bag, 100)], sky: 0, almanac, width: 560)
+        }
+        .padding(10).background(Color.black)
+        Snapshot.write(sheet, to: url)
+    }
+
     static func strip(to url: URL) {
         let u = BinRun.Rules.U
         let v = BinRun.speed(at: 0)

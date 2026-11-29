@@ -463,6 +463,11 @@ struct GeneralSettingsView: View {
                     Text("Now and then he gives you a few things to say back, like in a game. Press 1, 2 or 3, or Esc.")
                 }
                 .onChange(of: settings.general.offerReplies) { if !settings.general.offerReplies { app.model.clearReplies() } }
+                Toggle(isOn: $settings.general.dressUp) {
+                    Text("Dress up for the season")
+                    Text("Decorations and a few lines for Christmas, Halloween and the like.")
+                }
+                .onChange(of: settings.general.dressUp) { app.model.dressUpChanged() }
                 Picker(selection: $settings.general.rummage) {
                     ForEach(RummageFrequency.allCases, id: \.self) { Text($0.label).tag($0) }
                 } label: {

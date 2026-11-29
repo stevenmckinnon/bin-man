@@ -240,7 +240,7 @@ struct DetailView: View {
     @Binding var confirmEmptyTrash: Bool
     // Chosen once, so the line doesn't change every time the view redraws.
     @State private var pickLine = Voice.pickABinBody
-    @State private var emptyLine = Voice.nothingToBin
+    @State private var emptyLine = Voice.nothingToBin()
 
     private var isMovedOut: Bool { model.selectedCategoryID == CleanupCategory.movedOutID }
     private var isProjects: Bool { model.selectedCategoryID == CleanupCategory.projectsID }
@@ -335,6 +335,7 @@ struct DetailView: View {
                     } description: {
                         Text(result.note ?? emptyLine)
                     }
+                    .onChange(of: model.almanac.occasion, initial: true) { emptyLine = Voice.nothingToBin(model.almanac.occasion) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("bin-empty-state")
                 } else if isProjects {

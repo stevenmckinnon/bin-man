@@ -146,8 +146,10 @@ struct MenuBarView: View {
 /// The status item: the crab, which also lends `openWindow`/`openSettings` to the app so
 /// notifications can open the window even when it's never been shown this session.
 struct MenuBarLabel: View {
+    @Environment(AppModel.self) private var app
+
     var body: some View {
-        Image(nsImage: CrabIcon.menuBar)
+        Image(nsImage: app.model.wearsHat ? CrabIcon.menuBarHat : CrabIcon.menuBar)
             .background(ActionBridge())
     }
 }

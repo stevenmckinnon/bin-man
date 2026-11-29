@@ -49,14 +49,15 @@ import Testing
             for t in Trophy.allCases { _ = Voice.trophyEarned(t) }
             for find in sampleFinds() { _ = Voice.rummage(find, binName: "Old downloads") }
             _ = Voice.scanStart; _ = Voice.binning; _ = Voice.thinking; _ = Voice.answered; _ = Voice.noSignal
-            _ = Voice.pokedTooMuch; _ = Voice.seagullEasterEgg; _ = Voice.seagullLeaves; _ = Voice.asleep; _ = Voice.wake
-            _ = Voice.takenBackIn; _ = Voice.kerbEmpty; _ = Voice.collecting; _ = Voice.collectionFailed
+            _ = Voice.pokedTooMuch; _ = Voice.seagullEasterEgg; _ = Voice.seagullLeaves; _ = Voice.asleep(); _ = Voice.wake
+            _ = Voice.takenBackIn; _ = Voice.kerbEmpty(); _ = Voice.collecting(); _ = Voice.collectionFailed
             _ = Voice.putBackNothing; _ = Voice.keepUndone; _ = Voice.emptyingSkip; _ = Voice.haulsEmpty; _ = Voice.shelfEmpty
             _ = Voice.rummagePutOut; _ = Voice.rummageNotNow; _ = Voice.binDaySkipped
-            _ = Voice.pickABinBody; _ = Voice.nothingToBin; _ = Voice.measuringBin
+            _ = Voice.pickABinBody; _ = Voice.nothingToBin(); _ = Voice.measuringBin
             for v in ["0.10.0", "1.0", "12.345.6789-beta.12+build.99999"] { _ = Voice.updateAvailable(v) }
             _ = Voice.updateWaitsForLorry
             for m in moments() { _ = Voice.greeting(m); _ = Voice.poke(m) }
+            christmasLines()
             // New situations and small talk.
             for id in DialogueTests.binIDs + ["unknown"] {
                 _ = Voice.binOpinion(id); _ = Voice.Talk.explain(binID: id); _ = Voice.Talk.tip(forBin: id)
@@ -89,6 +90,18 @@ import Testing
                          T.derivedDataSafe, T.derivedDataBig, T.vest, T.shell, T.vestSafety, T.twentyYears, T.twentyYearsChanged,
                          T.twentyYearsBored, T.headOffice, T.headOfficeSees, T.headOfficeSetup, T.weekQuiet, T.todoNoBinDay,
                          T.todoNothing] { _ = line }
+        }
+    }
+
+    /// The seasonal variants, and the usual ones they're mixed with.
+    static func christmasLines() {
+        _ = Voice.asleep(.christmas); _ = Voice.nothingToBin(.christmas); _ = Voice.kerbEmpty(.christmas)
+        _ = Voice.collecting(.christmas); _ = Voice.putBack(count: 2, .christmas); _ = Voice.hatOff
+        for id in DialogueTests.binIDs { _ = Voice.binOpinion(id, .christmas) }
+        let days: [Almanac.ChristmasDay?] = [nil, .eve, .day, .boxing, .after]
+        for day in days {
+            let moment = Moment(almanac: Almanac(season: .winter, occasion: .christmas, weather: .clear, christmasDay: day))
+            _ = Voice.greeting(moment); _ = Voice.poke(moment)
         }
     }
 
@@ -188,11 +201,11 @@ import Testing
     @Test func linesThatTalkHaveSeveralVariants() {
         // Anything he says often must have at least two ways of saying it.
         let often = Lines.capturing {
-            _ = Voice.scanStart; _ = Voice.thinking; _ = Voice.answered; _ = Voice.poke(); _ = Voice.wake; _ = Voice.asleep
+            _ = Voice.scanStart; _ = Voice.thinking; _ = Voice.answered; _ = Voice.poke(); _ = Voice.wake; _ = Voice.asleep()
             _ = Voice.putOut(count: 1, kerbBytes: 1); _ = Voice.putOut(count: 3, kerbBytes: 1); _ = Voice.takenBackIn
-            _ = Voice.collected(1, count: 1); _ = Voice.kerbEmpty; _ = Voice.greeting(); _ = Voice.scanDone(total: 9_000_000_000, safe: 6_000_000_000)
+            _ = Voice.collected(1, count: 1); _ = Voice.kerbEmpty(); _ = Voice.greeting(); _ = Voice.scanDone(total: 9_000_000_000, safe: 6_000_000_000)
             _ = Voice.haulsEmpty; _ = Voice.rummagePutOut; _ = Voice.proposalArrived(count: 3)
-            _ = Voice.nothingToBin; _ = Voice.collecting; _ = Voice.fancyAChat; _ = Voice.replyDismissed; _ = Voice.replySnoozed
+            _ = Voice.nothingToBin(); _ = Voice.collecting(); _ = Voice.fancyAChat; _ = Voice.replyDismissed; _ = Voice.replySnoozed
             _ = Voice.replyStale; _ = Voice.collected(20_000_000_000, count: 9)
             for id in DialogueTests.binIDs { _ = Voice.binOpinion(id) }
             _ = Voice.ancientFile("x", year: 2001); _ = Voice.enormousFile("x", bytes: 1)
@@ -301,7 +314,8 @@ import Testing
     @Test func occasions() {
         #expect(Almanac.occasion(for: day(2026, 12, 1), calendar: cal) == .christmas)
         #expect(Almanac.occasion(for: day(2026, 12, 25), calendar: cal) == .christmas)
-        #expect(Almanac.occasion(for: day(2026, 12, 27), calendar: cal) == nil)
+        #expect(Almanac.occasion(for: day(2026, 12, 27), calendar: cal) == .christmas)
+        #expect(Almanac.occasion(for: day(2026, 12, 28), calendar: cal) == nil)
         #expect(Almanac.occasion(for: day(2026, 12, 31), calendar: cal) == .newYear)
         #expect(Almanac.occasion(for: day(2027, 1, 1), calendar: cal) == .newYear)
         #expect(Almanac.occasion(for: day(2026, 1, 2), calendar: cal) == nil)
@@ -346,6 +360,178 @@ import Testing
         #expect(!seen[.autumn]!.contains(.snow) && !seen[.spring]!.contains(.snow))
         // Most days are plain, so the extras stay a treat.
         #expect(Double(clear) / Double(total) > 0.3)
+    }
+}
+
+// MARK: - Christmas
+
+@Suite struct ChristmasTests {
+    func calendar(_ zone: String, _ identifier: Calendar.Identifier = .gregorian) -> Calendar {
+        var c = Calendar(identifier: identifier)
+        c.timeZone = TimeZone(identifier: zone)!
+        return c
+    }
+
+    func at(_ cal: Calendar, _ y: Int, _ m: Int, _ d: Int, _ h: Int = 12, _ min: Int = 0, _ s: Int = 0) -> Date {
+        var g = Calendar(identifier: .gregorian)
+        g.timeZone = cal.timeZone
+        return g.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min, second: s))!
+    }
+
+    @Test func fromThe29thOfNovemberToThe27thOfDecember() {
+        let cal = calendar("Europe/London")
+        for year in [2024, 2025, 2026, 2027, 2028, 2100] {
+            #expect(Almanac.occasion(for: at(cal, year, 11, 28), calendar: cal) == nil)
+            #expect(Almanac.occasion(for: at(cal, year, 11, 29), calendar: cal) == .christmas)
+            #expect(Almanac.occasion(for: at(cal, year, 12, 27), calendar: cal) == .christmas)
+            #expect(Almanac.occasion(for: at(cal, year, 12, 28), calendar: cal) == nil)
+            // 29 days, and nothing else falls in them.
+            let days = (0..<365).filter { Almanac.occasion(for: cal.date(byAdding: .day, value: $0, to: at(cal, year, 1, 1))!, calendar: cal) == .christmas }
+            #expect(days.count == 29)
+            #expect(days.last! - days.first! == 28)
+        }
+    }
+
+    @Test func itTurnsOverAtMidnightWhereYouAre() {
+        for zone in ["Europe/London", "Pacific/Auckland", "America/Los_Angeles", "Asia/Kolkata", "Pacific/Kiritimati"] {
+            let cal = calendar(zone)
+            #expect(Almanac.occasion(for: at(cal, 2026, 11, 28, 23, 59, 59), calendar: cal) == nil)
+            #expect(Almanac.occasion(for: at(cal, 2026, 11, 29, 0, 0, 0), calendar: cal) == .christmas)
+            #expect(Almanac.occasion(for: at(cal, 2026, 12, 27, 23, 59, 59), calendar: cal) == .christmas)
+            #expect(Almanac.occasion(for: at(cal, 2026, 12, 28, 0, 0, 0), calendar: cal) == nil)
+        }
+        // The same instant: already the 29th in Auckland, still the 28th in Los Angeles.
+        let auckland = calendar("Pacific/Auckland"), la = calendar("America/Los_Angeles")
+        let instant = at(auckland, 2026, 11, 29, 8)
+        #expect(Almanac.occasion(for: instant, calendar: auckland) == .christmas)
+        #expect(Almanac.occasion(for: instant, calendar: la) == nil)
+    }
+
+    @Test func the25thIsThe25thWhateverCalendarTheMacKeeps() {
+        for identifier in [Calendar.Identifier.buddhist, .hebrew, .islamicUmmAlQura, .japanese, .persian] {
+            let cal = calendar("Europe/London", identifier)
+            #expect(Almanac.occasion(for: at(cal, 2026, 12, 25), calendar: cal) == .christmas)
+            #expect(Almanac.christmasDay(for: at(cal, 2026, 12, 25), calendar: cal) == .day)
+            #expect(Almanac.occasion(for: at(cal, 2026, 4, 5), calendar: cal) == .easter)
+            #expect(Almanac.season(for: at(cal, 2026, 7, 1), calendar: cal) == .summer)
+        }
+    }
+
+    @Test func snowLiesUpNorthAndFallsNowAndThen() {
+        let cal = calendar("Europe/London")
+        var falling = 0, total = 0
+        for year in 2024..<2054 {
+            for offset in 0..<29 {
+                let date = cal.date(byAdding: .day, value: offset, to: at(cal, year, 11, 29))!
+                let a = Almanac(date: date, calendar: cal, southern: false)
+                #expect(a.isChristmas && a.snowLies && a.season == .winter)
+                #expect([.snow, .frost, .clear].contains(a.weather)) // never rain or leaves on it
+                if a.christmasDay == .eve || a.christmasDay == .day {
+                    #expect(a.weather == .snow)
+                } else {
+                    total += 1
+                    if a.weather == .snow { falling += 1 }
+                }
+            }
+        }
+        #expect((0.25...0.42).contains(Double(falling) / Double(total)))
+    }
+
+    @Test func downSouthItIsSummer() {
+        let cal = calendar("Australia/Sydney")
+        for offset in 0..<29 {
+            let a = Almanac(date: cal.date(byAdding: .day, value: offset, to: at(cal, 2026, 11, 29))!, calendar: cal, southern: true)
+            #expect(a.isChristmas)
+            #expect(!a.snowLies && a.weather != .snow && a.weather != .frost)
+            #expect(a.season == (offset < 2 ? .spring : .summer))
+        }
+        #expect(Almanac(date: at(cal, 2026, 12, 25), calendar: cal, southern: true).christmasDay == .day)
+    }
+
+    @Test func switchedOffThereAreNoOccasionsAtAll() {
+        let cal = calendar("Europe/London")
+        for offset in 0..<365 {
+            let date = cal.date(byAdding: .day, value: offset, to: at(cal, 2026, 1, 1))!
+            let off = Almanac(date: date, calendar: cal, southern: false, dressUp: false)
+            #expect(off.occasion == nil && off.christmasDay == nil && !off.isChristmas && !off.snowLies)
+            // The ordinary season and weather, as if the occasion weren't there.
+            let season = Almanac.season(for: date, calendar: cal)
+            #expect(off.season == season && off.weather == Almanac.weather(for: date, season: season, calendar: cal))
+        }
+        // And none of the lines.
+        let off = Moment(date: at(cal, 2026, 12, 25), calendar: cal,
+                         almanac: Almanac(date: at(cal, 2026, 12, 25), calendar: cal, southern: false, dressUp: false))
+        let said = Lines.capturing { _ = Voice.greeting(off); _ = Voice.poke(off); _ = Voice.asleep(nil) }.flatMap(\.options)
+        #expect(Set(said).isDisjoint(with: Set(Self.seasonal())))
+    }
+
+    static func seasonal() -> [String] {
+        let c = Voice.Christmas.self
+        var all: [String] = c.greetings + c.day
+        for day in [Almanac.ChristmasDay.eve, .boxing, .after] { all += c.greetings(for: day) }
+        for id in DialogueTests.binIDs { all += c.lid(id) }
+        all += c.collecting
+        all += c.putBack
+        all += c.asleep
+        all += c.poke
+        all += c.empty
+        all += c.kerb
+        return all
+    }
+
+    @Test func thirtyOddLinesAndNoneOfThemTwice() {
+        let all = Self.seasonal()
+        #expect(all.count == Set(all).count)
+        #expect(all.count - 3 == 30) // three were there before 0.14.1
+        // Never on the bins where the line says to be careful.
+        for id in ["backups", "bigfiles", "trash", CleanupCategory.movedOutID] { #expect(Voice.Christmas.lid(id).isEmpty) }
+        // Lids that say it's safe still say so.
+        for id in ["caches", "logs", "xcode"] { #expect(Voice.Christmas.lid(id).allSatisfy { $0.contains("Safe to bin") }) }
+    }
+
+    @Test func aboutOneInThreeIsSeasonal() {
+        let memory = LineMemory()
+        let hits = (0..<6000).count { _ in memory.chance(1.0 / 3) }
+        #expect((1700...2300).contains(hits))
+        // Through the real thing: the shared memory's dice, so only that both kinds turn up.
+        let seasonal = Set(Voice.Christmas.asleep)
+        let said = (0..<300).map { _ in Voice.asleep(.christmas) }
+        let festive = said.count { seasonal.contains($0) }
+        #expect((50...160).contains(festive))
+        #expect((0..<50).allSatisfy { _ in !seasonal.contains(Voice.asleep()) })
+    }
+
+    @Test func christmasDayHasItsOwnGreetingEvenOnBinDay() {
+        let a = Almanac(season: .winter, occasion: .christmas, weather: .snow, christmasDay: .day)
+        for m in [Moment(almanac: a), Moment(daysAway: 40, almanac: a), Moment(binDayToday: true, almanac: a)] {
+            #expect(Voice.greeting(m).hasPrefix("Merry Christmas"))
+        }
+        #expect(!Voice.greeting(Moment(firstVisit: true, almanac: a)).hasPrefix("Merry"))
+    }
+
+    @Test func warningsAndNumbersAreTheSameAllYear() {
+        // Nothing that carries an outcome, a size or a refusal takes an occasion, so it can't change.
+        let said = Lines.capturing {
+            _ = Voice.collected(1, count: 1); _ = Voice.collectionFailed; _ = Voice.putOut(count: 2, kerbBytes: 5)
+            _ = Voice.emptyingSkip; _ = Voice.skipEmptied(9); _ = Voice.binOpinion("trash", .christmas); _ = Voice.binOpinion("backups", .christmas)
+        }.flatMap(\.options)
+        #expect(Set(said).isDisjoint(with: Set(Self.seasonal())))
+    }
+
+    @Test func theSettingIsOnUnlessSwitchedOffAndSurvivesOldFiles() throws {
+        let old = #"{"soundsOn":true,"offerReplies":false}"#.data(using: .utf8)!
+        #expect(try JSONDecoder().decode(GeneralSettings.self, from: old).dressUp)
+        let odd = #"{"soundsOn":true,"dressUp":"maybe"}"#.data(using: .utf8)!
+        #expect(try JSONDecoder().decode(GeneralSettings.self, from: odd).dressUp)
+        let off = GeneralSettings(dressUp: false)
+        #expect(try JSONDecoder().decode(GeneralSettings.self, from: JSONEncoder().encode(off)) == off)
+    }
+
+    @Test func theChatSaysWhatIsSent() {
+        // What PRIVACY.md lists: what you type, the opening note, and names, sizes and dates.
+        for part in ["What you type", "short summary", "names, sizes and dates", "go to Claude", "Never what's inside your files"] {
+            #expect(Voice.chatEmptyBody.contains(part))
+        }
     }
 }
 

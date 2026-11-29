@@ -32,6 +32,9 @@ struct StreetView: View {
             let replies = model.offersReplies && model.find == nil && !gameUp ? model.replies : []
             let anchor = plan.isEmpty ? nil : Int(walk.to.rounded())
 
+            // Read here, so a still street (Reduce Motion) redraws at midnight too.
+            let _ = model.almanac
+
             VStack(spacing: 0) {
                 // Drawn by a plain view on its own clock: a SwiftUI redraw here would make the
                 // whole window lay out again, every frame.
@@ -515,7 +518,10 @@ struct StreetScene {
 
         let lorryState = lorryElapsed.flatMap { frozen ? nil : lorryRoute.state(at: $0) }
         if life { drawCat(px) }
-        for (index, bin) in bins.enumerated() { drawBin(bin, x: layout.binX(index), px) }
+        for (index, bin) in bins.enumerated() {
+            drawBin(bin, x: layout.binX(index), px)
+            if almanac.isChristmas { drawBinTrim(index, bin, px) }
+        }
         drawFrost(px)
         drawOccasionProps(px)
         drawKerbBags(lorryState, px)
@@ -526,6 +532,8 @@ struct StreetScene {
         crab.fixedX = true
         crab.outlined = true
         crab.facing = -crabSide
+        // The gull on his head has the hat, not him.
+        if almanac.isChristmas, !seagullOnHead { crab.hat = .tall }
         // He holds the bin while you look inside, unless he's busy with something else.
         if crabSide != 0, [.idle, .glancing, .worried].contains(crabMood) { crab.reach = -crabSide }
         crab.draw(on: surface, cell: cell * StreetLayout.crabScale, origin: CGPoint(x: Double(crabX) * cell, y: Double(layout.crabY) * cell))
@@ -557,16 +565,23 @@ struct StreetScene {
         drawSky(px)
         drawFireworks(px)
         drawSkyline(px)
+        drawSleigh(px)
         // Evening over the wall, pavement and road: blended into their colours rather than laid on
         // top as a see-through sheet, which costs Core Graphics far more (milliseconds a frame).
         guard let dim else {
             drawGround(px)
+            if almanac.snowLies { drawLyingSnow(px) { $0 } }
             drawWallDecorations(px)
+            drawFairyLights(px) { $0 }
             return
         }
         let dimmed: Px = { x, y, w, h, c in px(x, y, w, h, Self.blend(dim, over: c)) }
         drawGround(dimmed)
+        // The small repeated things get their evening colour once, not block by block.
+        let evening: (Color) -> Color = { Self.blend(dim, over: $0) }
+        if almanac.snowLies { drawLyingSnow(px, evening) }
         drawWallDecorations(dimmed)
+        drawFairyLights(px, evening)
     }
 
     /// `top` (translucent) composited over `base`, as one colour. Remembered, since the same few
@@ -636,8 +651,14 @@ struct StreetScene {
         let ox = layout.cols - 22, oy = 3
         let orb = Color(hex: phase == .night ? 0xF3F1DC : (phase == .dusk ? 0xFFC46B : 0xFFE36B))
         if !(phase == .day && almanac.weather == .rain) {
-            px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb)
-            if phase == .night { px(ox + 3, oy + 1, 1, 1, Color(hex: 0xCFCDB6)); px(ox + 1, oy + 3, 2, 1, Color(hex: 0xCFCDB6)) }
+            if bigMoon {
+                // A proper moon for Christmas Eve.
+                px(ox + 2, oy - 1, 6, 10, orb); px(ox + 1, oy, 8, 8, orb); px(ox, oy + 1, 10, 6, orb)
+                px(ox + 6, oy + 1, 2, 1, Color(hex: 0xDFDDC6)); px(ox + 2, oy + 6, 2, 1, Color(hex: 0xDFDDC6))
+            } else {
+                px(ox + 1, oy, 4, 6, orb); px(ox, oy + 1, 6, 4, orb)
+            }
+            if !bigMoon, phase == .night { px(ox + 3, oy + 1, 1, 1, Color(hex: 0xCFCDB6)); px(ox + 1, oy + 3, 2, 1, Color(hex: 0xCFCDB6)) }
         }
 
         if phase == .day || phase == .dawn {
@@ -663,6 +684,12 @@ struct StreetScene {
         case .dusk: (0x5F4580, 0x4F376E, 0x735893)
         case .night: (0x1B2452, 0x151C44, 0x263066)
         }
+        let snowTone: UInt32 = switch phase {
+        case .day: 0xE6EFF5
+        case .dawn: 0xF9E9DE
+        case .dusk: 0x9A86B4
+        case .night: 0x46528A
+        }
         // Minutes into the evening, for the windows coming on.
         let evening = phase == .dusk ? (hour - 17) * 60 + minute : phase == .night ? 999 : -1
         let base = layout.wallTop
@@ -677,8 +704,14 @@ struct StreetScene {
             px(x, top, width, height, Color(hex: wall))
             for step in 0..<4 { px(x + step * 2 - 1, top - 1 - step, width + 2 - step * 4, 1, Color(hex: roof)) }
             px(x + 15, top - 6, 2, 3, Color(hex: roof))
-            if almanac.weather == .snow {
-                px(x - 1, top - 1, width + 2, 1, Color(hex: 0xF4F7FA).opacity(0.9))
+            if snowy {
+                // On the slates: each step of the roof, and the ridge, in the houses' own quiet light.
+                let snow = Color(hex: snowTone)
+                for step in 0..<3 {
+                    px(x + step * 2 - 1, top - 1 - step, 2, 1, snow); px(x + width - 1 - step * 2, top - 1 - step, 2, 1, snow)
+                }
+                px(x + 5, top - 4, width - 10, 1, snow)
+                px(x + 15, top - 7, 2, 1, snow) // and the chimney
             }
             for (slot, wx) in [4, 14].enumerated() {
                 let id = index * 2 + slot
@@ -719,7 +752,7 @@ struct StreetScene {
         px(0, kerb, layout.cols, layout.rows - kerb + 1, Color(hex: almanac.weather == .rain ? 0x40434C : 0x4A4D56))
         var x = 2 - sx % 14
         while x < layout.cols { px(x, kerb + 5, 6, 1, Color(hex: 0x6A6E78)); x += 14 }
-        if almanac.weather == .snow {
+        if snowy {
             px(0, wall, layout.cols, 1, Color(hex: 0xFAFCFF))
             px(0, pave, layout.cols, 2, Color(hex: 0xEEF2F6))
             px(0, kerb - 1, layout.cols, 1, Color(hex: 0xE4E9EE))
@@ -741,7 +774,7 @@ struct StreetScene {
             px(x, top, 1, layout.paveTop - top + 1, pole)
             px(x - 1, top - 1, 3, 1, pole)
             px(x - 1, top, 3, 1, Color(hex: dark ? 0xFFE9A0 : 0xE6E9EC))
-            if almanac.weather == .snow { px(x - 1, top - 2, 3, 1, Color(hex: 0xFAFCFF)) }
+            if snowy { px(x - 1, top - 2, 3, 1, Color(hex: 0xFAFCFF)) }
             if dark {
                 let c = layout.cell
                 ctx.glow(CGRect(x: (Double(x) - 11) * c, y: (Double(top) - 10) * c, width: 23 * c, height: 23 * c),
@@ -836,7 +869,7 @@ struct StreetScene {
             px(x, y + 4 - lift, 12, 1, Color(hex: lid))
             px(x + 1, y + 3 - lift, 10, 1, Color(hex: lid))
             px(x + 5, y + 2 - lift, 2, 1, Color(hex: shade)) // handle
-            if almanac.weather == .snow { px(x + 1, y + 2 - lift, 10, 1, Color(hex: 0xFAFCFF)) }
+            if snowy { px(x + 1, y + 2 - lift, 10, 1, Color(hex: 0xFAFCFF)) }
         }
     }
 
@@ -874,7 +907,7 @@ struct StreetScene {
                     guard local < 1 else { continue }
                     let bx = fromX + (toX - fromX) * local
                     let by = fromY + (toY - fromY) * local - sin(.pi * local) * 9
-                    drawBag(x: Int(bx.rounded()), bottom: Int(by.rounded()), px)
+                    drawBag(x: Int(bx.rounded()), bottom: Int(by.rounded()), wrap: wrap(x, spot), px)
                 }
             } else {
                 drawBags(bags, x: x, spots: allSpots, px) // collected; anything put out since stays
@@ -927,19 +960,37 @@ struct StreetScene {
         // Two side by side, the third on top: 1 bag for a little, 3 for a lot.
         px(x, ground + 1, count > 1 ? 12 : 6, 1, .black.opacity(0.2)) // shadow on the kerb
         for spot in spots.prefix(count) {
-            drawBag(x: x + spot.dx, bottom: ground + spot.dy, px)
+            drawBag(x: x + spot.dx, bottom: ground + spot.dy, wrap: wrap(x, spot), px)
         }
     }
 
-    private func drawBag(x: Int, bottom: Int, _ px: Px) {
-        let bag = Color(hex: 0x24252B), sheen = Color(hex: 0x50535F), tie = Color(hex: 0xF2C14E)
+    /// At Christmas the odd bag (the same one all day, and all the way into the lorry) is in
+    /// wrapping paper. Still a bag: same shape, same knot.
+    private func wrap(_ x: Int, _ spot: (dx: Int, dy: Int)) -> Int? {
+        guard almanac.isChristmas else { return nil }
+        let n = bins.indices.first { layout.binX($0) == x } ?? bins.count
+        let roll = (n * 5 + spot.dx / 3 - spot.dy * 2) % 7
+        return roll < 2 ? roll : nil
+    }
+
+    private func drawBag(x: Int, bottom: Int, wrap: Int?, _ px: Px) {
+        var bag = Color(hex: 0x24252B), sheen = Color(hex: 0x50535F), tie = Color(hex: 0xF2C14E)
         let top = bottom - 6
+        if let wrap {
+            bag = Color(hex: wrap == 0 ? 0xA9202F : 0x1F6B43)
+            sheen = Color(hex: wrap == 0 ? 0xD0505C : 0x4A9A6E)
+            tie = Color(hex: wrap == 0 ? 0xF2C14E : 0xE5485A)
+        }
         px(x + 1, top, 1, 1, bag); px(x + 4, top, 1, 1, bag)     // the knotted ears
         px(x + 2, top + 1, 2, 1, tie)                              // drawstring
         px(x + 1, top + 2, 4, 1, bag)
         px(x, top + 3, 6, 3, bag)                                  // full belly
         px(x + 1, top + 6, 4, 1, bag)                              // sits flat on the pavement
         px(x + 1, top + 3, 1, 2, sheen)                            // light catching the plastic
+        if wrap != nil {
+            px(x + 3, top + 2, 1, 5, tie)                          // ribbon down the front
+            px(x + 1, top, 1, 1, tie); px(x + 4, top, 1, 1, tie)   // and a bow for a knot
+        }
     }
 
     // MARK: Lorry
@@ -973,6 +1024,14 @@ struct StreetScene {
         px(x + 43, top + 13, 1, 1, Color(hex: 0xFFE36B))
         px(x + 34, top + 3, 2, 2, Color(hex: f8 % 2 == 0 ? 0xFFB02E : 0x9A6A1C)) // beacon
         px(x, top + 16, 44, 1, dark)
+        if almanac.isChristmas {
+            // Antlers on the cab, and a red nose where the headlamp was.
+            let antler = Color(hex: 0x7A4E25)
+            for ax in [x + 38, x + 42] {
+                px(ax, top + 1, 1, 4, antler); px(ax - 1, top + 2, 1, 1, antler); px(ax + 1, top + 1, 1, 1, antler); px(ax - 2, top + 1, 1, 1, antler)
+            }
+            px(x + 43, top + 11, 3, 3, Color(hex: 0xE02B36)); px(x + 44, top + 11, 1, 1, Color(hex: 0xFF8A8A))
+        }
         // Wheels.
         for wx in [x + 4, x + 11, x + 35] {
             px(wx + 1, top + 15, 3, 1, dark); px(wx, top + 16, 5, 3, dark); px(wx + 1, top + 19, 3, 1, dark)
@@ -1052,6 +1111,11 @@ struct StreetScene {
             px(x + 1, y, 2, 2, white); px(x + 3, y + (peck ? 2 : 1), 1, 1, beak)
             px(x, y + 2, 4, 2, white); px(x - 1, y + 2, 2, 2, grey)
             px(x + 1, y + 4, 1, 1, beak); px(x + 2, y + 4, 1, 1, beak)
+            if almanac.isChristmas {
+                // Somebody's mince pie.
+                let py = y + (peck ? 2 : 1)
+                px(x + 4, py, 3, 1, Color(hex: 0xE3B261)); px(x + 4, py + 1, 3, 1, Color(hex: 0xB97A35))
+            }
         }
     }
 
@@ -1063,6 +1127,12 @@ struct StreetScene {
         px(x + 3 + shuffle, y - 3, 3, 3, white); px(x + 5 + shuffle, y - 2, 1, 1, ink); px(x + 6 + shuffle, y - 1, 2, 1, beak)
         px(x, y, 7, 3, white); px(x - 1, y, 4, 2, grey); px(x - 2, y + 1, 2, 1, grey)
         px(x + 2, y + 3, 1, 1, beak); px(x + 4, y + 3, 1, 1, beak)
+        if almanac.isChristmas {
+            // He's had the hat, too.
+            let hx = x + 3 + shuffle, red = Color(hex: 0xCC212B), fur = Color(hex: 0xD6DCE4)
+            px(hx - 1, y - 4, 5, 1, fur)
+            px(hx - 1, y - 5, 4, 1, red); px(hx, y - 6, 3, 1, red); px(hx + 1, y - 7, 3, 1, red); px(hx + 4, y - 7, 1, 2, fur)
+        }
     }
 
     /// Now and then: the milk float hums by, or a cyclist. Behind him, on the far side of the road.
@@ -1139,7 +1209,8 @@ struct StreetScene {
 
     /// Frost glitters on the wall top and the lids.
     private func drawFrost(_ px: Px) {
-        guard almanac.weather == .frost else { return }
+        // (Under the snow, at Christmas.)
+        guard almanac.weather == .frost, !almanac.snowLies else { return }
         let ice = Color(hex: 0xEAF4FF)
         var x = 0
         while x < layout.cols { px(x, layout.wallTop, 1, 1, ice); x += 3 }
@@ -1152,24 +1223,6 @@ struct StreetScene {
     /// Decorations on the garden wall for the obvious days.
     private func drawWallDecorations(_ px: Px) {
         switch almanac.occasion {
-        case .christmas?:
-            // Fairy lights strung along the top of the wall, sagging between hooks.
-            let wire = Color(hex: 0x2E3A2E)
-            let sag = [0, 1, 2, 2, 1, 0]
-            let bulbs: [UInt32] = [0xFF4D4D, 0x5BD45B, 0xFFD34D, 0x4DA6FF]
-            let sx = Int(max(0, scroll))
-            for x in 0..<layout.cols {
-                let wx = x + sx
-                let y = layout.wallTop + 1 + sag[wx % 6]
-                px(x, y, 1, 1, wire)
-                if wx % 6 == 3 {
-                    let n = wx / 6
-                    let on = frozen || (Int(t * 1.5) + n) % 4 != 0
-                    let c = Color(hex: bulbs[n % bulbs.count])
-                    px(x, y + 1, 1, 2, on ? c : c.opacity(0.35))
-                    if on, dark { px(x - 1, y + 1, 3, 2, c.opacity(0.3)) } // a little halo after dark
-                }
-            }
         case .newYear?, .midsummer?:
             drawBunting(px)
         case .valentines?:
@@ -1183,6 +1236,101 @@ struct StreetScene {
             break
         }
     }
+
+    /// Snow on things: falling, or lying at Christmas.
+    private var snowy: Bool { almanac.weather == .snow || almanac.snowLies }
+
+    /// A drift along the foot of the wall and the kerb, and a cap on the wall that isn't quite
+    /// level. The middle of the pavement and the road are trodden and gritted: bins, bags and him
+    /// stand on the same greys as ever.
+    private func drawLyingSnow(_ px: Px, _ lit: (Color) -> Color) {
+        let sx = Int(max(0, scroll))
+        let wall = layout.wallTop, pave = layout.paveTop, kerb = layout.kerbRow
+        let cap = lit(Color(hex: 0xFAFCFF)), drift = lit(Color(hex: 0xEEF2F6)), edge = lit(Color(hex: 0xDCE3EA))
+        // One 26-cell pattern, repeated: a few lumps on the wall, scallops on the pavement.
+        var x = -(sx % 26)
+        while x < layout.cols {
+            px(x + 2, wall - 1, 9, 1, cap); px(x + 17, wall - 1, 6, 1, cap)
+            px(x + 4, wall + 1, 3, 1, cap); px(x + 19, wall + 1, 2, 1, cap)
+            px(x, pave + 2, 8, 1, drift); px(x + 13, pave + 2, 5, 1, drift); px(x + 2, pave + 3, 3, 1, edge)
+            px(x + 5, kerb - 2, 7, 1, drift); px(x + 20, kerb - 2, 4, 1, edge)
+            px(x + 9, kerb, 5, 1, edge)
+            x += 26
+        }
+    }
+
+    /// Fairy lights strung along the top of the wall, sagging between hooks. The colours
+    /// step along now and then; nothing ever goes dark, and with Reduce Motion nothing changes.
+    private func drawFairyLights(_ px: Px, _ lit: (Color) -> Color) {
+        guard almanac.isChristmas else { return }
+        let wire = lit(Color(hex: 0x2E3A2E)), wall = lit(Color(hex: 0xE2DACB))
+        // The bulbs light themselves: evening falls on the wire, not on them. Their little halos
+        // are mixed into the wall's colour up front (see-through fills are dear).
+        let halos: [Color] = dark ? Self.bulbHalos.map { Self.blend($0, over: wall) } : []
+        let sx = Int(max(0, scroll)), y = layout.wallTop + 1
+        var x = -(sx % 6), n = sx / 6
+        // The colours move along one bulb every two and a half seconds.
+        let turn: Int = frozen ? 0 : Int(t * 0.4)
+        while x < layout.cols {
+            px(x - 1, y, 2, 1, wire); px(x + 1, y + 1, 1, 1, wire); px(x + 2, y + 2, 2, 1, wire); px(x + 4, y + 1, 1, 1, wire)
+            let c = (n + turn) % Self.bulbs.count
+            if dark { px(x + 2, y + 3, 1, 2, halos[c]); px(x + 4, y + 3, 1, 2, halos[c]) } // a little halo after dark
+            px(x + 3, y + 3, 1, 2, Self.bulbs[c])
+            x += 6
+            n += 1
+        }
+    }
+
+    private static let bulbs: [Color] = [Color(hex: 0xFF4D4D), Color(hex: 0x5BD45B), Color(hex: 0xFFD34D), Color(hex: 0x4DA6FF)]
+    private static let bulbHalos: [Color] = bulbs.map { $0.opacity(0.3) }
+
+    /// A bow on the odd bin and tinsel on another; the rest are left alone, and never on the lid
+    /// (its colour says what's in it).
+    private func drawBinTrim(_ index: Int, _ bin: StreetScene.Bin, _ px: Px) {
+        let x = layout.binX(index), y = layout.binY
+        switch index % 3 {
+        case 0:
+            let ribbon = Color(hex: bin.safety == .caution ? 0xF2C14E : 0xC62D3A)
+            let knot = Color(hex: bin.safety == .caution ? 0xC9962B : 0x8E1C28)
+            px(x + 3, y + 8, 2, 2, ribbon); px(x + 6, y + 8, 2, 2, ribbon); px(x + 5, y + 8, 1, 2, knot)
+            px(x + 4, y + 10, 1, 2, ribbon); px(x + 6, y + 10, 1, 2, ribbon)
+        case 1:
+            let tinsel = Color(hex: 0xE8EDF2), glint = Color(hex: 0xF7DE7A)
+            px(x + 1, y + 6, 2, 1, tinsel); px(x + 3, y + 7, 1, 1, glint); px(x + 4, y + 7, 4, 1, tinsel)
+            px(x + 5, y + 8, 2, 1, glint); px(x + 8, y + 7, 1, 1, glint); px(x + 9, y + 6, 2, 1, tinsel)
+        default:
+            break
+        }
+    }
+
+    /// Christmas Eve, after dark, every so often: something crosses the moon. A shape against it,
+    /// and barely there against the sky.
+    private func drawSleigh(_ px: Px) {
+        guard almanac.christmasDay == .eve, phase == .night, life,
+              let (p, _) = happening(every: 173, for: 13, offset: 20) else { return }
+        let moon = (x: layout.cols - 22, y: 3)
+        let x = Int(p * Double(layout.cols + 30)) - 18
+        // A shallow climb, level with the middle of the moon as it gets there.
+        let y = moon.y + (moon.x - x) / 70
+        let shape = Color(hex: 0x0B1030), faint = Color(hex: 0x4A568F)
+        func at(_ dx: Int, _ dy: Int, _ w: Int, _ h: Int = 1) {
+            for i in 0..<w {
+                let col = x + dx + i
+                let overMoon = (moon.x..<moon.x + 10).contains(col) && (moon.y - 1..<moon.y + 9).contains(y + dy)
+                px(col, y + dy, 1, h, overMoon ? shape : faint)
+            }
+        }
+        // The sleigh, whoever's in it, the runner…
+        at(0, 1, 1, 2); at(1, 2, 4); at(2, 0, 1, 2); at(1, 1, 1); at(0, 4, 6); at(1, 3, 1); at(4, 3, 1)
+        // …the reins, and one of the team, nose up.
+        at(5, 2, 2)
+        let leg = f8 / 2 % 2
+        at(7, 2, 3); at(10, 1, 2); at(10, 0, 1); at(11, -1, 1); at(9, -1, 1)
+        at(7 + leg, 3, 1); at(10 - leg, 3, 1)
+    }
+
+    /// Christmas Eve's moon, bigger than usual.
+    private var bigMoon: Bool { almanac.christmasDay == .eve && phase == .night }
 
     private func drawBunting(_ px: Px) {
         let colours: [UInt32] = [0xE84A4A, 0xF2F2F2, 0x3A6FD8, 0xF2C14E, 0x3BA55C]

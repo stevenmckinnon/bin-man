@@ -10,7 +10,7 @@ struct KerbBar: View {
     @State private var showHauls = false
     @State private var showShelf = false
     /// Chosen once, so the line doesn't change every time the bar redraws.
-    @State private var emptyLine = Voice.kerbEmpty
+    @State private var emptyLine = Voice.kerbEmpty()
 
     var body: some View {
         let kerb = model.kerb.kerb
@@ -57,7 +57,9 @@ struct KerbBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
-        .onChange(of: kerb.isEmpty) { emptyLine = Voice.kerbEmpty }
+        .onChange(of: kerb.isEmpty) { emptyLine = Voice.kerbEmpty(model.almanac.occasion) }
+        // Its first line, and a fresh one when the decorations go up or come down.
+        .onChange(of: model.almanac.occasion, initial: true) { emptyLine = Voice.kerbEmpty(model.almanac.occasion) }
         .onChange(of: model.route) {
             // A notification asked for this. The review only exists when something's out.
             switch model.route {
@@ -177,7 +179,7 @@ private struct NextCollection: View {
 /// Everything on the kerb, grouped by bin, each removable.
 struct KerbReview: View {
     @Environment(BinManModel.self) private var model
-    @State private var emptyLine = Voice.kerbEmpty
+    @State private var emptyLine = Voice.kerbEmpty()
 
     var body: some View {
         let kerb = model.kerb.kerb

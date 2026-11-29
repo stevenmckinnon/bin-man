@@ -2,6 +2,16 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.14.1 (unreleased)
+
+- New: **Christmas on the street**, 29 November to 27 December (by your own clock, changing over at midnight). He wears a Santa hat everywhere he's drawn, menu bar included (not on the app icon); fairy lights on the wall, snow lying on the roofs, wall, lamps and lids, bows and tinsel on some bins, the odd bag in wrapping paper, antlers on the lorry. It snows on about a third of days, and on the 24th and 25th. Below the equator there's everything but the snow. Bin Run is dressed the same way and plays exactly as before.
+- New: 30 lines to go with it, mixed in about a third of the time. Lines that say what happened, how much, or ask you something are the same as ever.
+- New: **Settings › General › "Dress up for the season"** (on by default). Off, all decorations and lines for every occasion go at once: Christmas, Halloween and the rest.
+- Changed: the fairy lights step through their colours slowly instead of blinking.
+- Changed: occasions and seasons now go by the ordinary date even if your Mac uses another calendar (Buddhist, Hebrew, Islamic…).
+- Fixed: the chat's empty screen said only names, sizes and dates leave your Mac. As PRIVACY.md says, what you type and a short summary go to Claude too, so it now says so. What's sent hasn't changed.
+- For developers: `--render-christmas`, `--bench-street`, `--almanac` takes a date, and `scripts/ui-smoke.sh --almanac`.
+
 ## 0.14.0 (2026-11-29)
 
 - New: **the weigh-in**, "What's eating my disk?" without Claude. He weighs your home folder and shows the biggest lumps first, with pixel bars; click one to look inside. Open it from the free-space gauge, the toolbar, View › Weigh-In (⌘D), his replies, or the chat pane when Claude isn't connected. It says what the disk says is used, what he found and the rest, without guessing at a breakdown. Nothing is suggested, and nothing is saved: results last until you quit.

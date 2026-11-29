@@ -283,6 +283,7 @@ struct BinRunScene {
         var crab = PixelCrab(t: t, mood: .idle, frozen: reduceMotion && crashAgo == nil)
         crab.fixedX = true
         crab.outlined = true
+        if almanac.isChristmas { crab.hat = .tall }
         var x = Double(crabLeft), lift = height / Self.u
         if let crashAgo {
             // Knocked back and over, a little hop, then flat on his back.
