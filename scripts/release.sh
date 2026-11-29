@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Releases Bin Man: one command from a clean main branch to a published, self-updating version.
+# Releases Bin Man: one command from a clean main branch to a published, self-updating version, with
+# the Homebrew tap and the website brought up to date.
 #
 #   scripts/release.sh <version>             the real thing (see the steps below)
 #   scripts/release.sh <version> --dry-run   everything up to, but not including, any git or GitHub
@@ -12,6 +13,15 @@
 #                                            throwaway Sparkle key (CI, or a Mac without the keys).
 #                                            A dry run on a Mac without the Developer ID does this.
 #   --rebuild                                ignore artifacts a previous run of this version left.
+#   --skip-tap, --skip-site                  leave the Homebrew tap, or the website, alone.
+#   --post-only                              only the steps after the release (9 and 10) for a version
+#                                            that's already out, and of those only what's missing. From
+#                                            any branch. With --dry-run: shows what they'd do (the tap
+#                                            diff, the deploy command); never pushes or deploys.
+#
+# Exit status: 0 all done; 1 stopped; 64 bad usage; 3 the release is out, but the tap or the website
+# isn't done (the summary says which, why, and the command that finishes it). Rerunning a version that's
+# already out only finishes what's missing, as --post-only does.
 #
 # Steps, in order. Nothing in the working tree changes until everything that can fail at Apple has
 # passed, so a failed notarization leaves no half-bumped tree, and a rerun picks up where it stopped
@@ -31,6 +41,15 @@
 #   7. Push the tag; create the GitHub release with Bin-Man-<version>.dmg (what the appcast points
 #      at) and a copy named Bin-Man.dmg (the site's .../releases/latest/download/Bin-Man.dmg); then
 #      push main, which puts the new appcast live (it's read from main), only once the DMG exists.
+#   8. Check that the release has both files and the live appcast offers the version. If not, 9 and 10
+#      don't run (exit 3).
+#   9. The Homebrew tap: Casks/bin-man.rb in stevenmckinnon/homebrew-tap becomes
+#      packaging/homebrew/bin-man.rb as it is on origin/main, without its header comment. The DMG is
+#      downloaded from the release first; its checksum must be the cask's. One commit,
+#      "bin-man <version>", from a throwaway clone, never forced. Nothing to do if the tap already has
+#      this version and checksum; a newer version there stops the run untouched.
+#  10. The website: `npm run deploy` in site/, if site/ is clean and is what origin/main has, then
+#      https://thebinman.app must show the version. Nothing to do if it already does.
 #
 # One-time setup (all done for this Mac):
 #   - "Developer ID Application" certificate in the login keychain (BINMAN_DEVELOPER_ID overrides).
@@ -40,6 +59,8 @@
 #     with `generate_keys --account binman -x <file>` somewhere safe and offline: without it,
 #     installed copies can never be updated again.
 #   - dmgbuild: pip3 install --user dmgbuild. gh: brew install gh; gh auth login.
+#   - The website: cd site && npm ci && npx wrangler login.
+# For testing: BINMAN_TAP_REMOTE (a stand-in tap repository), BINMAN_RETRY_DELAY (seconds).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,6 +69,15 @@ BRANCH="main"
 BUNDLE_ID="uk.co.stevenmckinnon.binman"
 FEED_URL="https://raw.githubusercontent.com/$REPO/main/appcast.xml"
 SPARKLE_ACCOUNT="binman"
+TAP_REPO="stevenmckinnon/homebrew-tap"
+TAP_FILE="Casks/bin-man.rb"
+TAP_REMOTE="${BINMAN_TAP_REMOTE:-https://github.com/$TAP_REPO.git}"
+TAP_RAW_URL="https://raw.githubusercontent.com/$TAP_REPO/HEAD/$TAP_FILE"
+TAP_AUTHOR="Steve McKinnon"     # the identity this repository's commits carry
+TAP_EMAIL="32041213+stevenmckinnon@users.noreply.github.com"
+CASK="packaging/homebrew/bin-man.rb"
+SITE_URL="https://thebinman.app/"
+RETRY_DELAY="${BINMAN_RETRY_DELAY:-10}"
 ID="${BINMAN_DEVELOPER_ID:-Developer ID Application: S McKinnon (X6J2X5D8W6)}"
 PROFILE="${BINMAN_NOTARY_PROFILE:-binman}"
 
@@ -55,18 +85,27 @@ VERSION=""
 DRY=0
 NOSIGN=0
 REBUILD=0
+SKIP_TAP=0
+SKIP_SITE=0
+POST_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --no-sign) NOSIGN=1 ;;
     --rebuild) REBUILD=1 ;;
+    --skip-tap) SKIP_TAP=1 ;;
+    --skip-site) SKIP_SITE=1 ;;
+    --post-only) POST_ONLY=1 ;;
     -*) echo "unknown option: $arg" >&2; exit 64 ;;
     *) [[ -z "$VERSION" ]] && VERSION="$arg" || { echo "one version only" >&2; exit 64; } ;;
   esac
 done
-[[ -n "$VERSION" ]] || { echo "usage: scripts/release.sh <version> [--dry-run [--no-sign]] [--rebuild]" >&2; exit 64; }
+[[ -n "$VERSION" ]] || { echo "usage: scripts/release.sh <version> [--dry-run [--no-sign]] [--rebuild] [--post-only] [--skip-tap] [--skip-site]" >&2; exit 64; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release: the version should look like 1.2.3 (got '$VERSION')" >&2; exit 64; }
 if [[ $NOSIGN == 1 && $DRY == 0 ]]; then echo "release: --no-sign only goes with --dry-run" >&2; exit 64; fi
+if [[ $POST_ONLY == 1 && ( $NOSIGN == 1 || $REBUILD == 1 ) ]]; then
+  echo "release: --post-only builds nothing, so it doesn't go with --no-sign or --rebuild" >&2; exit 64
+fi
 
 step() { echo; echo "==> $*"; }
 note() { echo "    $*"; }
@@ -82,6 +121,249 @@ NOTES="release-notes/$VERSION.md"
 TAG="v$VERSION"
 SPARKLE_BIN=".build/artifacts/sparkle/Sparkle/bin"
 DATE="$(date -u +%Y-%m-%d)"
+DMG_URL="https://github.com/$REPO/releases/download/$TAG/Bin-Man-$VERSION.dmg"
+
+# ---------------------------------------------------------------------------------------------
+# After the release: the Homebrew tap and the website. These run when the release is already out, so
+# nothing in here stops the script half-way: each function says what it did in TAP_STATE or SITE_STATE
+# and returns 0 (done, or nothing to do), 1 (not done) or 2 (not done, and don't go on). They're called
+# where `set -e` doesn't apply, so every step is checked.
+TAP_STATE=""
+SITE_STATE=""
+SITE_BY_HAND=0
+SEEN_OUT=1
+POST_TMP=""
+post_tmp() { # a throwaway directory, removed however the script ends
+  [[ -z "$POST_TMP" ]] || return 0
+  POST_TMP="$(mktemp -d)" || return 1
+  trap 'rm -rf "$POST_TMP"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+fetch() { curl -fsSL --connect-timeout 15 --max-time 60 -H "Cache-Control: no-cache" "$1?$(date +%s)"; }
+newer() { # <a> <b>: is version a newer than b?
+  python3 -c 'import sys; k = lambda v: tuple(int(p) for p in v.split(".")); sys.exit(0 if k(sys.argv[1]) > k(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null
+}
+is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+# The newest version in the live feed. Fails if the feed can't be read.
+feed_newest() {
+  local xml
+  xml="$(fetch "$FEED_URL")" || return 1
+  python3 -c '
+import re, sys
+v = re.findall(r"<sparkle:shortVersionString>([0-9.]+)</sparkle:shortVersionString>", sys.stdin.read())
+print(max(v, key=lambda x: tuple(int(p) for p in x.split("."))))' <<< "$xml" 2>/dev/null
+}
+cask_value() { awk -F'"' -v key="$1" '$1 == "  " key " " { print $2; exit }' "$2"; } # <version|sha256> <file>
+tap_cask() { sed -n '/^cask /,$p' "$1"; }   # the cask as the tap has it: no header comment
+# git for the tap: the usual credentials, then gh's; it never waits for a password.
+tap_git() { GIT_TERMINAL_PROMPT=0 git -c credential.helper='!gh auth git-credential' "$@"; }
+
+# Clones the tap and compares it with a cask: TAP_CMP is "same", "newer" or "update".
+tap_compare() { # <cask file> <version> <sha256>
+  local live="$POST_TMP/tap/$TAP_FILE"
+  rm -rf "$POST_TMP/tap"
+  if ! tap_git clone --quiet --depth 1 "$TAP_REMOTE" "$POST_TMP/tap" 2>"$POST_TMP/tap.log"; then
+    sed 's/^/    /' "$POST_TMP/tap.log" >&2
+    TAP_STATE="couldn't clone $TAP_REMOTE"; return 1
+  fi
+  TAP_VERSION=""; TAP_SHA=""
+  if [[ -f "$live" ]]; then
+    TAP_VERSION="$(cask_value version "$live")"; TAP_SHA="$(cask_value sha256 "$live")"
+    is_version "$TAP_VERSION" || { TAP_STATE="can't read the version in the tap's $TAP_FILE"; return 1; }
+  fi
+  mkdir -p "$(dirname "$live")"
+  if [[ "$TAP_VERSION" == "$2" && "$TAP_SHA" == "$3" ]]; then
+    TAP_CMP=same
+  elif [[ -n "$TAP_VERSION" ]] && newer "$TAP_VERSION" "$2"; then
+    TAP_CMP=newer
+  else
+    TAP_CMP=update
+    tap_cask "$1" > "$POST_TMP/bin-man.rb"
+  fi
+}
+tap_diff() {
+  local live="$POST_TMP/tap/$TAP_FILE"
+  [[ -f "$live" ]] || live=/dev/null
+  diff -u "$live" "$POST_TMP/bin-man.rb" --label "tap/$TAP_FILE" --label "new/$TAP_FILE" | sed 's/^/    /' || true
+}
+
+publish_tap() {
+  local cask="$POST_TMP/cask.rb" version want got branch commit raw
+  if ! git show "origin/$BRANCH:$CASK" > "$cask" 2>/dev/null; then
+    TAP_STATE="no $CASK on origin/$BRANCH"; return 1
+  fi
+  version="$(cask_value version "$cask")"; want="$(cask_value sha256 "$cask")"
+  if [[ "$version" != "$VERSION" ]]; then
+    TAP_STATE="$CASK on origin/$BRANCH is for '$version', not $VERSION"; return 1
+  fi
+  # What people will actually download.
+  if ! curl -fsSL --connect-timeout 15 --max-time 600 -o "$POST_TMP/released.dmg" "$DMG_URL"; then
+    TAP_STATE="couldn't download $DMG_URL"; return 1
+  fi
+  got="$(shasum -a 256 "$POST_TMP/released.dmg" | awk '{print $1}')"
+  note "released DMG: SHA-256 $got"
+  if [[ ! "$got" =~ ^[0-9a-f]{64}$ || "$got" != "$want" ]]; then
+    TAP_STATE="CHECKSUM MISMATCH: the released DMG is $got but the cask says $want. Find out why before anything else"
+    return 2
+  fi
+  tap_compare "$cask" "$VERSION" "$want" || return 1
+  case "$TAP_CMP" in
+    same) TAP_STATE="already has $VERSION with this checksum; nothing to do"; return 0 ;;
+    newer) TAP_STATE="has $TAP_VERSION, which is newer than $VERSION; left alone"; return 2 ;;
+  esac
+  tap_diff
+  if [[ "$(cask_value version "$POST_TMP/bin-man.rb")" != "$VERSION" || "$(cask_value sha256 "$POST_TMP/bin-man.rb")" != "$got" ]]; then
+    TAP_STATE="the generated cask doesn't have $VERSION and the DMG's checksum"; return 1
+  fi
+  branch="$(git -C "$POST_TMP/tap" symbolic-ref --short HEAD)" || { TAP_STATE="the tap has no branch checked out"; return 1; }
+  if [[ $DRY == 1 ]]; then
+    note "would run: git commit -m \"bin-man $VERSION\" -- $TAP_FILE && git push origin HEAD:refs/heads/$branch   # in a clone of $TAP_REMOTE"
+    TAP_STATE="would be updated from ${TAP_VERSION:-nothing} to $VERSION"
+    return 0
+  fi
+  cp "$POST_TMP/bin-man.rb" "$POST_TMP/tap/$TAP_FILE" \
+    && git -C "$POST_TMP/tap" add -- "$TAP_FILE" \
+    && git -C "$POST_TMP/tap" -c user.name="$TAP_AUTHOR" -c user.email="$TAP_EMAIL" commit --quiet -m "bin-man $VERSION" -- "$TAP_FILE" \
+    || { TAP_STATE="the commit in the tap's clone failed (nothing was pushed)"; return 1; }
+  commit="$(git -C "$POST_TMP/tap" rev-parse HEAD)"
+  if ! tap_git -C "$POST_TMP/tap" push --quiet origin "HEAD:refs/heads/$branch" 2>"$POST_TMP/tap.log"; then
+    sed 's/^/    /' "$POST_TMP/tap.log" >&2
+    TAP_STATE="the push to $TAP_REMOTE was refused (see above); the tap is unchanged"; return 1
+  fi
+  note "pushed $(printf '%.7s' "$commit") to $TAP_REPO"
+  raw="$POST_TMP/raw.rb"
+  for _ in 1 2 3 4 5 6; do
+    if fetch "$TAP_RAW_URL" > "$raw" 2>/dev/null \
+      && [[ "$(cask_value version "$raw")" == "$VERSION" && "$(cask_value sha256 "$raw")" == "$got" ]]; then
+      TAP_STATE="published $VERSION"; return 0
+    fi
+    sleep "$RETRY_DELAY"
+  done
+  TAP_STATE="pushed, but $TAP_RAW_URL doesn't show $VERSION and its checksum yet"; return 1
+}
+
+site_version() { # what the website says the version is, from its JSON-LD; empty if it can't be read
+  local html
+  html="$(fetch "$SITE_URL" 2>/dev/null)" || return 0
+  sed -n 's/.*"softwareVersion":"\([0-9.]*\)".*/\1/p' <<< "$html" | tail -1
+}
+
+publish_site() {
+  local shown dirty_site rc
+  local started="$WORK/site.deploying"   # left behind by a deploy that failed part-way
+  shown="$(site_version)"
+  if [[ "$shown" == "$VERSION" && ! -f "$started" ]]; then
+    SITE_STATE="$SITE_URL already shows $VERSION; nothing to do"; return 0
+  fi
+  if is_version "$shown" && newer "$shown" "$VERSION"; then
+    SITE_STATE="$SITE_URL shows $shown, which is newer than $VERSION; left alone"; return 1
+  fi
+  note "$SITE_URL shows ${shown:-no version, or cannot be reached}"
+  dirty_site="$(git status --porcelain --untracked-files=normal -- site)" || { SITE_STATE="git status failed"; return 1; }
+  if [[ -n "$dirty_site" ]]; then
+    echo "$dirty_site" | sed 's/^/    /'
+    SITE_STATE="site/ has uncommitted changes; not deployed"; return 1
+  fi
+  if ! git diff --quiet "origin/$BRANCH" HEAD -- site 2>/dev/null; then
+    SITE_STATE="site/ here isn't what origin/$BRANCH has (check out or push $BRANCH); not deployed"; return 1
+  fi
+  if [[ $DRY == 1 ]]; then
+    note "would run: cd site && $([[ -d site/node_modules ]] || echo "npm ci && ")npm run deploy"
+    SITE_STATE="would be deployed, then checked for $VERSION"
+    return 0
+  fi
+  command -v npm >/dev/null 2>&1 || { SITE_STATE="npm isn't installed; not deployed"; return 1; }
+  mkdir -p "$WORK" || { SITE_STATE="couldn't make $WORK"; return 1; }
+  if [[ ! -d site/node_modules ]]; then
+    note "npm ci"
+    (cd site && npm ci < /dev/null) > "$WORK/site.log" 2>&1 \
+      || { tail -20 "$WORK/site.log" >&2; rm -rf site/node_modules; SITE_STATE="npm ci failed (log: $WORK/site.log); not deployed"; return 1; }
+  fi
+  note "npm run deploy (log: $WORK/site.log)"
+  : > "$started"
+  SITE_BY_HAND=1
+  # No terminal, so a signed-out wrangler fails rather than waiting in a browser.
+  rc=0
+  (cd site && env -u SITE_URL -u OFFLINE -u APPCAST_FILE npm run deploy < /dev/null) > "$WORK/site.log" 2>&1 || rc=$?
+  if [[ $rc != 0 ]]; then
+    tail -20 "$WORK/site.log" >&2
+    SITE_STATE="npm run deploy failed (status $rc, log: $WORK/site.log). Signed out? cd site && npx wrangler login"
+    return 1
+  fi
+  rm -f "$started"
+  for _ in 1 2 3 4 5 6; do
+    if [[ "$(site_version)" == "$VERSION" ]]; then SITE_STATE="deployed; $SITE_URL shows $VERSION"; return 0; fi
+    sleep "$RETRY_DELAY"
+  done
+  SITE_STATE="deployed, but $SITE_URL doesn't show $VERSION yet"; return 1
+}
+
+# Says what's done and what isn't, and ends the script.
+post_summary() { # <tap status> <site status>, each 0 or not
+  local finish="scripts/release.sh $VERSION --post-only"
+  echo
+  if [[ $DRY == 1 ]]; then echo "Dry run: nothing was pushed, deployed or changed."; else
+    [[ $SEEN_OUT == 0 ]] || echo "Released Bin Man $VERSION: https://github.com/$REPO/releases/tag/$TAG"; fi
+  if [[ $1 == 0 ]]; then note "ok        Homebrew tap: $TAP_STATE"; else note "NOT DONE  Homebrew tap: $TAP_STATE"; fi
+  if [[ $2 == 0 ]]; then note "ok        Website: $SITE_STATE"; else note "NOT DONE  Website: $SITE_STATE"; fi
+  if [[ $1 == 0 && $2 == 0 ]]; then exit 0; fi
+  [[ $SKIP_TAP == 0 ]] || finish="$finish --skip-tap"
+  [[ $SKIP_SITE == 0 ]] || finish="$finish --skip-site"
+  echo
+  if [[ $SEEN_OUT == 1 ]]; then
+    echo "The release is out; only the step(s) marked NOT DONE are missing. To finish:"
+  else
+    echo "Couldn't tell whether $VERSION is out; nothing was changed. To try again:"
+  fi
+  echo "    $finish"
+  if [[ $2 != 0 && $SITE_BY_HAND == 1 ]]; then echo "or, the website alone:"; echo "    cd site && npm run deploy"; fi
+  exit 3
+}
+
+post_release() {
+  local tap=0 site=0
+  post_tmp || { TAP_STATE="no temporary directory"; SITE_STATE="$TAP_STATE"; post_summary 1 1; }
+  step "Homebrew tap ($TAP_REPO)"
+  if [[ $SKIP_TAP == 1 ]]; then TAP_STATE="skipped (--skip-tap)"; else publish_tap || tap=$?; fi
+  if [[ $tap == 0 ]]; then note "$TAP_STATE"; else echo "release: WARNING: the tap: $TAP_STATE" >&2; fi
+  if [[ $tap == 2 ]]; then
+    site=1; SITE_STATE="not tried, because of the tap"
+    [[ $SKIP_SITE == 0 ]] || { site=0; SITE_STATE="skipped (--skip-site)"; }
+    post_summary $tap $site
+  fi
+  step "Website ($SITE_URL)"
+  if [[ $SKIP_SITE == 1 ]]; then SITE_STATE="skipped (--skip-site)"; else publish_site || site=$?; fi
+  if [[ $site == 0 ]]; then note "$SITE_STATE"; else echo "release: WARNING: the website: $SITE_STATE" >&2; fi
+  post_summary $tap $site
+}
+
+# The whole run for a version that's already out: check that it is, then the steps above.
+post_only() {
+  local newest
+  step "Bin Man $VERSION, after the release$([[ $DRY == 1 ]] && echo " (dry run)")"
+  for t in git curl shasum python3; do command -v "$t" >/dev/null 2>&1 || fail "missing tool: $t"; done
+  if ! newest="$(feed_newest)"; then
+    TAP_STATE="couldn't read the live appcast ($FEED_URL)"; SITE_STATE="$TAP_STATE"; SEEN_OUT=0; post_summary 1 1
+  fi
+  if newer "$newest" "$VERSION"; then fail "$newest is out, which is newer than $VERSION: run this for $newest instead; nothing was changed"; fi
+  [[ "$newest" == "$VERSION" ]] || fail "$VERSION isn't out (the live appcast's newest is $newest); nothing was changed"
+  note "the live appcast offers $VERSION"
+  if [[ $DRY == 0 ]] && ! git fetch --quiet origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; then
+    TAP_STATE="couldn't fetch origin/$BRANCH"; SITE_STATE="$TAP_STATE"; post_summary 1 1
+  fi
+  post_release
+}
+
+if [[ $POST_ONLY == 1 ]]; then post_only; fi
+# Already out (its appcast entry is here and live, and its DMG is there to download)? Then all a rerun
+# can do is finish what's missing; building and uploading another DMG would break the signed feed.
+if [[ $DRY == 0 ]] && grep -qF "<sparkle:shortVersionString>$VERSION<" appcast.xml 2>/dev/null \
+  && [[ "$(feed_newest || true)" == "$VERSION" ]] && curl -fsSLI --max-time 60 "$DMG_URL" >/dev/null 2>&1; then
+  echo "Bin Man $VERSION is already out; finishing what's missing."
+  post_only
+fi
 
 # ---------------------------------------------------------------------------------------------
 step "Checking (Bin Man $VERSION$([[ $DRY == 1 ]] && echo ", dry run")$([[ $NOSIGN == 1 ]] && echo ", unsigned"))"
@@ -167,6 +449,9 @@ if [[ $problems -gt 0 ]]; then fail "$problems problem(s); nothing was changed";
 
 # Sparkle's tools come with the package; the key is checked after the build has fetched them.
 mkdir -p "$WORK"
+if [[ $DRY == 0 && $RESUMING == 1 && $REBUILD == 1 ]]; then
+  fail "the release commit is already made, so --rebuild would publish a DMG its appcast entry isn't signed for"
+fi
 [[ $REBUILD == 1 ]] && rm -rf "$WORK" && mkdir -p "$WORK"
 
 step "Running the tests"
@@ -223,7 +508,12 @@ FINGERPRINT="$(fingerprint)"
 dmg_is_done() {
   [[ -f "$DMG" && -f "$WORK/dmg.done" && -f "$WORK/source" ]] || return 1
   [[ "$(shasum -a 256 "$DMG" | awk '{print $1}')" == "$(cat "$WORK/dmg.done")" ]] || return 1
-  [[ "$(cat "$WORK/source")" == "$FINGERPRINT" ]] || return 1
+  if [[ $DRY == 0 && $RESUMING == 1 ]]; then
+    # After the release commit the tree has moved on; what counts is the DMG that commit describes.
+    [[ "$(cat "$WORK/dmg.done")" == "$(cask_value sha256 "$CASK")" ]] || return 1
+  else
+    [[ "$(cat "$WORK/source")" == "$FINGERPRINT" ]] || return 1
+  fi
   if [[ $NOSIGN == 0 ]]; then
     grep -q "^signed$" "$WORK/mode" 2>/dev/null || return 1
     xcrun stapler validate "$DMG" >/dev/null 2>&1 || return 1
@@ -247,6 +537,8 @@ notarize() { # <file> <label>
 
 if dmg_is_done; then
   step "Reusing the finished DMG from an earlier run ($DMG)"
+elif [[ $DRY == 0 && $RESUMING == 1 ]]; then
+  fail "the release commit is made, but its DMG ($(cask_value sha256 "$CASK")) isn't in $WORK; another build wouldn't match its appcast entry"
 else
   rm -rf "$APP" "$DMG" "$WORK/dmg.done"
   step "Building the release app"
@@ -407,6 +699,18 @@ for f in "${CHANGED[@]}"; do
 done
 
 if [[ $DRY == 1 ]]; then
+  step "Homebrew tap, after the release ($TAP_REPO)"
+  if [[ $SKIP_TAP == 1 ]]; then
+    note "skipped (--skip-tap)"
+  elif ! post_tmp || ! tap_compare "$STAGED/$CASK" "$VERSION" "$SHA"; then
+    note "(can't show the change) ${TAP_STATE:-no temporary directory}"
+  elif [[ "$TAP_CMP" == newer ]]; then
+    note "(a real run would leave it alone) the tap has $TAP_VERSION, which is newer than $VERSION"
+  elif [[ "$TAP_CMP" == same ]]; then
+    note "already has $VERSION with this checksum"
+  else
+    tap_diff
+  fi
   step "Dry run finished. Nothing in the tree, git or GitHub was changed."
   note "Artifacts: $WORK/ (app, DMG, Bin-Man.dmg copy, staged/, github-release.md)"
   [[ $NOSIGN == 1 ]] && note "Unsigned: no Developer ID, no notarization, a throwaway Sparkle key. Not for publishing."
@@ -421,8 +725,15 @@ A real run (scripts/release.sh $VERSION) would now do exactly this:
     gh release create $TAG "$DMG" "$WORK/Bin-Man.dmg" --repo $REPO --title "Bin Man $VERSION" --notes-file $GH_NOTES --verify-tag
     git push origin $BRANCH          # the appcast goes live only now, after the DMG is downloadable
     curl -fsSL $FEED_URL | grep -q "<sparkle:shortVersionString>$VERSION<"   # check the live feed
-(It reuses this run's notarized DMG if the tree is otherwise unchanged; pass --rebuild to start over.)
 EOF
+  if [[ $SKIP_TAP == 0 ]]; then
+    note "curl -fsSLO $DMG_URL   # its SHA-256 must be the cask's"
+    note "git clone $TAP_REMOTE; the cask above in $TAP_FILE; git commit -m \"bin-man $VERSION\"; git push"
+  fi
+  if [[ $SKIP_SITE == 0 ]]; then
+    note "cd site && $([[ -d site/node_modules ]] || echo "npm ci && ")npm run deploy   # then $SITE_URL must show $VERSION"
+  fi
+  echo "(It reuses this run's notarized DMG if the tree is otherwise unchanged; pass --rebuild to start over.)"
   exit 0
 fi
 
@@ -459,15 +770,25 @@ fi
 git push origin "$BRANCH"
 
 step "Checking what's live"
+missing=""
 for name in "Bin-Man-$VERSION.dmg" "Bin-Man.dmg"; do
-  gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -x "$name" >/dev/null \
-    && note "release asset: $name" || echo "release: WARNING: $name isn't on the release" >&2
-done
-for _ in 1 2 3 4 5 6; do
-  if curl -fsSL "$FEED_URL?$(date +%s)" | grep "<sparkle:shortVersionString>$VERSION<" >/dev/null; then
-    note "the live appcast offers $VERSION"; break
+  if gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -x "$name" >/dev/null; then
+    note "release asset: $name"
+  else
+    echo "release: WARNING: $name isn't on the release" >&2
+    missing="$name isn't on the release"
   fi
-  sleep 10
 done
-echo
-echo "Released Bin Man $VERSION: https://github.com/$REPO/releases/tag/$TAG"
+live=0
+for _ in 1 2 3 4 5 6; do
+  if [[ "$(feed_newest || true)" == "$VERSION" ]]; then
+    note "the live appcast offers $VERSION"; live=1; break
+  fi
+  sleep "$RETRY_DELAY"
+done
+[[ $live == 1 ]] || missing="the live appcast doesn't offer $VERSION yet"
+if [[ -n "$missing" ]]; then
+  TAP_STATE="$missing"; SITE_STATE="$missing"
+  post_summary 1 1
+fi
+post_release

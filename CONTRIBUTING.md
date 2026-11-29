@@ -37,4 +37,4 @@ Keep them focused, describe what changed and why, and include a render or snapsh
 
 ## Releases
 
-Maintainers only: `scripts/release.sh <version>` with `release-notes/<version>.md` written first. See the top of that script.
+Maintainers only: `scripts/release.sh <version>` with `release-notes/<version>.md` written first. It publishes the release, then the Homebrew tap and the website (which needs `npx wrangler login` in `site/`, once). Exit status 3 means the release is out but one of those two isn't done: `scripts/release.sh <version> --post-only` finishes it. See the top of that script.

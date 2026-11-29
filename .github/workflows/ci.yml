@@ -51,7 +51,8 @@ jobs:
 
   # The whole release pipeline, unsigned (no Developer ID, notary profile or Sparkle key here):
   # tests, the universal release build, inside-out signing (ad hoc), the DMG, a Sparkle signature
-  # with a throwaway key, the appcast entry, changelog and cask. Keeps scripts/release.sh from rotting.
+  # with a throwaway key, the appcast entry, changelog and cask, and the Homebrew tap's diff (read-only;
+  # nothing is pushed or deployed). Keeps scripts/release.sh from rotting.
   release-check:
     runs-on: macos-26
     timeout-minutes: 40

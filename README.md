@@ -103,7 +103,7 @@ scripts/build-app.sh --open      # the app bundle, signed for this Mac
 
 **Never test against your own files.** Use the isolation flags below; the tests use temporary folders.
 
-Releases are made with `scripts/release.sh <version>` (maintainers only: it needs the Developer ID, the notary profile and the update signing key). `scripts/release.sh <version> --dry-run --no-sign` runs the whole pipeline without any of them, as CI does.
+Releases are made with `scripts/release.sh <version>` (maintainers only: it needs the Developer ID, the notary profile and the update signing key). It also updates the Homebrew tap and deploys the website; if either fails the release is still out, the script exits with status 3, and running it again (or with `--post-only`) finishes what's missing. `scripts/release.sh <version> --dry-run --no-sign` runs the whole pipeline without any of them, as CI does.
 
 ### Developer flags
 
