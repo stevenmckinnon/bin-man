@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.14.1 (unreleased)
+## 0.14.1 (2026-11-29)
 
 - New: **Christmas on the street**, 29 November to 27 December (by your own clock, changing over at midnight). He wears a Santa hat everywhere he's drawn, menu bar included (not on the app icon); fairy lights on the wall, snow lying on the roofs, wall, lamps and lids, bows and tinsel on some bins, the odd bag in wrapping paper, antlers on the lorry. It snows on about a third of days, and on the 24th and 25th. Below the equator there's everything but the snow. Bin Run is dressed the same way and plays exactly as before.
 - New: 30 lines to go with it, mixed in about a third of the time. Lines that say what happened, how much, or ask you something are the same as ever.

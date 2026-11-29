@@ -3,6 +3,21 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.14.1</title>
+            <pubDate>Sun, 29 Nov 2026 19:46:58 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.1</link>
+            <sparkle:version>0.14.1</sparkle:version>
+            <sparkle:shortVersionString>0.14.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[He's got his hat on.
+
+- **Christmas on the street.** From 29 November to 27 December: a Santa hat, fairy lights, snow on the lids, the odd bag in wrapping paper. Antlers on the lorry. Down south you get everything but the snow. Bin Run's dressed too, and no easier.
+- **Dress up for the season.** Not your thing? Settings › General. Off, and all the decorations go, Halloween's pumpkins included. Just him in the vest.
+- **A straighter answer.** The chat's empty screen said only names, sizes and dates leave your Mac. What you type and a short summary go to Claude as well, as the privacy page says. Now the screen says it too. What's sent hasn't changed, and it's still never what's inside your files.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.14.1/Bin-Man-0.14.1.dmg" length="12223474" type="application/octet-stream" sparkle:edSignature="Rz5YcVwhqIj00q2vzMeiMztFqbDwI8L0VfdPooUPxgAMMxrzeCezbVDwk5eMUm11v1DFf3IFJCQ9s++8L4GwDQ=="/>
+        </item>
+        <item>
             <title>0.14.0</title>
             <pubDate>Sun, 29 Nov 2026 15:34:51 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.0</link>
