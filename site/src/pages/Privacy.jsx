@@ -3,7 +3,7 @@ import { Crab } from "../components/Pixel.jsx";
 import { PRIVACY_MD, RELEASES } from "../config.js";
 
 export const PRIVACY_DESCRIPTION =
-  "What this website and the Bin Man app read, keep and send. The site sets no cookies and runs no trackers. The app reads names, sizes and dates, never what's inside your files.";
+  "What this website and the Bin Man app read, keep and send. The site counts visits with Cloudflare Web Analytics, without cookies. The app has no analytics, and reads names, sizes and dates, never what's inside your files.";
 
 export default function Privacy({ release }) {
   return (
@@ -22,10 +22,11 @@ export default function Privacy({ release }) {
 
           <h2>This website</h2>
           <ul>
-            <li><strong>No cookies, no analytics, no trackers, no ads.</strong> Nothing on this site identifies you or follows you around. The fonts and pictures are served from this site, not from anyone else's.</li>
-            <li><strong>One outside request.</strong> To show the latest version, your browser fetches Bin Man's public update feed (<code>appcast.xml</code>) from GitHub's <code>raw.githubusercontent.com</code>, without cookies and without telling GitHub which page you came from. GitHub sees your IP address, as any website you visit does. If that request fails, the page shows the version it was built with.</li>
+            <li><strong>No cookies, no ads.</strong> The fonts and pictures are served from this site, not from anyone else's.</li>
+            <li><strong>Visits are counted.</strong> This site uses <a href="https://developers.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a> to count visits. Every page loads a small script from Cloudflare (<code>static.cloudflareinsights.com</code>), which reports to Cloudflare through this site's own address (<code>/cdn-cgi/rum</code>): the page, the page you came from (both without anything after a "?"), your browser and system versions, how much memory the page uses, and how fast it loaded and responded (and which parts of it were slow), with a random number made afresh for each page. Cloudflare sorts visits by country and kind of device too. It doesn't use cookies. <a href="https://developers.cloudflare.com/speed/observatory/rum-beacon/">Cloudflare says</a> the script stores nothing in your browser and reads nothing stored there, and that your IP address, which comes with any web request, is discarded at the nearest data centre and not stored in its core databases or logs. It also says it <a href="https://www.cloudflare.com/web-analytics/">doesn't fingerprint people</a> to show these analytics. If you block the script, as many ad blockers do, nothing else on the site changes. None of this is in the app, which has no analytics.</li>
+            <li><strong>One other outside request, on the home page.</strong> To show the latest version, your browser fetches Bin Man's public update feed (<code>appcast.xml</code>) from GitHub's <code>raw.githubusercontent.com</code>, without cookies and without telling GitHub which page you came from. GitHub sees your IP address, as any website you visit does. If that request fails, the page shows the version it was built with.</li>
             <li><strong>Downloads come from GitHub.</strong> The download button and the source links go to GitHub, under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</li>
-            <li><strong>Hosting.</strong> The site is served by Cloudflare. Like any web host, Cloudflare handles your IP address and browser details to deliver pages and keep the site safe from attacks. No analytics or visitor logging is switched on for this site.</li>
+            <li><strong>Hosting.</strong> The site is served by Cloudflare. Like any web host, Cloudflare handles your IP address and browser details to deliver pages and keep the site safe from attacks, and it counts the requests it serves, whether or not you block the script above. Cloudflare also asks browsers that can to tell it (at <code>a.nel.cloudflare.com</code>) when a request to the site fails.</li>
             <li><strong>One thing is kept in your browser, and only if you play the game.</strong> Bin Run, the little game on this site, keeps your best score in your browser's local storage, under <code>binrun.best</code>. It's just a number, and it never leaves your browser. Everything else, the demo street included, is forgotten when you leave the page. "Send this to your Mac" and the game's Share button use your own share sheet or clipboard; the site never sees where it goes.</li>
           </ul>
 

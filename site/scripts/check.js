@@ -34,6 +34,21 @@ for (const kind of ["look", "tick", "collect"]) {
 }
 if (!readdirSync(join(dist, "assets")).some((f) => /^steps-play-.*\.js$/.test(f))) fail.push("no lazy chunk for the How it works loops");
 
+// Cloudflare Web Analytics: the policy lets in its script and nothing else new, the built pages load scripts from
+// this site only (Cloudflare adds its own tag at the edge), and the privacy page says so.
+const headers = readFileSync(join(dist, "_headers"), "utf8");
+const csp = headers.match(/Content-Security-Policy: (.+)/)?.[1] ?? "";
+const policy = (name) => csp.split("; ").find((d) => d.startsWith(`${name} `));
+if (policy("script-src") !== "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/") fail.push(`unexpected ${policy("script-src")}`);
+if (policy("connect-src") !== "connect-src 'self' https://raw.githubusercontent.com") fail.push(`unexpected ${policy("connect-src")}`);
+if (/unsafe-|\*/.test(csp)) fail.push("the CSP has an unsafe- source or a wildcard");
+for (const name of ["index.html", "privacy.html", "privacy/index.html", "404.html"]) {
+  const body = readFileSync(join(dist, name), "utf8");
+  if (/<script[^>]*\ssrc="(?!\/)/.test(body)) fail.push(`${name} loads a script from another site`);
+  if (/no trackers|runs no trackers|No cookies, no analytics|visitor logging/i.test(body)) fail.push(`${name} denies the site's analytics`);
+  if (!body.includes("Cloudflare Web Analytics")) fail.push(`${name} doesn't mention Cloudflare Web Analytics`);
+}
+
 // What the homepage loads before anything else: its module script, the modules it preloads, its stylesheet.
 const first = [...html.matchAll(/(?:src|href)="\/assets\/([^"]+\.(?:js|css))"/g)].map((m) => m[1]);
 let js = 0, css = 0, jsGz = 0, cssGz = 0;

@@ -4,7 +4,8 @@ import react from "@vitejs/plugin-react";
 import { SECURITY_HEADERS, CSP } from "./src/headers.js";
 
 // Three pages, each rendered to static HTML after the build by scripts/prerender.js (the "build" script runs
-// it). Only the homepage and the 404 page load any JavaScript, and only for their islands.
+// it). Only the homepage and the 404 page load any JavaScript of ours, and only for their islands (Cloudflare adds
+// its Web Analytics script to every page as it serves it: see src/headers.js).
 const page = (name) => fileURLToPath(new URL(name, import.meta.url));
 
 export default defineConfig({

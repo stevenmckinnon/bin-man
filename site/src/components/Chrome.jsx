@@ -41,7 +41,7 @@ export function Footer({ version }) {
           <a href="/privacy">Privacy</a>
           <a href={LICENSE_URL}>Licence</a>
         </nav>
-        <p className="footer-small">© 2026 Steve McKinnon. No cookies, no trackers. The crab is drawn in code, one pixel at a time.</p>
+        <p className="footer-small">© 2026 Steve McKinnon. This site counts visits with Cloudflare Web Analytics, without cookies. The app has no analytics. The crab is drawn in code, one pixel at a time.</p>
       </div>
     </footer>
   );
