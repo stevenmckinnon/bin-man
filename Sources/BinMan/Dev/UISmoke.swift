@@ -1841,9 +1841,9 @@ final class UISmoke {
         check(survey.details[lump]?.verdict == .allowed, "the lump can be put out")
         check(survey.details[mixed]?.verdict.reason != nil, "the one with a Photos library in it can't")
         snap("weigh-in-documents")
-        await SmokeKit.key(String(UnicodeScalar(NSUpArrowFunctionKey)!), code: 126, flags: [.command], in: window)
+        await click("Up one folder", role: .button)
         await SmokeKit.wait(2) { survey.path.isEmpty }
-        check(survey.path.isEmpty && survey.selection == home + "/Documents", "Command-Up goes back, with Documents selected")
+        check(survey.path.isEmpty && survey.selection == home + "/Documents", "the up button goes back, with Documents selected")
 
         step("weigh-in: putting the lump out, and taking it back in")
         survey.open(["Documents"])

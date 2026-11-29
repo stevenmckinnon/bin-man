@@ -220,7 +220,6 @@ private struct SurveyCrumbs: View {
             }
             .buttonStyle(.borderless)
             .disabled(survey.path.isEmpty)
-            .keyboardShortcut(.upArrow, modifiers: .command)
             .help("Up one folder (⌘↑)")
             .accessibilityLabel("Up one folder")
             Divider().frame(height: 12).padding(.horizontal, 3)
@@ -233,12 +232,6 @@ private struct SurveyCrumbs: View {
                     .fixedSize()
                     .accessibilityLabel("This folder: \(folder.bytes.sizeLabel)")
             }
-            // Keyboard only: ⌘↓ goes into the selected folder, as in Finder.
-            Button("Open the selected folder") { survey.drillIntoSelection() }
-                .keyboardShortcut(.downArrow, modifiers: .command)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
@@ -329,6 +322,12 @@ private struct SurveyList: View {
                 }
             }
             .listStyle(.inset)
+            // On the list, not as menu-style shortcuts: the chat's transcript and composer use these too.
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                if press.key == .upArrow { survey.goUp() } else { survey.drillIntoSelection() }
+                return .handled
+            }
             .onKeyPress(.return) { survey.drillIntoSelection(); return .handled }
             .onKeyPress(.rightArrow) { survey.drillIntoSelection(); return .handled }
             .onKeyPress(.leftArrow) { survey.goUp(); return .handled }
