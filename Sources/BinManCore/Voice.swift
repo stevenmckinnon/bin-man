@@ -1563,6 +1563,9 @@ extension Voice {
             }
         }
 
+        /// The one thing he can't see, said quietly under the list.
+        public static let unplugged = "An app on a disk that isn't plugged in can look like it's gone."
+
         /// "Keep these": that app's leftovers are never suggested again.
         public static func kept(_ name: String) -> String {
             say(["Right, \(name)'s things stay put. Won't mention them again.",

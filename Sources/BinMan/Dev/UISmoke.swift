@@ -700,12 +700,14 @@ final class UISmoke {
         check(group.all.allSatisfy { !model.kerb.isOut($0.url) }, "nothing starts ticked")
         check(hasText("Its data:") && hasText("last changed"), "its data has its own heading, and the app says when it last changed")
         snap("moved-out-list")
-        let puts = SmokeKit.findAll(window) { $0.name == "Put all out" && ($0.role == "AXButton" || $0.role == "AXLink") }
-        check(puts.count == 2, "a Put all out for the bin and one for the app (\(puts.count))")
+        check(hasText(Voice.MovedOut.unplugged), "it says what he can't see")
+        let puts = SmokeKit.findAll(window) { $0.name == "Put the crumbs out" && ($0.role == "AXButton" || $0.role == "AXLink") }
+        check(puts.count == 2, "a Put the crumbs out for the bin and one for the app (\(puts.count))")
+        check(SmokeKit.findAll(window) { $0.name == "Put all out" }.isEmpty, "nothing here says Put all out")
         if let header = puts.first {
             await SmokeKit.click(SmokeKit.center(of: header, in: window), in: window)
             check(group.rebuildable.allSatisfy { model.kerb.isOut($0.url) } && group.data.allSatisfy { !model.kerb.isOut($0.url) },
-                  "Put all out takes its crumbs and never its data")
+                  "Put the crumbs out takes its crumbs and never its data")
         }
         snap("moved-out-put-out")
         // It's installed again before bin day: nothing goes, and the kerb says why.
@@ -720,6 +722,7 @@ final class UISmoke {
         await model.scan(quietScan: true)
         check(model.selectedResult?.items.isEmpty == true, "and the next look round doesn't list them")
         check(node("Nothing listed", role: .staticText) != nil, "the empty state says so")
+        check(node("Put the crumbs out", role: .button) == nil, "no crumbs, no button")
         snap("moved-out-empty")
         try? FileManager.default.removeItem(at: app)
 

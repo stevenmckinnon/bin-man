@@ -231,8 +231,8 @@ public struct ScanResult: Identifiable, Sendable {
         }.sorted { $0.totalBytes != $1.totalBytes ? $0.totalBytes > $1.totalBytes : $0.app < $1.app }
     }
 
-    /// What "Put all out" for the whole bin may cover: everything, except in "Moved out", where the
-    /// apps' data is only ever ticked one thing at a time.
+    /// What the bin's own button may put out: everything ("Put all out"), except in "Moved out"
+    /// ("Put the crumbs out"), where the apps' data is only ever ticked one thing at a time.
     public var putAllItems: [ScanItem] {
         category.id == CleanupCategory.movedOutID ? items.filter { $0.leftover?.rebuildable == true } : items
     }

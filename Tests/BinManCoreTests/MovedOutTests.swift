@@ -107,10 +107,18 @@ final class RecordingTrasher: Trasher {
         let result = await mac.result()
         let group = try #require(result.leftoverGroups.first)
         #expect(group.rebuildable.count == 4 && group.data.count == 6)
-        #expect(Set(result.putAllItems.map(\.url)) == Set(group.rebuildable.map(\.url)), "Put all out never takes data")
+        #expect(Set(result.putAllItems.map(\.url)) == Set(group.rebuildable.map(\.url)), "Put the crumbs out never takes data")
         let changed = try #require(group.lastChanged)
         #expect(abs(changed.timeIntervalSince(MovedOutMac.old)) < 5)
         #expect(result.category.safety == .review)
+    }
+
+    @Test func withNoCrumbsThereIsNothingForTheButton() async throws {
+        try mac.left("Application Support/\(Self.gone)")
+        try mac.prefs(Self.gone)
+        let result = await mac.result()
+        #expect(result.items.count == 2 && result.putAllItems.isEmpty)
+        #expect(result.leftoverGroups.first?.rebuildable.isEmpty == true)
     }
 
     @Test(arguments: ["Sketchette", "com.gonesoft", "Gone Soft", "com.gonesoft.Sketch pad", "ABCDE12345.com.gonesoft.Sketchette",
@@ -446,6 +454,7 @@ final class RecordingTrasher: Trasher {
         #expect(lines.count >= 9)
         for line in lines { #expect(line.count <= Voice.bubbleLimit, "\(line)") }
         #expect(Voice.Quip.movedOut.count <= 120)
+        #expect(Voice.MovedOut.unplugged == "An app on a disk that isn't plugged in can look like it's gone.")
     }
 }
 

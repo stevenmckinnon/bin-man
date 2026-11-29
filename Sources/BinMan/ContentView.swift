@@ -205,6 +205,7 @@ struct DetailView: View {
     @State private var pickLine = Voice.pickABinBody
     @State private var emptyLine = Voice.nothingToBin
 
+    private var isMovedOut: Bool { model.selectedCategoryID == CleanupCategory.movedOutID }
     private var isProjects: Bool { model.selectedCategoryID == CleanupCategory.projectsID }
 
     var body: some View {
@@ -266,7 +267,7 @@ struct DetailView: View {
                                 .help("Delete everything listed here for good")
                             } else {
                                 if !result.putAllItems.isEmpty {
-                                    PutAllButton(items: result.putAllItems, category: result.category)
+                                    PutAllButton(items: result.putAllItems, category: result.category, crumbsOnly: isMovedOut)
                                         .controlSize(.small)
                                 }
                             }
@@ -425,14 +426,22 @@ struct PutAllButton: View {
     @Environment(BinManModel.self) private var model
     let items: [ScanItem]
     let category: CleanupCategory
+    /// "Moved out": it doesn't cover everything listed, so it doesn't say "all".
+    var crumbsOnly = false
+
+    private static let crumbs = "Caches, logs, saved windows and HTTP storage only. Never an app's data."
 
     var body: some View {
         let allOut = items.allSatisfy { model.kerb.isOut($0.url) }
-        Button(allOut ? "Take all back in" : "Put all out") {
+        let title = crumbsOnly ? (allOut ? "Take the crumbs back in" : "Put the crumbs out") : (allOut ? "Take all back in" : "Put all out")
+        let help = allOut ? "Take these off the kerb" : "Put all of these on the kerb. Nothing moves until you collect."
+        Button(title) {
             model.setAll(!allOut, items: items, in: category)
         }
         .disabled(model.isBinning)
-        .help(allOut ? "Take these off the kerb" : "Put all of these on the kerb. Nothing moves until you collect.")
+        .help(crumbsOnly ? "\(Self.crumbs) \(allOut ? "Takes them off the kerb." : "Nothing moves until you collect.")" : help)
+        .accessibilityLabel(title)
+        .accessibilityHint(crumbsOnly ? Self.crumbs : "")
     }
 }
 
