@@ -2,7 +2,10 @@
 # Drives the real app from inside (see Sources/BinMan/Dev/UISmoke.swift) against a throwaway data
 # folder and a stand-in home it builds under ~/binman-e2e-*/, then checks nothing real changed.
 #
-#   scripts/ui-smoke.sh [OUTPUT_DIR] [--keep] [--phase main|relaunch|close-quits|game] [--binary PATH]
+#   scripts/ui-smoke.sh [OUTPUT_DIR] [--keep] [--phase main|relaunch|close-quits|game] [--binary PATH] [--steps a,b] [--from a]
+#
+# --steps runs only those groups of the main phase (the names in UISmoke.mainSteps) after the welcome
+# and the first scan; --from runs one and everything after it. Either runs only the main phase.
 #
 # Collection runs for real, into your Trash, on files the run made. They're put back by the run
 # itself; anything left (a failed run) is removed here by its exact recorded Trash path, and only if
@@ -17,11 +20,14 @@ OUT="build/ui-smoke"
 KEEP=0
 PHASES=(main relaunch close-quits)
 BIN=""
+EXTRA=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --keep) KEEP=1 ;;
     --phase) PHASES=("$2"); shift ;;
     --binary) BIN="$2"; shift ;;
+    --steps|--from) EXTRA+=("$1" "$2"); PHASES=(main); shift ;;
+    --screen-captures) EXTRA+=("$1") ;;
     *) OUT="$1" ;;
   esac
   shift
@@ -73,7 +79,7 @@ for phase in "${PHASES[@]}"; do
   set +e
   CHAT="--fake-chat"
   [[ "$phase" == quit-real ]] && CHAT="--real-chat"   # one short real head-office turn
-  "$BIN" --data-dir "$DATA" --home "$FAKE_HOME" --ui-smoke "$OUT" --ui-smoke-phase "$phase" $CHAT \
+  "$BIN" --data-dir "$DATA" --home "$FAKE_HOME" --ui-smoke "$OUT" --ui-smoke-phase "$phase" $CHAT ${EXTRA[@]+"${EXTRA[@]}"} \
     > "$OUT/log-$phase.txt" 2>&1 &
   pid=$!
   if [[ "$phase" == close-quits || "$phase" == quit-real ]]; then

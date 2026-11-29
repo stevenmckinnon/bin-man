@@ -180,6 +180,10 @@ private struct DiskGauge: View {
                 ProgressView(value: disk.usedFraction)
                     .tint(disk.usedFraction > 0.9 ? .red : disk.usedFraction > 0.75 ? .orange : .accentColor)
                     .frame(width: 90)
+                    // Only a picture: the whole thing is one button, to a click and to VoiceOver (which
+                    // otherwise takes the bar for what this is, and offers nothing to press).
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 Text("\(disk.available.bytesString) free")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -194,6 +198,9 @@ private struct DiskGauge: View {
         }
         .buttonStyle(.plain)
         .help("\(disk.used.bytesString) used of \(disk.total.bytesString). \(survey.panelOpen ? "Click to go back to the bins." : "Click to see what's eating it.")")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { app.toggleWeighIn() }
         .accessibilityLabel("\(disk.available.bytesString) free of \(disk.total.bytesString)")
         .accessibilityHint(survey.panelOpen ? "Goes back to the bins" : "Shows what's eating the disk")
         .accessibilityIdentifier("disk-gauge")

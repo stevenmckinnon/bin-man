@@ -282,6 +282,31 @@ private struct SurveyCrumbs: View {
 
 private struct SurveyList: View {
     @Environment(SurveyStore.self) private var survey
+    @FocusState private var focused: Bool
+
+    /// In and out with the arrows. An outline keeps the arrow keys (and ⌘ with them) to itself, so
+    /// these are key equivalents, and they only exist while the list has the keyboard: the composer
+    /// and the transcript use the same ones.
+    private var keys: some View {
+        Group {
+            Button("Out") { survey.goUp() }.keyboardShortcut(.leftArrow, modifiers: [])
+            Button("Up a folder") { survey.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("In") { survey.drillIntoSelection() }.keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Into the folder") { survey.drillIntoSelection() }.keyboardShortcut(.downArrow, modifiers: .command)
+        }
+        .disabled(!focused)
+        .focusable(false)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The arrows work straight away, and carry on after looking inside something. Never taken from
+    /// someone typing.
+    private func takeFocus() {
+        if NSApp.keyWindow?.firstResponder is NSText { return }
+        focused = true
+    }
 
     var body: some View {
         @Bindable var survey = survey
@@ -321,15 +346,11 @@ private struct SurveyList: View {
                 }
             }
             .listStyle(.inset)
-            // On the list, not as menu-style shortcuts: the chat's transcript and composer use these too.
-            .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
-                guard press.modifiers.contains(.command) else { return .ignored }
-                if press.key == .upArrow { survey.goUp() } else { survey.drillIntoSelection() }
-                return .handled
-            }
+            .focused($focused)
+            .onAppear { takeFocus() }
+            .onChange(of: survey.path) { takeFocus() }
             .onKeyPress(.return) { survey.drillIntoSelection(); return .handled }
-            .onKeyPress(.rightArrow) { survey.drillIntoSelection(); return .handled }
-            .onKeyPress(.leftArrow) { survey.goUp(); return .handled }
+            .background { keys }
             .accessibilityIdentifier("survey-list")
         }
     }

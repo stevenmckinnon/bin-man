@@ -51,13 +51,72 @@ enum SmokeKit {
         // If someone's using the Mac and keeps the focus, a click on an inactive window would
         // only bring it forward. The run is about hit testing and actions, so take clicks first time.
         acceptFirstMouse(in: window)
+        watchDelivery()
+        let hit = window.contentView?.superview?.hitTest(point) ?? window.contentView?.hitTest(point)
+        lastClick = ClickRecord(point: point, window: window.title, windowNumber: window.windowNumber,
+                                hit: hit.map { String(describing: Swift.type(of: $0)) } ?? "nothing",
+                                appActive: NSApp.isActive, key: window.isKeyWindow, downs: [])
         for n in 1...clicks {
             guard let down = mouse(.leftMouseDown, at: point, in: window, clicks: n, flags: flags),
                   let up = mouse(.leftMouseUp, at: point, in: window, clicks: n, flags: flags) else { return }
+            lastClick?.downs.append(down.eventNumber)
             NSApp.postEvent(down, atStart: false)
             NSApp.postEvent(up, atStart: false)
         }
         await sleep(0.25)
+    }
+
+    /// What the last click was and whether AppKit was ever given it, for the log of a failed check.
+    struct ClickRecord {
+        let point: NSPoint
+        let window: String
+        let windowNumber: Int
+        let hit: String
+        let appActive: Bool
+        let key: Bool
+        var downs: [Int]
+
+        @MainActor var words: String {
+            let got = downs.filter { SmokeKit.delivered.contains($0) }.count
+            return "last click \(Int(point.x)),\(Int(point.y)) in “\(window)” on \(hit), delivered \(got)/\(downs.count), app active \(appActive), window key \(key)"
+        }
+    }
+    static var lastClick: ClickRecord?
+    fileprivate static var delivered = Set<Int>()
+    private static var monitor: Any?
+
+    /// Notes each mouse-down of ours as the app takes it off its queue.
+    private static func watchDelivery() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            delivered.insert(event.eventNumber)
+            return event
+        }
+    }
+
+    // MARK: The machine
+
+    static var screenIsLocked: Bool {
+        ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    }
+
+    /// Seconds since anyone touched the keyboard or mouse (posted events don't count).
+    static var secondsSinceInput: Double {
+        [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel].map {
+            CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
+        }.min() ?? 0
+    }
+
+    /// Who has the keyboard, and what's in the way: one line, for failed checks.
+    static var state: String {
+        func name(_ w: NSWindow?) -> String { w.map { $0.title.isEmpty ? String(describing: Swift.type(of: $0)) : $0.title } ?? "none" }
+        let main = mainWindow
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"
+        return "app active \(NSApp.isActive) (front \(front)), key “\(name(NSApp.keyWindow))”, main key \(main?.isKeyWindow ?? false), "
+            + "responder \(main?.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none"), "
+            + "sheet “\(name(main?.attachedSheet))”, modal “\(name(NSApp.modalWindow))”, popovers \(popovers.count), settings \(settingsWindow != nil), "
+            + "on screen \(main?.occlusionState.contains(.visible) ?? false), locked \(screenIsLocked), "
+            + "last input \(String(format: "%.0f", secondsSinceInput)) s ago, mouse \(Int(NSEvent.mouseLocation.x)),\(Int(NSEvent.mouseLocation.y))"
     }
 
     private static var patched = Set<ObjectIdentifier>()
@@ -110,7 +169,9 @@ enum SmokeKit {
         static let up: (String, UInt16) = (String(UnicodeScalar(NSUpArrowFunctionKey)!), 126)
     }
 
-    static func key(_ characters: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = [], in window: NSWindow) async {
+    /// `viaApp`: through `NSApplication.sendEvent`, exactly as a real key arrives (key equivalents
+    /// included), when this app has the focus; straight to the window otherwise.
+    static func key(_ characters: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = [], in window: NSWindow, viaApp: Bool = false) async {
         let ignoring = flags.contains(.shift) ? characters : characters.lowercased()
         // Straight to the window, not through the queue: the queue only reaches the key window, and
         // someone using the Mac at the same time may own the focus.
@@ -120,9 +181,13 @@ enum SmokeKit {
                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                            context: nil, characters: characters, charactersIgnoringModifiers: ignoring,
                                            isARepeat: false, keyCode: code) else { continue }
-            if flags.contains(.command) {
+            if viaApp, NSApp.isActive, window.isKeyWindow {
+                NSApp.sendEvent(e)
+            } else if flags.contains(.command) {
                 guard type == .keyDown else { continue }
-                if !(NSApp.mainMenu?.performKeyEquivalent(with: e) ?? false) { _ = window.performKeyEquivalent(with: e) }
+                // As NSApplication does it: the menus, then the window's key equivalents, then whoever
+                // has the keyboard.
+                if !(NSApp.mainMenu?.performKeyEquivalent(with: e) ?? false), !window.performKeyEquivalent(with: e) { window.sendEvent(e) }
             } else {
                 window.sendEvent(e)
             }

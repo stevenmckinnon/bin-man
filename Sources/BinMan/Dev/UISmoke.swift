@@ -94,7 +94,69 @@ final class UISmoke {
         } else {
             failures.append("step \(stepNumber): \(what) (line \(line))")
             note("  FAIL \(what)")
+            note("       \(SmokeKit.state)")
+            note("       game \(String(describing: model.game.phase)), welcome \(app.welcomeStep != nil), replies on \(app.settings.general.offerReplies), panels memory \(app.memory.panelOpen) weigh-in \(app.survey.panelOpen), busy scan \(model.isScanning) bin \(model.isBinning)")
+            if let last = SmokeKit.lastClick { note("       \(last.words)") }
         }
+    }
+
+    /// Every time the app gains or loses the focus, with who has it, so a failure can be matched to it.
+    private func watchFocus() {
+        let center = NotificationCenter.default
+        func watch(_ name: Notification.Name, _ words: String) {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                MainActor.assumeIsolated {
+                    let w = (n.object as? NSWindow).map { " “\($0.title)”" } ?? ""
+                    self?.note("  ~ \(words)\(w): \(SmokeKit.state)")
+                }
+            }
+        }
+        watch(NSApplication.didBecomeActiveNotification, "app active")
+        watch(NSApplication.didResignActiveNotification, "app inactive")
+        watch(NSWindow.didResignKeyNotification, "lost key")
+        watch(NSWindow.didBecomeKeyNotification, "became key")
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            MainActor.assumeIsolated {
+                let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? "unknown"
+                self?.note("  ~ now in front: \(app)")
+            }
+        }
+    }
+
+    /// Someone clicking or typing on this Mac while it runs: their click can open a menu in the test's
+    /// own window, and a menu takes the next click of the run's. Counted, logged as it happens, and
+    /// said at the end, so a failed run that was disturbed says so itself.
+    private var realInput: [String] = []
+
+    private func watchRealInput() {
+        Task { [weak self] in
+            var last = Date.distantPast
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                for (type, words) in [(CGEventType.leftMouseDown, "a click"), (.rightMouseDown, "a right-click"), (.keyDown, "a key")] {
+                    let ago = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)
+                    let at = Date().addingTimeInterval(-ago)
+                    guard ago < 0.4, at.timeIntervalSince(last) > 0.3, at > self.started else { continue }
+                    last = at
+                    self.realInput.append(String(format: "%@ at %.1f s", words, at.timeIntervalSince(self.started)))
+                    self.note("  ! real input: \(words) (\(SmokeKit.state))")
+                }
+            }
+        }
+    }
+
+    /// `--steps a,b` (the names in `mainSteps`): only those, after the welcome and the first scan.
+    /// `--from a`: that one and everything after it.
+    private func wants(_ name: String, _ index: Int, _ names: [String]) -> Bool {
+        func value(_ flag: String) -> String? {
+            let args = CommandLine.arguments
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        if let only = value("--steps") { return only.split(separator: ",").map(String.init).contains(name) }
+        if let from = value("--from"), let start = names.firstIndex(of: from) { return index >= start }
+        return true
     }
 
     private func step(_ name: String) {
@@ -130,6 +192,7 @@ final class UISmoke {
         }
         text += failures.isEmpty ? "PASSED (\(stepNumber) steps)\n" : "FAILED:\n" + failures.joined(separator: "\n") + "\n"
         try? text.write(to: report, atomically: true, encoding: .utf8)
+        note("screen locked \(SmokeKit.screenIsLocked) at the end; real input while it ran: \(realInput.isEmpty ? "none" : realInput.joined(separator: ", "))")
         print(failures.isEmpty ? "ui-smoke \(phase): PASSED" : "ui-smoke \(phase): FAILED (\(failures.count))")
         fflush(stdout)
         app.chat.shutdown()
@@ -139,6 +202,9 @@ final class UISmoke {
     // MARK: Run
 
     private func run() async {
+        watchFocus()
+        watchRealInput()
+        note("screen locked \(SmokeKit.screenIsLocked), \(SmokeKit.state)")
         note("ui-smoke phase \(phase), data \(AppPaths.dataDirectory.path), home \(AppPaths.home.path)")
         SmokeKit.forceActivate()
         guard await SmokeKit.wait(10, { SmokeKit.mainWindow != nil }), let window = SmokeKit.mainWindow else {
@@ -214,34 +280,43 @@ final class UISmoke {
     private func mainPhase() async {
         await welcome()
         await waitForScan()
-        await street()
-        await rows()
-        await kerbBar()
-        await keepAndUndo()
-        await sections()
-        await drops()
-        await collection()
-        await emptySkip()
-        await emptyBinState()
-        await oldProjects()
-        await movedOut()
-        await uninstalling()
-        await stuckThings()
-        await chatPane()
-        await finds()
-        await replies()
-        await binRun()
-        await shelfAndAbout()
-        await settingsWindow()
-        await menuBar()
-        await memoryPanel()
-        await weighIn()
-        await keyboard()
-        await accessibilityAudit()
-        await appearances()
-        await bigList()
-        await closeAndReopen()
-        await prepareRelaunch()
+        let steps = mainSteps
+        let names = steps.map(\.name)
+        for (index, one) in steps.enumerated() where wants(one.name, index, names) {
+            await one.run()
+            await tidy(after: one.name)
+        }
+    }
+
+    private var mainSteps: [(name: String, run: @MainActor () async -> Void)] {
+        [("street", street), ("rows", rows), ("kerbBar", kerbBar), ("keep", keepAndUndo), ("sections", sections), ("drops", drops),
+         ("collection", collection), ("emptySkip", emptySkip), ("emptyBin", emptyBinState), ("oldProjects", oldProjects),
+         ("movedOut", movedOut), ("uninstalling", uninstalling), ("stuck", stuckThings), ("chat", chatPane), ("finds", finds),
+         ("replies", replies), ("binRun", binRun), ("shelf", shelfAndAbout), ("settings", settingsWindow), ("menuBar", menuBar),
+         ("memory", memoryPanel), ("weighIn", weighIn), ("keyboard", keyboard), ("accessibility", accessibilityAudit),
+         ("appearances", appearances), ("bigList", bigList), ("closeAndReopen", closeAndReopen), ("prepareRelaunch", prepareRelaunch)]
+    }
+
+    /// One group's failure mustn't become every later group's. Anything left in the way is a failure
+    /// of the group that left it, and is put right before the next.
+    private func tidy(after name: String) async {
+        if game.isUp {
+            check(false, "\(name) left the game up (\(game.phase))")
+            game.leave()
+        }
+        if name != "settings", !app.settings.general.offerReplies {
+            check(false, "\(name) left Offer replies off")
+            app.settings.general.offerReplies = true
+        }
+        if let sheet = window.attachedSheet {
+            check(false, "\(name) left a sheet up")
+            window.endSheet(sheet)
+        }
+        if SmokeKit.settingsWindow != nil, name != "settings" {
+            check(false, "\(name) left Settings open")
+            SmokeKit.settingsWindow?.close()
+        }
+        await SmokeKit.sleep(0.1)
     }
 
     private func welcome() async {
@@ -1879,9 +1954,22 @@ final class UISmoke {
         app.memory.panelOpen = false
         model.resetRepliesForSmoke()
         if let gauge = SmokeKit.find(window, role: .button, where: { $0.name.contains("free of") }) {
-            await SmokeKit.click(SmokeKit.center(of: gauge, in: window), in: window)
+            check(gauge.press(), "VoiceOver's press works on the gauge")
+            await SmokeKit.wait(2) { survey.panelOpen }
+            check(survey.panelOpen, "and opens the weigh-in")
+            survey.panelOpen = false
+            await SmokeKit.sleep(0.3)
+            // A real click, on the bar itself and not just the words beside it.
+            let f = gauge.frame
+            await SmokeKit.click(window.convertPoint(fromScreen: NSPoint(x: f.minX + 40, y: f.midY)), in: window)
+            await SmokeKit.wait(2) { survey.panelOpen }
+            check(survey.panelOpen, "a click on the bar opens it")
+            survey.panelOpen = false
+            await SmokeKit.sleep(0.3)
+            await SmokeKit.click(window.convertPoint(fromScreen: NSPoint(x: f.maxX - 25, y: f.midY)), in: window)
         } else {
             check(false, "the gauge is a button")
+            for n in SmokeKit.walk(window) where n.name.contains("free") { note("  ax \(n.role) '\(n.name)' id '\(n.identifier)' \(n.frame)") }
         }
         await SmokeKit.wait(3) { survey.panelOpen }
         check(survey.panelOpen && !survey.hasResults, "open, and nothing walked yet")
@@ -1950,12 +2038,73 @@ final class UISmoke {
         check(survey.details.values.allSatisfy { !$0.verdict.isAllowed }, "and can't be put out")
         snap("weigh-in-simulators")
 
+        step("weigh-in: every way in (View menu, his reply, the chat with no head office)")
+        survey.panelOpen = false
+        await SmokeKit.key("d", code: 2, flags: .command, in: window)
+        await SmokeKit.wait(2) { survey.panelOpen }
+        check(survey.panelOpen, "⌘D opens it")
+        await SmokeKit.key("d", code: 2, flags: .command, in: window)
+        await SmokeKit.wait(2) { !survey.panelOpen }
+        check(!survey.panelOpen, "and closes it")
+        let shelfItem = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.title.hasPrefix("Weigh-In") }
+        check(shelfItem?.keyEquivalent == "d", "the View menu has it (\(shelfItem?.title ?? "missing"))")
+        chat.loadSample([], available: false)
+        chat.paneOpen = true
+        await SmokeKit.sleep(0.6)
+        await click("What's eating my disk?", role: .button)
+        await SmokeKit.wait(2) { survey.panelOpen }
+        check(survey.panelOpen, "the chat pane's question opens it when head office isn't there")
+        chat.loadSample([])
+        // Keyboard: the list has it once you're looking round (never taken from the composer).
+        window.makeFirstResponder(nil)
+        survey.open(["Library"])
+        await SmokeKit.sleep(0.4)
+        let up = (String(UnicodeScalar(NSUpArrowFunctionKey)!), UInt16(126)), left = (String(UnicodeScalar(NSLeftArrowFunctionKey)!), UInt16(123))
+        let down = (String(UnicodeScalar(NSDownArrowFunctionKey)!), UInt16(125)), right = (String(UnicodeScalar(NSRightArrowFunctionKey)!), UInt16(124))
+        func responder() -> String { window.firstResponder.map { String(describing: type(of: $0)) } ?? "none" }
+        check(responder().contains("Outline") || responder().contains("List"), "the list takes the keyboard (\(responder()))")
+        await SmokeKit.key(up.0, code: up.1, flags: [.command, .function, .numericPad], in: window, viaApp: true)
+        check(survey.path.isEmpty && survey.selection == home + "/Library", "Command-Up comes out, with Library selected (\(survey.path))")
+        await SmokeKit.sleep(0.3)
+        await SmokeKit.key(SmokeKit.Key.returnKey.0, code: SmokeKit.Key.returnKey.1, in: window, viaApp: true)
+        check(survey.path == ["Library"], "Return looks inside the selected folder (\(survey.path))")
+        await SmokeKit.sleep(0.3)
+        let first = survey.selection
+        await SmokeKit.key(down.0, code: down.1, flags: [.function, .numericPad], in: window, viaApp: true)
+        check(survey.selection != first, "Down moves the selection")
+        await SmokeKit.key(left.0, code: left.1, flags: [.function, .numericPad], in: window, viaApp: true)
+        check(survey.path.isEmpty, "Left comes out")
+        await SmokeKit.sleep(0.3)
+        await SmokeKit.key(right.0, code: right.1, flags: [.function, .numericPad], in: window, viaApp: true)
+        check(survey.path == ["Library"], "Right goes in")
+        await SmokeKit.sleep(0.3)
+        await SmokeKit.key(down.0, code: down.1, flags: [.command, .function, .numericPad], in: window, viaApp: true)
+        check(survey.path.count == 2, "Command-Down goes in (\(survey.path))")
+        chat.paneOpen = true
+        await SmokeKit.sleep(0.3)
+        if let composer {
+            window.makeFirstResponder(composer)
+            survey.open([])
+            await SmokeKit.sleep(0.4)
+            check(window.firstResponder is NSText, "but never from someone typing (\(responder()))")
+        }
+        survey.open([])
+
         step("weigh-in: the game blocks it, and Esc goes back to the bins")
         survey.open([])
         await SmokeKit.wait(5) { !survey.details.isEmpty }
-        await click("Back to the bins", role: .button)
+        if !survey.panelOpen { app.showWeighIn() }
+        await SmokeKit.sleep(0.3)
+        check(await click("Back to the bins", role: .button), "the way back is there")
         await SmokeKit.wait(2) { !survey.panelOpen }
         check(!survey.panelOpen, "back to the bins")
+        // (With the composer focused, the first Esc is the composer's own: it hands the keyboard back.)
+        window.makeFirstResponder(nil)
+        app.showWeighIn()
+        await SmokeKit.sleep(0.4)
+        await SmokeKit.key(SmokeKit.Key.escape.0, code: SmokeKit.Key.escape.1, in: window)
+        await SmokeKit.wait(2) { !survey.panelOpen }
+        check(!survey.panelOpen, "Esc closes it")
         app.showWeighIn()
         if let bin = model.bins.first(where: { $0.id == "caches" }) {
             survey.showBin(bin)
@@ -2407,7 +2556,11 @@ final class UISmoke {
     /// A real capture of the window as it is on screen (`screencapture -l`), when it is on screen
     /// and this Mac allows capturing. The usual snapshots draw the window offscreen; these show
     /// what a person would see.
+    ///
+    /// Only with `--screen-captures`: macOS can put up its own alert about screen recording, which
+    /// takes the focus and pauses the game under the checks (it did: 0.14's first run).
     private func screenCapture(_ name: String) {
+        guard CommandLine.arguments.contains("--screen-captures") else { return }
         guard window.occlusionState.contains(.visible), CGPreflightScreenCaptureAccess() else {
             note("  (no screen capture for \(name): the window isn't on screen)")
             return
