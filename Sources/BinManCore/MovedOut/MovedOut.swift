@@ -278,7 +278,7 @@ public struct MovedOutFinder: Sendable {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
             // The place itself must be where it says: a Caches folder that's a link is left alone.
             guard let real = PathPolicy.realPath(folder), PathPolicy.samePath(real, folder),
-                  let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+                  let names = try? QuietFolder.names(folder) else { continue }
             for name in names.sorted() where !name.hasPrefix(".") {
                 if cancel.isCancelled { return MovedOutSearch() }
                 guard let id = MovedOutRules.bundleID(of: name, in: place), MovedOutRules.reserved(id) == nil else { continue }
@@ -390,7 +390,7 @@ public struct MovedOutFinder: Sendable {
         var out: [(String, String, Date)] = []
         for place in [AppLeftovers.Place.preferencesByHost, .groupContainers, .launchAgents] {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".") {
+            for name in (try? QuietFolder.names(folder)) ?? [] where !name.hasPrefix(".") {
                 guard let modified = Self.stamp((folder as NSString).appendingPathComponent(name))?.modified else { continue }
                 out.append((place.rawValue, name, modified))
             }
@@ -424,12 +424,14 @@ public struct MovedOutFinder: Sendable {
         var seen = 0
         var stack: [(String, Int)] = [(path, 0)]
         while let (folder, depth) = stack.popLast() {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return .unknown }
+            guard let names = try? QuietFolder.names(folder) else { return .unknown }
             for name in names {
                 seen += 1
                 if seen > limits.entries { return .unknown }
                 if seen % 256 == 0, cancel.isCancelled || Date().timeIntervalSince(started) > limits.seconds { return .unknown }
                 if ProjectActivity.isJunk(name) { continue }
+                // Something private in it: nothing to do with him, whatever its date.
+                if PrivatePlaces.shared.why(name: name) != nil { return .unknown }
                 let child = (folder as NSString).appendingPathComponent(name)
                 guard let entry = stamp(child) else { return .unknown }
                 if entry.modified > newest {

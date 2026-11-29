@@ -19,8 +19,8 @@ enum FileWalker {
     private static let checkEvery = 512
 
     /// Bytes on disk of a file or folder, recursively. Hard-linked files count once.
-    /// Nil if cancelled part-way. The scanner uses the faster `BulkSizer`; this simple walk is kept
-    /// as the reference the tests check `BulkSizer` against.
+    /// Nil if cancelled part-way. The app uses `BulkSizer`; this simple walk knows nothing of private
+    /// places and is only kept as the reference the tests check it against.
     static func allocatedSize(atPath path: String, cancel: CancellationFlag) -> Int64? {
         var total: Int64 = 0
         var seenLinks = Set<FileID>()
@@ -45,14 +45,19 @@ enum FileWalker {
                            cancel: CancellationFlag, shouldDescend: (String) -> Bool) -> [LargeFile]? {
         var found: [LargeFile] = []
         let cutoffSeconds = cutoff.timeIntervalSince1970
+        if QuietFolder.isDataless(root) { return [] }
+        QuietFolder.note(root)
         let finished = walk(root, cancel: cancel) { fts, entry in
             let info = Int32(entry.pointee.fts_info)
             if info == FTS_D {
                 guard entry.pointee.fts_level > 0 else { return }
                 let path = String(cString: entry.pointee.fts_path)
                 let folder = name(of: entry)
-                if folder.hasPrefix(".") || skipFolderNames.contains(folder) || isPackage(path: path, name: folder) || !shouldDescend(path) {
+                if folder.hasPrefix(".") || skipFolderNames.contains(folder) || isCloud(entry) || !shouldDescend(path)
+                    || isPackage(path: path, name: folder) {
                     fts_set(fts, entry, FTS_SKIP)
+                } else {
+                    QuietFolder.note(path)
                 }
                 return
             }
@@ -66,90 +71,10 @@ enum FileWalker {
         return finished ? found : nil
     }
 
-    struct Bucket: Sendable {
-        let path: String
-        let isDirectory: Bool
-        let isPackage: Bool
-        let modified: Date
-        var bytes: Int64 = 0
-        var files: Int = 0
+    /// Kept in the cloud: listing it would download it.
+    private static func isCloud(_ entry: UnsafeMutablePointer<FTSENT>) -> Bool {
+        (entry.pointee.fts_statp?.pointee.st_flags ?? 0) & UInt32(SF_DATALESS) != 0
     }
-
-    struct BucketWalk: Sendable {
-        var buckets: [Bucket]
-        /// Folders not entered because `mayEnter` turned them down.
-        var skipped: Int
-        /// False when cancelled part-way: sizes are a floor and some things may be missing.
-        var complete: Bool
-    }
-
-    /// Splits everything under `root` into non-overlapping pieces no deeper than `depth`: each
-    /// folder exactly `depth` levels down (measured whole), each file at or above that depth, and
-    /// each package (an app, a Photos library) wherever it's met, since a package is one thing.
-    /// The pieces add up to the whole. Links are never followed; folders `mayEnter` refuses are
-    /// skipped and counted.
-    static func buckets(under root: String, depth: Int, cancel: CancellationFlag,
-                        mayEnter: (String) -> Bool) -> BucketWalk {
-        var buckets: [Bucket] = []
-        var open: Int?            // index of the folder bucket we're inside, if any
-        var openLevel = 0
-        var skipped = 0
-        var seenLinks = Set<FileID>()
-        let maxDepth = max(1, depth)
-
-        func mtime(_ st: stat) -> Date {
-            Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9)
-        }
-
-        let finished = walk(root, cancel: cancel) { fts, entry in
-            let info = Int32(entry.pointee.fts_info)
-            let level = Int(entry.pointee.fts_level)
-            guard level > 0 else { return }
-            switch info {
-            case FTS_D:
-                if open != nil { return }
-                let path = String(cString: entry.pointee.fts_path)
-                guard mayEnter(path) else { skipped += 1; fts_set(fts, entry, FTS_SKIP); return }
-                let package = isPackage(path: path, name: name(of: entry))
-                if level >= maxDepth || package, let st = entry.pointee.fts_statp?.pointee {
-                    buckets.append(Bucket(path: path, isDirectory: true, isPackage: package, modified: mtime(st)))
-                    open = buckets.count - 1
-                    openLevel = level
-                }
-            case FTS_DP:
-                if open != nil, level == openLevel { open = nil }
-            case FTS_F:
-                guard let st = entry.pointee.fts_statp?.pointee else { return }
-                if st.st_nlink > 1, !seenLinks.insert(FileID(st)).inserted { return }
-                let bytes = Int64(st.st_blocks) * 512
-                if let index = open {
-                    buckets[index].bytes += bytes
-                    buckets[index].files += 1
-                } else {
-                    buckets.append(Bucket(path: String(cString: entry.pointee.fts_path), isDirectory: false,
-                                          isPackage: false, modified: mtime(st), bytes: bytes, files: 1))
-                }
-            default:
-                break // links, unreadable folders, the rest: not followed, not counted
-            }
-        }
-        return BucketWalk(buckets: buckets, skipped: skipped, complete: finished)
-    }
-
-    /// Visits every entry under `root`, letting `visit` skip folders. For the leftover hunts, which
-    /// decide folder by folder whether to go in. Returns false if cancelled part-way.
-    static func visit(_ root: String, cancel: CancellationFlag,
-                      _ body: (_ path: String, _ name: String, _ level: Int, _ isDirectory: Bool) -> VisitDecision) -> Bool {
-        walk(root, cancel: cancel) { fts, entry in
-            let info = Int32(entry.pointee.fts_info)
-            guard info == FTS_D || info == FTS_F else { return }
-            let decision = body(String(cString: entry.pointee.fts_path), name(of: entry),
-                                Int(entry.pointee.fts_level), info == FTS_D)
-            if decision == .skip, info == FTS_D { fts_set(fts, entry, FTS_SKIP) }
-        }
-    }
-
-    enum VisitDecision { case descend, skip }
 
     static func isPackage(path: String) -> Bool {
         isPackage(path: path, name: (path as NSString).lastPathComponent)

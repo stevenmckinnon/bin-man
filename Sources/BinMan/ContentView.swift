@@ -405,6 +405,7 @@ private struct HeldLine: View {
     var body: some View {
         let system = held.filter { $0.hold == .system }
         let guarded = held.filter { $0.hold == .needsFullDiskAccess }
+        let privates = held.filter { $0.hold == .holdsPrivate }
         VStack(alignment: .leading, spacing: 4) {
             if !system.isEmpty {
                 HStack(spacing: 6) {
@@ -426,6 +427,17 @@ private struct HeldLine: View {
                         .buttonStyle(.link)
                 }
                 .accessibilityElement(children: .combine)
+            }
+            if !privates.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock").foregroundStyle(.secondary)
+                    Text("\(privates.count == 1 ? "1 thing here has" : "\(privates.count) things here have") something private inside (a Photos library or a keychain, say), so \(privates.count == 1 ? "it's" : "they're") left alone.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(privates.map(\.url)) }
+                        .buttonStyle(.link)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("held-private")
             }
         }
         .font(.caption)

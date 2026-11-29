@@ -1,21 +1,11 @@
 import Foundation
 
-/// Measures folders fast: several threads share a queue of directories, and each directory is read
-/// with `getattrlistbulk`, which hands back names, types and allocated sizes for a whole batch of
-/// entries in one system call instead of one `stat` per file. On a package cache with 400,000 files
-/// this is the difference between ten seconds and a couple.
-///
-/// Same rules as `FileWalker`: symlinks are never followed (they're reported as links and skipped,
-/// and directories are opened with `O_NOFOLLOW`), it stays on the starting volume, and it checks for
-/// cancellation as it goes.
+/// What something takes up on disk. The only way any bin, drop, proposal, uninstall or head-office
+/// tool adds up a folder, and it's the weigh-in's own walk (`DiskSurvey`), so one set of rules holds
+/// everywhere: private places are never opened (they're counted in `privatePlaces` and left out),
+/// nothing kept in the cloud is listed or downloaded, no other volume is crossed into, and no link
+/// is followed.
 enum BulkSizer {
-    /// Bytes on disk under `path` (or of `path`, if it's a file). Hard-linked files count once.
-    /// Nil if cancelled part-way.
-    static func allocatedSize(atPath path: String, threads: Int = 4, cancel: CancellationFlag) -> Int64? {
-        let m = measure(atPath: path, threads: threads, cancel: cancel)
-        return m.complete ? m.bytes : nil
-    }
-
     /// What `measure` found. When cancelled part-way, `complete` is false and the numbers are a floor.
     struct Measurement: Sendable, Equatable {
         var bytes: Int64 = 0
@@ -24,133 +14,61 @@ enum BulkSizer {
         /// Folders below the starting one.
         var folders: Int = 0
         var complete: Bool = true
+        /// Private places inside, not opened and not in the numbers.
+        var privatePlaces: Int = 0
+        /// Other places not opened (macOS wouldn't, another disk, the cloud), not in the numbers.
+        var notLooked: Int = 0
     }
 
-    /// Bytes, files and folders under `path`. A file is one file of its own size; a link or
-    /// anything else is nothing. Something missing measures as an empty, complete nothing.
-    static func measure(atPath path: String, threads: Int = 4, cancel: CancellationFlag) -> Measurement {
+    /// Bytes on disk under `path` (or of `path`, if it's a file). Hard-linked files count once.
+    /// Nil if cancelled part-way.
+    static func allocatedSize(atPath path: String, policy: PathPolicy, threads: Int = 4, cancel: CancellationFlag) -> Int64? {
+        let m = measure(atPath: path, policy: policy, threads: threads, cancel: cancel)
+        return m.complete ? m.bytes : nil
+    }
+
+    /// Bytes, files and folders under `path`. A file is one file of its own size; a link or anything
+    /// else is nothing. Something missing measures as an empty, complete nothing. Outside home, only
+    /// an app being uninstalled (`isApp`) is measured.
+    static func measure(atPath path: String, policy: PathPolicy, threads: Int = 4, cancel: CancellationFlag, isApp: Bool = false) -> Measurement {
         var st = stat()
         guard lstat(path, &st) == 0 else { return Measurement() }
         switch st.st_mode & S_IFMT {
-        case S_IFREG: return Measurement(bytes: Int64(st.st_blocks) * 512, files: 1)
+        case S_IFREG:
+            let real = PathPolicy.realPath(path) ?? path
+            if !isApp, !policy.mayListResolved(real) { return Measurement(privatePlaces: 1) }
+            if st.st_flags & UInt32(SF_DATALESS) != 0 { return Measurement(files: 1) }
+            return Measurement(bytes: Int64(st.st_blocks) * 512, files: 1)
         case S_IFDIR: break
         default: return Measurement()
         }
-
-        let work = WorkQueue(root: path)
-        let device = st.st_dev
-        let count = max(1, threads)
-        var tallies = [Tally](repeating: Tally(), count: count)
-        tallies.withUnsafeMutableBufferPointer { buffer in
-            let tallyBase = buffer.baseAddress!
-            DispatchQueue.concurrentPerform(iterations: count) { worker in
-                var tally = Tally()
-                while let dir = work.next() {
-                    if cancel.isCancelled { work.cancelAll(); break }
-                    let subdirs = read(dir, device: device, into: &tally)
-                    tally.folders += subdirs.count
-                    work.finished(dir, adding: subdirs)
-                }
-                tallyBase[worker] = tally
-            }
-        }
-
-        var result = Measurement(complete: !cancel.isCancelled)
-        var linked: [FileKey: Int64] = [:]
-        for tally in tallies {
-            result.bytes += tally.bytes
-            result.files += tally.files
-            result.folders += tally.folders
-            linked.merge(tally.linked) { first, _ in first }
-        }
-        result.bytes += linked.values.reduce(0, +)
-        result.files += linked.count
-        return result
+        let p = DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: .sizeOnly(for: policy, threads: threads, isApp: isApp))
+            .runToEnd(cancel: cancel)
+        return Measurement(bytes: p.bytes, files: p.files, folders: p.folders, complete: p.state == .finished && !cancel.isCancelled,
+                           privatePlaces: p.privatePlaces, notLooked: p.notLookedTotal)
     }
 
-    private struct FileKey: Hashable { let device: Int32; let inode: UInt64 }
-
-    private struct Tally {
-        var bytes: Int64 = 0
-        /// Files without extra hard links, and folders found.
-        var files = 0
-        var folders = 0
-        /// Files with more than one hard link, so they can be counted once across all threads.
-        var linked: [FileKey: Int64] = [:]
-    }
-
-    /// Reads one directory, adds its files to the tally, and returns its subdirectories.
-    private static func read(_ dir: String, device: Int32, into tally: inout Tally) -> [String] {
-        let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return [] }
-        defer { close(fd) }
-
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectory.bufferSize, alignment: 8)
-        defer { buffer.deallocate() }
-
-        var subdirs: [String] = []
-        let prefix = dir.hasSuffix("/") ? dir : dir + "/"
-        _ = BulkDirectory.read(fd, buffer: buffer) { entry in
-            // (Anything on another device is another volume mounted inside.)
-            guard entry.error == 0, (entry.device ?? device) == device else { return }
-            switch entry.kind {
-            case .folder:
-                if entry.nameLength > 0 { subdirs.append(prefix + entry.nameString) }
-            case .file:
-                if entry.links > 1 {
-                    tally.linked[FileKey(device: device, inode: entry.inode)] = entry.bytes
-                } else {
-                    tally.bytes += entry.bytes
-                    tally.files += 1
-                }
-            case .other:
-                break // symlinks, sockets, devices: never followed, not counted
-            }
-        }
-        return subdirs
-    }
-
-    /// Directories waiting to be read, shared between the worker threads. A worker that finds the
-    /// queue empty waits while others are still reading (they may add more), and everyone stops
-    /// once the queue is empty and nobody is busy.
-    private final class WorkQueue: @unchecked Sendable {
-        private let condition = NSCondition()
-        private var pending: [String]
-        private var busy = 0
-        private var stopped = false
-
-        init(root: String) { pending = [root] }
-
-        func next() -> String? {
-            condition.lock()
-            defer { condition.unlock() }
-            while pending.isEmpty && busy > 0 && !stopped { condition.wait() }
-            guard !stopped, let dir = pending.popLast() else { return nil }
-            busy += 1
-            return dir
-        }
-
-        func finished(_ dir: String, adding subdirs: [String]) {
-            condition.lock()
-            pending += subdirs
-            busy -= 1
-            condition.broadcast()
-            condition.unlock()
-        }
-
-        func cancelAll() {
-            condition.lock()
-            stopped = true
-            condition.broadcast()
-            condition.unlock()
-        }
+    /// Whether anything private is inside, stopping at the first. A folder like that is never binned.
+    static func holdsPrivate(_ path: String, policy: PathPolicy) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return false }
+        var options = SurveyOptions.sizeOnly(for: policy, threads: 4)
+        options.stopsAtPrivate = true
+        return DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: options).runToEnd().privatePlaces > 0
     }
 }
 
 /// Sizes for things that didn't come from a scan (a drop from Finder). Blocking: call off the main actor.
 public enum ItemSize {
     /// Bytes on disk under a folder or of a file, links not followed. Nil if cancelled.
-    public static func onDisk(_ url: URL, cancel: CancellationFlag = CancellationFlag()) -> Int64? {
-        BulkSizer.allocatedSize(atPath: url.path, threads: 4, cancel: cancel)
+    public static func onDisk(_ url: URL, policy: PathPolicy, cancel: CancellationFlag = CancellationFlag()) -> Int64? {
+        BulkSizer.allocatedSize(atPath: url.path, policy: policy, cancel: cancel)
+    }
+
+    /// The same, and whether something private is inside (which is never counted, and means the
+    /// whole isn't binned).
+    public static func look(_ url: URL, policy: PathPolicy, isApp: Bool = false) -> (bytes: Int64, holdsPrivate: Bool) {
+        let m = BulkSizer.measure(atPath: url.path, policy: policy, cancel: CancellationFlag(), isApp: isApp)
+        return (m.bytes, m.privatePlaces > 0)
     }
 }

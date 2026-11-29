@@ -554,11 +554,15 @@ final class BinManModel {
             }
         }
         let sized = await Task.detached(priority: .userInitiated) {
-            measurable.map { ($0, ItemSize.onDisk($0) ?? 0) }
+            measurable.map { ($0, ItemSize.look($0, policy: policy)) }
         }.value
         var added = 0
-        for (url, bytes) in sized {
-            switch kerb.drop(url, bytes: bytes) {
+        for (url, look) in sized {
+            if look.holdsPrivate {
+                refusals.append((url.lastPathComponent, HoldReason.holdsPrivate.explanation))
+                continue
+            }
+            switch kerb.drop(url, bytes: look.bytes) {
             case .added: added += 1
             case .alreadyOut: break
             case .refused(let why): refusals.append((url.lastPathComponent, why))

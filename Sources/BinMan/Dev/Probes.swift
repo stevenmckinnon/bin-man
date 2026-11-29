@@ -63,7 +63,7 @@ enum Probes {
             for project in search.projects.sorted(by: { $0.lastWorked < $1.lastWorked }) {
                 print("  \(display(project.path))  last worked on \(ProjectActivity.ago(project.lastWorked)) (\(ISO8601DateFormatter().string(from: project.lastWorked)))")
                 for candidate in project.candidates {
-                    let bytes = ItemSize.onDisk(URL(fileURLWithPath: candidate.path)) ?? 0
+                    let bytes = ItemSize.onDisk(URL(fileURLWithPath: candidate.path), policy: policy) ?? 0
                     total += bytes
                     print("    \(candidate.relative)  \(bytes.bytesString)  [\(candidate.evidence)]  \(candidate.rule.reason)")
                 }
@@ -161,7 +161,7 @@ enum Probes {
         for app in search.apps {
             print("\n\(app.name)  (\(app.id))")
             for item in app.items {
-                let bytes = item.hold == .needsFullDiskAccess ? 0 : ItemSize.onDisk(URL(fileURLWithPath: item.path)) ?? 0
+                let bytes = item.hold == .needsFullDiskAccess ? 0 : ItemSize.onDisk(URL(fileURLWithPath: item.path), policy: policy) ?? 0
                 if item.hold == nil { total += bytes }
                 let what = item.hold.map { "HELD (\($0.rawValue))" } ?? (item.rebuildable ? "rebuildable" : "its data")
                 print("  \(display(item.path))  \(bytes.sizeLabel)  \(what)  changed \(item.lastChanged.map { ProjectActivity.ago($0) } ?? "unknown")")

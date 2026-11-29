@@ -43,10 +43,33 @@ public struct SurveyOptions: Sendable {
     public var threads = 6
     /// Places (below home, lowercased) not to open.
     public var guarded: Set<String> = []
+    /// The names and dates of simulators, from their device.plist (`SimulatorDevice`).
+    public var namesSimulators = false
+    /// An app being uninstalled: the one thing outside home that's ever measured.
+    var isApp = false
+    /// Ends at the first private place met.
+    var stopsAtPrivate = false
     /// Tests only: called after each folder is read, before it's added up.
     var afterRead: (@Sendable (String) -> Void)?
 
     public init(guarded: Set<String> = []) { self.guarded = guarded }
+
+    /// Totals only: no rows, no names.
+    static func sizeOnly(for policy: PathPolicy, threads: Int, isApp: Bool = false) -> SurveyOptions {
+        var options = SurveyOptions(guarded: guardedPlaces(for: policy))
+        options.floor = .max
+        options.depth = 0
+        options.threads = threads
+        options.isApp = isApp
+        return options
+    }
+
+    /// The weigh-in's own.
+    public static func weighIn(for policy: PathPolicy) -> SurveyOptions {
+        var options = SurveyOptions(guarded: guardedPlaces(for: policy))
+        options.namesSimulators = SimulatorDevice.readsDevicePlist
+        return options
+    }
 
     /// Places where looking without Full Disk Access makes macOS ask about other apps' data or the
     /// media library. The ordinary scan never goes near them, so nor does the survey.
@@ -68,6 +91,10 @@ public struct SurveyOptions: Sendable {
 /// A simulated device's name and when it was last started, from the one file inside a device's
 /// folder that Bin Man reads: `device.plist`.
 public struct SimulatorDevice: Sendable, Hashable {
+    /// The one switch: with this off, device.plist is never opened and simulators are listed by their
+    /// folders' names and sizes. (Then PRIVACY.md's sentence about it goes too.)
+    public static let readsDevicePlist = true
+
     /// Below home.
     static let folder = "/Library/Developer/CoreSimulator/Devices"
 

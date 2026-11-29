@@ -42,7 +42,7 @@ final class SurveyStore {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var detailTask: Task<Void, Never>?
     /// How a survey is made; the smoke run and tests can shrink its options.
-    @ObservationIgnored var makeSurvey: (PathPolicy) -> DiskSurvey = { DiskSurvey(policy: $0) }
+    @ObservationIgnored var makeSurvey: (PathPolicy) -> DiskSurvey = { DiskSurvey(policy: $0, options: .weighIn(for: $0)) }
 
     /// Between updates while he walks.
     static let pollInterval: Duration = .milliseconds(400)

@@ -84,7 +84,7 @@ public struct AppLeftovers {
 
         for place in Place.removedAppPlaces {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            guard policy.mayListResolved(folder), let names = try? QuietFolder.names(folder) else { continue }
             for name in names {
                 guard !name.hasPrefix(".") else { continue }
                 let path = (folder as NSString).appendingPathComponent(name)
@@ -96,7 +96,8 @@ public struct AppLeftovers {
                 var targets = [path]
                 if place == .containers {
                     let caches = (path as NSString).appendingPathComponent("Data/Library/Caches")
-                    targets = ((try? FileManager.default.contentsOfDirectory(atPath: caches)) ?? [])
+                    guard policy.mayListResolved(caches) else { continue }
+                    targets = ((try? QuietFolder.names(caches)) ?? [])
                         .filter { !$0.hasPrefix(".") }.map { (caches as NSString).appendingPathComponent($0) }
                 }
                 for target in targets {
@@ -133,13 +134,14 @@ public struct AppLeftovers {
         var rows: [(fields: [String: JSONValue], bytes: Int64)] = []
         var timedOut = 0
         for c in candidates {
-            let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: c.path, threads: 4, cancel: deadline.flag)
+            let m = deadline.expired ? nil : BulkSizer.measure(atPath: c.path, policy: policy, threads: 4, cancel: deadline.flag)
+            let bytes = m?.complete == true ? m?.bytes : nil
             if bytes == nil { timedOut += 1 }
             var f: [String: JSONValue] = [
                 "path": .string(format.display(c.path)), "owner": .string(c.owner), "place": .string(c.place.rawValue),
                 "evidence": .array(c.evidence.map { .string($0) }), "confidence": .string(c.confidence),
             ]
-            f.merge(format.sizeFields(bytes)) { a, _ in a }
+            f.merge(format.sizeFields(m)) { a, _ in a }
             f.merge(format.dateFields(c.modified)) { a, _ in a }
             if policy.keep.entry(coveringResolved: c.path) != nil { f["kept"] = true }
             if inBin.contains(c.path) { f["in_moved_out_bin"] = true }
@@ -149,14 +151,15 @@ public struct AppLeftovers {
         let reported = Set(candidates.map(\.path))
         for app in movedOut.apps {
             for item in app.items where !reported.contains(item.path) && item.hold == nil && policy.mayBin(URL(fileURLWithPath: item.path)).isAllowed {
-                let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: item.path, threads: 4, cancel: deadline.flag)
+                let m = deadline.expired ? nil : BulkSizer.measure(atPath: item.path, policy: policy, threads: 4, cancel: deadline.flag)
+                let bytes = m?.complete == true ? m?.bytes : nil
                 if bytes == nil { timedOut += 1 }
                 var f: [String: JSONValue] = [
                     "path": .string(format.display(item.path)), "owner": .string(item.id), "place": .string(item.place.rawValue),
                     "evidence": .array([.string("no installed app has the bundle id \(item.id)")]), "confidence": "high",
                     "in_moved_out_bin": true,
                 ]
-                f.merge(format.sizeFields(bytes)) { a, _ in a }
+                f.merge(format.sizeFields(m)) { a, _ in a }
                 f.merge(format.dateFields(item.lastChanged)) { a, _ in a }
                 rows.append((f, bytes ?? -1))
             }

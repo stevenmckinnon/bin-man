@@ -9,12 +9,16 @@ public enum HoldReason: String, Codable, Sendable, Hashable {
     /// macOS guards it: everything directly in `~/Library/Containers` and `~/Library/Group
     /// Containers`. Without Full Disk Access a move is refused with EPERM (see `SystemMoveFacts`).
     case needsFullDiskAccess
+    /// Something private is inside it (a Photos library, a keychain): taking the folder would take
+    /// that too, so it's left alone.
+    case holdsPrivate
 
     /// Plain words, for rows and the kerb.
     public var explanation: String {
         switch self {
         case .system: "It belongs to the system, so moving it needs an administrator's password. Finder can do that; Bin Man can't."
         case .needsFullDiskAccess: "macOS is guarding this: Bin Man needs Full Disk Access to remove another app's container."
+        case .holdsPrivate: "There's something private inside, like a Photos library or a keychain. Bin Man leaves the whole folder alone."
         }
     }
 }
@@ -201,6 +205,11 @@ public struct CollectProblem: Codable, Sendable, Hashable {
     }
 
     public static func hold(_ reason: HoldReason) -> CollectProblem {
-        CollectProblem(code: reason == .system ? .system : .needsFullDiskAccess, message: reason.explanation)
+        let code: Code = switch reason {
+        case .system: .system
+        case .needsFullDiskAccess: .needsFullDiskAccess
+        case .holdsPrivate: .refused
+        }
+        return CollectProblem(code: code, message: reason.explanation)
     }
 }

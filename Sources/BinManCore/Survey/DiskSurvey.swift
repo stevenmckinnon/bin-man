@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
 /// - Nothing is downloaded and no access time changes: files and folders kept in the cloud
 ///   (`SF_DATALESS`) count as nothing and are never opened, and every thread runs with
 ///   materialising, access-time updates and mount triggers switched off.
+/// - It's also how everything else in the app adds up a folder (`BulkSizer`), so these are the rules
+///   for a scan, a drop, a proposal, an uninstall and head office's tools too.
 /// - The places `PathPolicy` refuses are never opened; they're counted, not named, and not measured
 ///   (a total can't be had without listing what's inside).
 /// - Places that would make macOS ask a *new* permission question (`SurveyOptions.guarded`) aren't
@@ -40,10 +42,10 @@ public final class DiskSurvey: @unchecked Sendable {
         let resolved = PathPolicy.realPath((root ?? policy.home).path) ?? (root ?? policy.home).path
         self.policy = policy
         self.root = resolved
-        let options = options ?? SurveyOptions(guarded: SurveyOptions.guardedPlaces(for: policy))
+        let options = options ?? .weighIn(for: policy)
         self.options = options
         guarded = options.guarded
-        privatePlaces = PrivatePlaces()
+        privatePlaces = PrivatePlaces.shared
         rootRelative = (policy.relativeToHome(resolved) ?? "").lowercased()
         tree = Tree(floor: options.floor)
     }
@@ -77,26 +79,56 @@ public final class DiskSurvey: @unchecked Sendable {
         lock.lock()
         guard state == .notStarted else { lock.unlock(); return }
         startedAt = Date()
-        var st = stat()
-        guard policy.mayListResolved(root), lstat(root, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else {
+        begin()
+        if state == .walking { addThread() }
+        lock.unlock()
+    }
+
+    /// With the lock held: the starting folder, or why there's nothing to walk.
+    private func begin() {
+        var st = stat(), home = stat()
+        func nothing() {
             state = .finished
             endedAt = startedAt
             tree.nodes[0].pending = 0
-            lock.unlock()
-            return
         }
+        func unopened(_ why: SurveyNotLooked) {
+            tree.nodes[0].refused = why
+            tree.nodes[0].notLookedInside = 1
+            tree.notLookedCounts[why] = 1
+            nothing()
+        }
+        let isInHome = policy.relativeToHome(root) != nil
+        guard isInHome || options.isApp else { return nothing() }
+        if isInHome, !policy.mayListResolved(root) {
+            tree.nodes[0].privateInside = 1
+            return nothing()
+        }
+        guard lstat(root, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nothing() }
+        if st.st_flags & UInt32(SF_DATALESS) != 0 { return unopened(.cloud) }
+        if isInHome, guarded.contains(rootRelative) { return unopened(.needsFullDiskAccess) }
+        // Somewhere in home that's another disk: not his to look at.
+        if isInHome, lstat(policy.home.path, &home) == 0, home.st_dev != st.st_dev { return unopened(.otherVolume) }
         device = st.st_dev
         state = .walking
-        work = [Work(path: root, node: 0, flat: false, depth: 0, relative: rootRelative)]
+        work = [Work(path: root, node: 0, flat: options.depth == 0, depth: 0, relative: isInHome ? rootRelative : nil)]
         tree.nodes[0].pending = 1
-        lock.unlock()
-        for index in 0..<max(1, options.threads) {
-            let thread = Thread { [self] in run() }
-            thread.name = "binman.survey.\(index)"
-            thread.qualityOfService = .userInitiated
-            thread.start()
-        }
     }
+
+    /// How many are working (or starting to).
+    private var threads = 0
+
+    /// With the lock held. Another thread, while there's enough waiting for one to be worth it.
+    private func addThread() {
+        guard threads < max(1, options.threads) else { return }
+        threads += 1
+        let thread = Thread { [self] in run(cancel: cancel) }
+        thread.name = "binman.survey.\(threads)"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    private var cancel: CancellationFlag?
 
     /// Stops now. What's been weighed so far stays, marked partial. Doesn't wait for a thread stuck
     /// behind a permission prompt: whatever it finds later is thrown away.
@@ -109,7 +141,16 @@ public final class DiskSurvey: @unchecked Sendable {
     /// Runs to the end on this thread's time (tests, the probe, checking one folder).
     @discardableResult
     public func runToEnd(cancel: CancellationFlag? = nil) -> SurveyProgress {
-        start()
+        lock.lock()
+        self.cancel = cancel
+        if state == .notStarted {
+            startedAt = Date()
+            begin()
+            threads = 1 // this one
+        }
+        lock.unlock()
+        run(cancel: cancel)
+        // Others may still be on their last folder.
         lock.lock()
         while state == .walking {
             _ = lock.wait(until: Date().addingTimeInterval(0.05))
@@ -128,18 +169,21 @@ public final class DiskSurvey: @unchecked Sendable {
         lock.broadcast()
     }
 
-    private func run() {
-        // Belt and braces for this thread only, which ends with the walk: never download, never
-        // change an access time, never mount anything.
-        _ = setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
-        _ = setiopolicy_np(IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_THREAD, IOPOL_ATIME_UPDATES_OFF)
-        _ = setiopolicy_np(IOPOL_TYPE_VFS_TRIGGER_RESOLVE, IOPOL_SCOPE_THREAD, IOPOL_VFS_TRIGGER_RESOLVE_OFF)
+    private func run(cancel: CancellationFlag?) {
+        // Belt and braces: never download, never change an access time, never mount anything.
+        QuietFolder.quietly { walk(cancel: cancel) }
+    }
+
+    private func walk(cancel: CancellationFlag?) {
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectory.bufferSize, alignment: 8)
         defer { buffer.deallocate() }
 
         lock.lock()
         while true {
-            while work.isEmpty, busy > 0, state == .walking { lock.wait() }
+            while work.isEmpty, busy > 0, state == .walking, cancel?.isCancelled != true {
+                if cancel == nil { lock.wait() } else { _ = lock.wait(until: Date().addingTimeInterval(0.05)) }
+            }
+            if cancel?.isCancelled == true, state == .walking { end(.stopped) }
             guard state == .walking, let item = work.popLast() else { break }
             busy += 1
             if !item.flat { current = item.path }
@@ -153,7 +197,14 @@ public final class DiskSurvey: @unchecked Sendable {
             busy -= 1
             guard state == .walking else { break }
             commit(reading, for: item)
-            if work.isEmpty, busy == 0 { end(.finished) } else { lock.broadcast() }
+            if options.stopsAtPrivate, tree.nodes[0].privateInside > 0 {
+                end(.stopped)
+            } else if work.isEmpty, busy == 0 {
+                end(.finished)
+            } else {
+                if work.count >= 4 { addThread() }
+                lock.broadcast()
+            }
         }
         lock.unlock()
     }
@@ -241,7 +292,7 @@ public final class DiskSurvey: @unchecked Sendable {
             out.isPartial = true
             if out.folders.isEmpty, out.files.isEmpty, out.smallFiles == 0 { out.refused = Self.reason(problem) }
         }
-        if item.path.hasSuffix(SimulatorDevice.folder), item.path == policy.home.path + SimulatorDevice.folder {
+        if options.namesSimulators, item.path == policy.home.path + SimulatorDevice.folder {
             for folder in out.folders {
                 if let device = SimulatorDevice.read(folder: item.path + "/" + folder.name) { out.simulators[folder.name] = device }
             }
@@ -253,6 +304,7 @@ public final class DiskSurvey: @unchecked Sendable {
     /// in steps.
     static func openFolder(_ path: String) -> Int32 {
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK
+        QuietFolder.note(path)
         let direct = open(path, flags)
         guard direct < 0, errno == ENAMETOOLONG else { return direct }
         var fd: Int32 = -1
@@ -660,6 +712,8 @@ struct SurveyTree {
 /// `PathPolicy`'s private places, arranged so a walk can ask about every folder cheaply. Built from
 /// the policy's own lists (a test checks the two never disagree).
 struct PrivatePlaces {
+    static let shared = PrivatePlaces()
+
     private let exact: [String: String]
     private let above: Set<String>
 
@@ -684,6 +738,12 @@ struct PrivatePlaces {
     /// Something private can be inside.
     func couldContain(_ relative: String) -> Bool { above.contains(relative) }
     func why(fileExtension: String?) -> String? { fileExtension.flatMap { PathPolicy.sensitiveExtensions[$0] } }
+
+    /// By its name alone: a Photos library, a keychain, wherever it is.
+    func why(name: String) -> String? {
+        guard let dot = name.lastIndex(of: ".") else { return nil }
+        return PathPolicy.sensitiveExtensions[name[name.index(after: dot)...].lowercased()]
+    }
 
     private static let extensions: [[UInt8]] = PathPolicy.sensitiveExtensions.keys.map { Array(("." + $0).utf8) }
 

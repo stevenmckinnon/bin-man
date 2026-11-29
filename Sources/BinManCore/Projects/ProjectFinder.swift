@@ -200,19 +200,23 @@ public enum ProjectActivity {
 
     /// `skip`: absolute paths not to walk (the candidates). Stops early at the first change after
     /// `cutoff`, since an active project needs no exact answer.
+    /// Private places inside the project aren't opened and their dates don't count; a folder kept in
+    /// the cloud can't be looked in, so the project can't be judged.
     static func judge(_ project: String, skip: Set<String>, cutoff: Date, limits: ProjectFinder.Limits,
-                      cancel: CancellationFlag) -> Verdict {
+                      policy: PathPolicy, cancel: CancellationFlag) -> Verdict {
         var newest = Date.distantPast
         var seen = 0
         let started = limits.clock()
         var stack = [project]
+        var top = stat()
+        guard lstat(project, &top) == 0 else { return .tooBig }
         func mtime(_ path: String) -> Date? {
             var st = stat()
             guard lstat(path, &st) == 0 else { return nil }
             return Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9)
         }
         while let folder = stack.popLast() {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            guard let names = try? QuietFolder.names(folder) else { continue }
             for name in names {
                 seen += 1
                 if seen > limits.maxProjectEntries { return .tooBig }
@@ -220,7 +224,7 @@ public enum ProjectActivity {
                     if cancel.isCancelled { return .tooBig }
                     if limits.clock().timeIntervalSince(started) > limits.projectSeconds { return .tooBig }
                 }
-                if isJunk(name) { continue }
+                if isJunk(name) || PrivatePlaces.shared.why(name: name) != nil { continue }
                 let path = (folder as NSString).appendingPathComponent(name)
                 if skip.contains(path) { continue }
                 var st = stat()
@@ -235,6 +239,8 @@ public enum ProjectActivity {
                         continue
                     }
                     if vcs.contains(name) || generated.contains(name) { continue }
+                    guard st.st_dev == top.st_dev, policy.mayListResolved(path) else { continue }
+                    if st.st_flags & UInt32(SF_DATALESS) != 0 { return .tooBig }
                     stack.append(path)
                     continue
                 }
@@ -338,7 +344,7 @@ public struct ProjectFinder: Sendable {
         }
         if offered.count < found.count { out.kept += 1 }
         guard !offered.isEmpty else { return }
-        switch ProjectActivity.judge(project, skip: Set(found.map(\.path)), cutoff: cutoff, limits: limits, cancel: cancel) {
+        switch ProjectActivity.judge(project, skip: Set(found.map(\.path)), cutoff: cutoff, limits: limits, policy: policy, cancel: cancel) {
         case .active: out.active += 1
         case .tooBig: out.tooBig += 1
         case .quiet(let date): out.projects.append(OldProject(path: project, lastWorked: date, candidates: offered))
@@ -370,13 +376,15 @@ public struct ProjectFinder: Sendable {
     /// are part of it, and their candidates are found by `candidates(in:)`.
     func projectFolders(under root: String, cancel: CancellationFlag) -> [String] {
         var found: [String] = []
+        guard policy.mayListResolved(root), let top = Entry.at(root) else { return [] }
+        let device = top.device
         var queue: [(String, Int)] = [(root, 0)]
         var index = 0
         while index < queue.count {
             let (folder, depth) = queue[index]
             index += 1
             if cancel.isCancelled || found.count >= limits.maxProjects { break }
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            guard let names = try? QuietFolder.names(folder) else { continue }
             if depth > 0, ProjectRules.isProject(Set(names)) {
                 found.append(folder)
                 continue
@@ -384,7 +392,7 @@ public struct ProjectFinder: Sendable {
             guard depth < limits.maxSearchDepth else { continue }
             for name in names.sorted() where !name.hasPrefix(".") && !ProjectRules.folderNames.contains(name) {
                 let path = (folder as NSString).appendingPathComponent(name)
-                guard Entry.at(path)?.kind == .folder, policy.mayListResolved(path),
+                guard let entry = Entry.at(path), entry.kind == .folder, !entry.isDataless, entry.device == device, policy.mayListResolved(path),
                       policy.keep.entry(coveringResolved: path) == nil else { continue }
                 queue.append((path, depth + 1))
             }
@@ -399,10 +407,11 @@ public struct ProjectFinder: Sendable {
         var out: [ProjectCandidate] = []
         var stack: [(String, Int)] = [(project, 0)]
         var looked = 0
+        let device = Entry.at(project)?.device
         while let (folder, depth) = stack.popLast() {
             looked += 1
             if looked > 5_000 { break }
-            guard let list = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            guard let list = try? QuietFolder.names(folder) else { continue }
             let names = Set(list)
             var claimed = Set<String>()
             for rule in ProjectRules.all {
@@ -422,7 +431,8 @@ public struct ProjectFinder: Sendable {
             // projects, and an unqualified one (a `build` of sources) is left entirely alone.
             for name in list.sorted(by: >) where !name.hasPrefix(".") && !ProjectRules.folderNames.contains(name) {
                 let path = (folder as NSString).appendingPathComponent(name)
-                guard Entry.at(path)?.kind == .folder, policy.mayListResolved(path) else { continue }
+                guard let entry = Entry.at(path), entry.kind == .folder, !entry.isDataless, entry.device == device,
+                      policy.mayListResolved(path) else { continue }
                 stack.append((path, depth + 1))
             }
         }
@@ -432,7 +442,7 @@ public struct ProjectFinder: Sendable {
     /// What proves this folder can be made again, or nil.
     static func proof(for rule: ProjectRule, at path: String, besideNames names: Set<String>) -> String? {
         if rule.bytecodeOnly {
-            guard let inside = try? FileManager.default.contentsOfDirectory(atPath: path), !inside.isEmpty,
+            guard let inside = try? QuietFolder.names(path), !inside.isEmpty,
                   inside.count <= 5_000, inside.allSatisfy({ $0.hasSuffix(".pyc") || ProjectActivity.isJunk($0) }) else { return nil }
             return "only Python bytecode inside"
         }

@@ -206,6 +206,11 @@ public struct PathPolicy: Sendable {
                            : "It's inside \(entry.name), which you asked Bin Man to keep.")
         }
         guard let relative = relativeToHome(resolved.path) else { return .denied("It's outside your home folder.") }
+        // Taking a folder takes what's in it: `Library/Application Support/Google` holds Chrome's profile.
+        // (What's private by its name, like a Photos library, is found when the folder's measured.)
+        if !relative.isEmpty, let why = Self.holdsSensitive(relative), relative.contains("/") {
+            return .denied("It holds \(why). Bin Man keeps out.")
+        }
         let parts = relative.split(separator: "/").map(String.init)
         switch parts.count {
         case 0:

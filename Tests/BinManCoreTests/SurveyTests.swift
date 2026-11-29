@@ -20,9 +20,9 @@ private func survey(_ home: TempDir, _ o: SurveyOptions = options()) -> DiskSurv
     return s
 }
 
-/// What `BulkSizer` (checked against `fts`) makes of a folder.
+/// What the plain `fts` walk makes of a folder: the independent reference.
 private func size(_ url: URL) -> Int64 {
-    BulkSizer.allocatedSize(atPath: url.path, cancel: CancellationFlag()) ?? -1
+    FileWalker.allocatedSize(atPath: url.path, cancel: CancellationFlag()) ?? -1
 }
 
 /// Every folder's rows come to its total, all the way down.
@@ -316,8 +316,20 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         #expect(s.progress.notLooked == [.otherVolume: 1])
         #expect(!everyName(s).contains("elsewhere"))
         #expect(s.folder()?.rows.contains { $0.name == "mounted" && $0.kind == .notLooked(.otherVolume) } == true)
-        // And starting from the mount itself stays on it.
-        #expect(DiskSurvey(policy: policy(home), root: home.path("mounted"), options: options()).runToEnd().files >= 1)
+        // Nor when it's where he's asked to start: another disk isn't his to look at.
+        let there = DiskSurvey(policy: policy(home), root: home.path("mounted"), options: options()).runToEnd()
+        #expect(there.files == 0)
+        #expect(there.notLooked == [.otherVolume: 1])
+        #expect(BulkSizer.measure(atPath: home.url.path, policy: policy(home), cancel: CancellationFlag()).notLooked == 1)
+        let tools = MCPTools(environment: ToolEnvironment(home: home.url, supportDirectory: home.path("support"), appFolders: [], commandFolders: []))
+        for name in ["measure", "list_folder", "largest_items", "find_dev_leftovers"] {
+            let key = name == "find_dev_leftovers" ? "root" : "path"
+            #expect(tools.call(name, arguments: [key: .string(home.path("mounted").path)])?.isError == true, "\(name)")
+        }
+        let listing = tools.call("list_folder", arguments: ["path": .string(home.url.path)])
+        let row = listing?.result["items"]?.array?.first { $0["name"] == "mounted" }
+        #expect(row?["other_disk"] == true)
+        #expect(row?["bytes"] == nil)
     }
 
     @Test func cloudEntriesAreToldApartByTheirFlag() {
@@ -522,7 +534,9 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         try home.file("elsewhere.plist", bytes: 10)
         try device("EEEE", nil)
         try home.link("Library/Developer/CoreSimulator/Devices/EEEE/device.plist", to: home.path("Library/Developer/CoreSimulator/Devices/AAAA/device.plist"))
-        let s = survey(home)
+        var o = options()
+        o.namesSimulators = true
+        let s = survey(home, o)
         let rows = try #require(s.folder(["Library", "Developer", "CoreSimulator", "Devices"])?.rows)
         #expect(rows.count == 5)
         #expect(rows.first { $0.name == "AAAA" }?.simulator == SimulatorDevice(name: "iPhone 18 Pro", runtime: "iOS 27.1", lastBooted: booted))

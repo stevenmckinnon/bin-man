@@ -63,6 +63,12 @@ public enum HeadOffice {
          less certain: ask before proposing it. Downloaded AI models (Hugging Face, LM Studio, Ollama) are in the \
          "Big files" bin, whole; parts of one can't be proposed.
          """),
+        ("0.14: no size counts what's in a private place any more. A total that leaves something out must say so, or it reads as the whole.",
+         """
+         Sizes leave out private places: when a result has excludes_private_places or excludes_not_looked_in, say \
+         the total leaves those out. You can't find out what they hold or how big they are, so don't guess. A folder \
+         with something private inside can't be proposed, and Bin Man won't bin it.
+         """),
         ("0.13: uninstalling. Only the user starts one, by dropping an app on him or File › Uninstall an App…; head office has no power here, by design (apps live outside home).",
          """
          Uninstalling apps: the user drops an app on Bin Man (or uses File › Uninstall an App…) and he shows what \

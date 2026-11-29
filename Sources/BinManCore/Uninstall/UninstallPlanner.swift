@@ -287,7 +287,7 @@ public struct UninstallPlanner: Sendable {
 
         for place in AppLeftovers.Place.allCases {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            guard let names = try? QuietFolder.names(folder) else { continue }
             let kind = LeftoverKind(place)
             for name in names.sorted() where !name.hasPrefix(".") {
                 let path = (folder as NSString).appendingPathComponent(name)
@@ -360,11 +360,22 @@ public struct UninstallPlanner: Sendable {
         }
 
         if measure {
-            for i in items.indices { items[i].bytes = ItemSize.onDisk(URL(fileURLWithPath: items[i].path)) ?? 0 }
+            var offered: [Leftover] = []
+            for var item in items {
+                let look = ItemSize.look(URL(fileURLWithPath: item.path), policy: policy)
+                if look.holdsPrivate {
+                    leftAlone.append(LeftAlone(path: item.path, kind: item.kind,
+                                               why: "There's something private inside, like a Photos library or a keychain. Bin Man leaves it alone.", shared: false))
+                    continue
+                }
+                item.bytes = look.bytes
+                offered.append(item)
+            }
+            items = offered
         }
         let order = Dictionary(uniqueKeysWithValues: LeftoverKind.allCases.enumerated().map { ($1, $0) })
         items.sort { (order[$0.kind] ?? 0, -$0.bytes, $0.path) < (order[$1.kind] ?? 0, -$1.bytes, $1.path) }
-        return UninstallPlan(app: app, appBytes: measure ? (ItemSize.onDisk(app.url) ?? 0) : 0,
+        return UninstallPlan(app: app, appBytes: measure ? ItemSize.look(app.url, policy: policy, isApp: true).bytes : 0,
                              lastOpened: AppBundleReader.lastOpened(app.path), items: items, leftAlone: leftAlone)
     }
 

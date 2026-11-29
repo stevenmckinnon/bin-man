@@ -141,7 +141,7 @@ public struct Collector: Sendable {
                 if !PathPolicy.samePath(resolved.path, url.standardizedFileURL.path) {
                     let why = "It's moved since it went on the kerb."
                     report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .changed, message: why))
-                } else if let hold = policy.hold(resolved) {
+                } else if let hold = hold(resolved) {
                     report = Report(item: item, outcome: .refused(hold.explanation), problem: .hold(hold))
                 } else {
                     report = attempt(resolved, item: item)
@@ -167,7 +167,7 @@ public struct Collector: Sendable {
                 case .denied(let reason):
                     report = Report(item: target.item, outcome: .refused(reason), problem: refusalProblem(reason, target.item.url))
                 case .allowed(let url):
-                    if let hold = policy.hold(url) {
+                    if let hold = hold(url) {
                         report = Report(item: target.item, outcome: .refused(hold.explanation), problem: .hold(hold))
                     } else if let problem = movedOutProblem(target, at: url, installed: &installed) {
                         report = Report(item: target.item, outcome: .refused(problem.message), problem: problem)
@@ -200,6 +200,12 @@ public struct Collector: Sendable {
         return movedOutProblem(target, at: url, installed: &installed)
     }
 
+    /// What this user can't move, and, looked at now rather than when it went out, anything with
+    /// something private inside.
+    private func hold(_ url: URL) -> HoldReason? {
+        policy.hold(url) ?? (BulkSizer.holdsPrivate(url.path, policy: policy) ? .holdsPrivate : nil)
+    }
+
     /// One trash call, with the error classified when it throws.
     private func attempt(_ url: URL, item: ScanItem) -> Report {
         do {
@@ -228,6 +234,8 @@ public struct Collector: Sendable {
             } else {
                 switch check(target) {
                 case .denied(let reason): outcome = .refused(reason)
+                case .allowed(let url) where BulkSizer.holdsPrivate(url.path, policy: policy):
+                    outcome = .refused(HoldReason.holdsPrivate.explanation)
                 case .allowed(let url):
                     do { try remover.remove(url); outcome = .deleted } catch { outcome = .failed(error.localizedDescription) }
                 }

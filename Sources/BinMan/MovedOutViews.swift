@@ -120,7 +120,7 @@ private struct HeldLeftoverRow: View {
                 .padding(.leading, 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1).truncationMode(.middle)
-                Text("\(item.leftover?.kind.title ?? "") · \(item.hold == .needsFullDiskAccess ? "macOS guards this; Bin Man needs Full Disk Access" : "belongs to the system")")
+                Text("\(item.leftover?.kind.title ?? "") · \(item.hold == .needsFullDiskAccess ? "macOS guards this; Bin Man needs Full Disk Access" : item.hold == .holdsPrivate ? "has something private inside, so it's left alone" : "belongs to the system")")
                     .font(.caption)
                     .lineLimit(1)
             }

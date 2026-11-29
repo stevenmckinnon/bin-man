@@ -113,7 +113,7 @@ public enum ModelCaches {
     static func found(in source: CleanupSource, kind: Kind) -> [String] {
         let root = source.root.path
         guard let resolved = PathPolicy.realPath(root), PathPolicy.samePath(resolved, root),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: resolved) else { return [] }
+              let names = try? QuietFolder.names(resolved) else { return [] }
         func folder(_ path: String) -> Bool {
             var st = stat()
             return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
@@ -128,7 +128,7 @@ public enum ModelCaches {
             return names.sorted().filter { !$0.hasPrefix(".") }.flatMap { publisher -> [String] in
                 let path = resolved + "/" + publisher
                 guard folder(path) else { return [] }
-                return ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted().map { path + "/" + $0 }
+                return ((try? QuietFolder.names(path)) ?? []).sorted().map { path + "/" + $0 }
                     .filter { kind.isWhole($0, root: resolved) && folder($0) }
             }
         }

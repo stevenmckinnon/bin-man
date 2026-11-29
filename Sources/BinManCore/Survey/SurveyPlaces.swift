@@ -206,9 +206,8 @@ public enum SurveyPutOut {
         var now: SurveyRow
         switch st.st_mode & S_IFMT {
         case S_IFDIR:
-            let options = SurveyOptions(guarded: SurveyOptions.guardedPlaces(for: policy))
-            let survey = DiskSurvey(policy: policy, root: URL(fileURLWithPath: row.path), options: options)
-            let p = survey.runToEnd(cancel: cancel)
+            let p = DiskSurvey(policy: policy, root: URL(fileURLWithPath: row.path), options: .sizeOnly(for: policy, threads: 6))
+                .runToEnd(cancel: cancel)
             now = SurveyRow(kind: row.kind == .package ? .package : .folder, name: row.name, path: row.path, bytes: p.bytes, files: p.files)
             now.privateInside = p.privatePlaces
             now.notLookedInside = p.notLookedTotal

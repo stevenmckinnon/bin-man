@@ -15,7 +15,7 @@ enum SurveyProbe {
         }
         let keep = KeepListStore(directory: SupportFiles.defaultDirectory, readOnly: true).list
         let policy = PathPolicy(keep: keep)
-        var options = SurveyOptions(guarded: SurveyOptions.guardedPlaces(for: policy))
+        var options = SurveyOptions.weighIn(for: policy)
         if let threads = number("--threads") { options.threads = threads }
         print("Full Disk Access: \(policy.moveFacts.hasFullDiskAccess ? "yes" : "no") · not opened to avoid prompts: \(options.guarded.sorted().joined(separator: ", "))")
         let memoryBefore = footprint().now

@@ -53,7 +53,7 @@ public struct MCPTools: Sendable {
             name: "list_folder",
             description: """
             Lists what's directly inside one folder, biggest first: name, kind (folder, file, app, package, \
-            symlink), size on disk (folders measured recursively) and when it was last modified. Never shows \
+            symlink), size on disk (folders measured recursively, leaving out private places, which are counted in `excludes_private_places`) and when it was last modified. Never shows \
             what's inside a file. Items marked `kept` are on the user's keep list: never propose them. Items \
             marked `off_limits` are private (keys, mail, browser profiles) and can't be looked into. Says \
             when the list was cut short or measuring ran out of time.
@@ -73,7 +73,8 @@ public struct MCPTools: Sendable {
             description: """
             Measures one file or folder: total size on disk, how many files and folders are inside, when it \
             was last modified, whether it's kept, and whether Bin Man would accept it in a proposal (and if \
-            not, why). Symlinks are reported, never followed.
+            not, why). Symlinks are reported, never followed. Private places inside aren't counted: `excludes_private_places` \
+            says how many the size leaves out.
             """,
             inputSchema: [
                 "type": "object",
@@ -235,6 +236,17 @@ public struct MCPTools: Sendable {
         let expanded = format.expand(raw)
         switch policy.mayList(URL(fileURLWithPath: expanded)) {
         case .allowed(let url):
+            // Another disk mounted in home isn't his to look at, nor a folder kept in the cloud (listing
+            // it would download it).
+            if let entry = Entry.at(url.path) {
+                let shown = format.display(url.path)
+                if let home = Entry.at(policy.home.path), home.device != entry.device {
+                    return .refused(Self.refusal("\(shown) is on another disk. Bin Man keeps to this one.", headline: "Didn't look on another disk"))
+                }
+                if entry.isDirectoryLike, entry.isDataless {
+                    return .refused(Self.refusal("\(shown) is kept in the cloud. Looking would download it, so Bin Man doesn't.", headline: "Left \(shown) in the cloud"))
+                }
+            }
             return .ok(url.path)
         case .denied(let why):
             let shown = format.display(expanded)
@@ -316,13 +328,13 @@ public struct MCPTools: Sendable {
         let limit = args.int("limit", default: 40, in: 1...200)
         let names: [String]
         do {
-            names = try FileManager.default.contentsOfDirectory(atPath: path)
+            names = try QuietFolder.names(path)
         } catch {
             return Self.refusal("macOS wouldn't let Bin Man look in \(format.display(path)). Full Disk Access in System Settings would let him in.",
                                 headline: "Couldn't get into \(format.display(path))")
         }
         let deadline = Deadline(seconds: environment.timeBudget)
-        var timedOut = 0
+        var timedOut = 0, privatePlaces = 0, notLooked = 0
         struct Row { var fields: [String: JSONValue]; var bytes: Int64 }
         var rows: [Row] = []
         for name in names {
@@ -331,17 +343,29 @@ public struct MCPTools: Sendable {
             var fields: [String: JSONValue] = ["name": .string(name), "kind": .string(e.kind.rawValue)]
             fields.merge(format.dateFields(e.modified)) { a, _ in a }
             if !policy.mayListResolved(child) {
+                privatePlaces += 1
                 fields["off_limits"] = true
                 rows.append(Row(fields: fields, bytes: -1))
                 continue
             }
             if policy.keep.entry(coveringResolved: child) != nil { fields["kept"] = true }
-            var bytes: Int64? = e.fileBytes
-            if e.isDirectoryLike {
-                bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: child, threads: 4, cancel: deadline.flag)
-                if bytes == nil { timedOut += 1 }
+            var bytes: Int64? = e.isDataless ? 0 : e.fileBytes
+            if e.isDataless { fields["in_cloud"] = true }
+            if e.device != entry.device {
+                fields["other_disk"] = true
+                rows.append(Row(fields: fields, bytes: -1))
+                continue
             }
-            fields.merge(format.sizeFields(bytes)) { a, _ in a }
+            if e.isDirectoryLike, !e.isDataless {
+                let m = deadline.expired ? nil : BulkSizer.measure(atPath: child, policy: policy, threads: 4, cancel: deadline.flag)
+                bytes = m?.complete == true ? m?.bytes : nil
+                if bytes == nil { timedOut += 1 }
+                privatePlaces += m?.privatePlaces ?? 0
+                notLooked += m?.notLooked ?? 0
+                fields.merge(format.sizeFields(m)) { a, _ in a }
+            } else {
+                fields.merge(format.sizeFields(bytes)) { a, _ in a }
+            }
             rows.append(Row(fields: fields, bytes: bytes ?? -1))
         }
         rows.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : ($0.fields["name"]?.string ?? "") < ($1.fields["name"]?.string ?? "") }
@@ -356,6 +380,7 @@ public struct MCPTools: Sendable {
             "items": .array(shown.map { .object($0.fields) }),
             "headline": .string("Had a look in \(format.display(path)) · \(rows.count) item\(rows.count == 1 ? "" : "s")"),
         ]
+        out.merge(format.excludes(privatePlaces: privatePlaces, notLooked: notLooked)) { a, _ in a }
         if timedOut > 0 { out["note"] = .string("Ran out of time measuring \(timedOut) folder\(timedOut == 1 ? "" : "s"); their sizes are unknown. Measure them one at a time if they matter.") }
         if shown.count < rows.count { out["note_truncated"] = .string("Showing the biggest \(shown.count) of \(rows.count). Ask for a higher limit to see more.") }
         return Self.success(out)
@@ -374,7 +399,7 @@ public struct MCPTools: Sendable {
             return Self.refusal("\(format.display(path)): It isn't there.", headline: "Couldn't find \(format.display(path))")
         }
         let deadline = Deadline(seconds: environment.timeBudget)
-        let m = BulkSizer.measure(atPath: path, threads: 4, cancel: deadline.flag)
+        let m = BulkSizer.measure(atPath: path, policy: policy, threads: 4, cancel: deadline.flag)
         var out: [String: JSONValue] = [
             "path": .string(format.display(path)), "kind": .string(entry.kind.rawValue),
             "size": .string(ToolFormat.size(m.bytes) + (m.complete ? "" : " or more")),
@@ -383,10 +408,15 @@ public struct MCPTools: Sendable {
         ]
         out.merge(format.dateFields(entry.modified)) { a, _ in a }
         if policy.keptEntry(for: URL(fileURLWithPath: path)) != nil { out["kept"] = true }
+        out.merge(format.excludes(m)) { a, _ in a }
         switch policy.mayBin(URL(fileURLWithPath: path)) {
+        case .allowed where m.privatePlaces > 0:
+            out["proposable"] = false
+            out["not_proposable_because"] = .string(HoldReason.holdsPrivate.explanation)
         case .allowed: out["proposable"] = true
         case .denied(let why): out["proposable"] = false; out["not_proposable_because"] = .string(why)
         }
+        if entry.isDataless { out["in_cloud"] = true }
         if entry.kind == .symlink { out["note"] = "It's a symlink; Bin Man doesn't follow those, so this is the link itself." }
         if !m.complete { out["note"] = "Ran out of time; the size is at least this much." }
         out["headline"] = .string("Measured \(format.display(path)) · \(ToolFormat.spoken(m.bytes))\(m.complete || m.bytes == 0 ? "" : "+")")
@@ -409,30 +439,47 @@ public struct MCPTools: Sendable {
         let depth = args.int("depth", default: 2, in: 1...4)
         let limit = args.int("limit", default: 25, in: 1...100)
         let deadline = Deadline(seconds: environment.timeBudget)
-        let walk = FileWalker.buckets(under: path, depth: depth, cancel: deadline.flag) { policy.mayListResolved($0) }
-        let sorted = walk.buckets.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
+        // Split by the weigh-in's own walk, so the same rules hold: nothing private opened or named.
+        var options = SurveyOptions(guarded: SurveyOptions.guardedPlaces(for: policy))
+        options.floor = 1
+        options.depth = depth
+        options.filesPerFolder = 1_000
+        options.ceiling = 300_000
+        let survey = DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: options)
+        let walk = survey.runToEnd(cancel: deadline.flag)
+        var pieces: [SurveyRow] = []
+        func split(_ names: [String]) {
+            for row in survey.folder(names, limit: .max)?.rows ?? [] where row.isItem && row.bytes > 0 {
+                if row.canDrillIn, names.count + 1 < depth { split(names + [row.name]) } else { pieces.append(row) }
+            }
+        }
+        split([])
+        let sorted = pieces.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
         let shown = sorted.prefix(limit)
-        let total = walk.buckets.reduce(Int64(0)) { $0 + $1.bytes }
+        let total = walk.bytes
+        let isComplete = walk.state == .finished
         let items: [JSONValue] = shown.map { b in
             var f: [String: JSONValue] = [
                 "path": .string(format.display(b.path)),
-                "kind": .string(b.isPackage ? (b.path.lowercased().hasSuffix(".app") ? "app" : "package") : (b.isDirectory ? "folder" : "file")),
+                "kind": .string(b.kind == .package ? (b.path.lowercased().hasSuffix(".app") ? "app" : "package") : (b.kind == .folder ? "folder" : "file")),
             ]
             f.merge(format.sizeFields(b.bytes)) { a, _ in a }
-            f.merge(format.dateFields(b.modified)) { a, _ in a }
-            if b.isDirectory { f["files"] = .int(Int64(b.files)) }
+            f.merge(format.dateFields(Entry.at(b.path)?.modified)) { a, _ in a }
+            f.merge(format.excludes(privatePlaces: b.privateInside, notLooked: b.notLookedInside)) { a, _ in a }
+            if b.kind != .file { f["files"] = .int(Int64(b.files)) }
             if policy.keep.entry(coveringResolved: b.path) != nil { f["kept"] = true }
             return .object(f)
         }
         var out: [String: JSONValue] = [
             "path": .string(format.display(path)), "depth": .int(Int64(depth)),
-            "total_size": .string(ToolFormat.size(total) + (walk.complete ? "" : " or more")), "total_bytes": .int(total),
+            "total_size": .string(ToolFormat.size(total) + (isComplete ? "" : " or more")), "total_bytes": .int(total),
             "pieces": .int(Int64(sorted.count)), "shown": .int(Int64(shown.count)),
-            "truncated": .bool(shown.count < sorted.count), "complete": .bool(walk.complete),
+            "truncated": .bool(shown.count < sorted.count), "complete": .bool(isComplete),
             "items": .array(items),
         ]
-        if walk.skipped > 0 { out["off_limits_skipped"] = .int(Int64(walk.skipped)) }
-        if !walk.complete { out["note"] = "Ran out of time part-way: sizes are a floor and some things may be missing. Narrow the path for a full answer." }
+        if walk.privatePlaces > 0 { out["off_limits_skipped"] = .int(Int64(walk.privatePlaces)) }
+        out.merge(format.excludes(privatePlaces: walk.privatePlaces, notLooked: walk.notLookedTotal)) { a, _ in a }
+        if !isComplete { out["note"] = "Ran out of time part-way: sizes are a floor and some things may be missing. Narrow the path for a full answer." }
         let biggest = shown.first.map { " · biggest is \(format.display($0.path)) (\(ToolFormat.spoken($0.bytes)))" } ?? ""
         out["headline"] = .string("Sized up \(format.display(path))\(biggest)")
         return Self.success(out)
@@ -456,16 +503,19 @@ public struct MCPTools: Sendable {
         let library = (policy.home.path as NSString).appendingPathComponent("Library")
         let searchRoots: [URL]
         if root == policy.home.path {
-            let children = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            let children = (try? QuietFolder.names(root)) ?? []
             searchRoots = children.filter { !$0.hasPrefix(".") }.map { (root as NSString).appendingPathComponent($0) }
-                .filter { $0 != library && Entry.at($0)?.kind == .folder }.map { URL(fileURLWithPath: $0) }
+                .filter { path in
+                    guard path != library, policy.mayListResolved(path), let e = Entry.at(path) else { return false }
+                    return e.kind == .folder && !e.isDataless && e.device == Entry.at(root)?.device
+                }.map { URL(fileURLWithPath: $0) }
         } else {
             searchRoots = [URL(fileURLWithPath: root)]
         }
         var search = ProjectSearch()
         for searchRoot in searchRoots {
             // A folder straight under home that is itself a project counts (a search root never is).
-            if root == policy.home.path, let names = try? FileManager.default.contentsOfDirectory(atPath: searchRoot.path),
+            if root == policy.home.path, let names = try? QuietFolder.names(searchRoot.path),
                ProjectRules.isProject(Set(names)) {
                 let one = finder.search(projects: [searchRoot.path], olderThanDays: staleDays, now: env.now(), cancel: deadline.flag)
                 search.merge(one)
@@ -479,7 +529,8 @@ public struct MCPTools: Sendable {
         var timedOut = 0
         for project in search.projects {
             for candidate in project.candidates {
-                let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: candidate.path, threads: 4, cancel: deadline.flag)
+                let m = deadline.expired ? nil : BulkSizer.measure(atPath: candidate.path, policy: policy, threads: 4, cancel: deadline.flag)
+                let bytes = m?.complete == true ? m?.bytes : nil
                 if bytes == nil { timedOut += 1 }
                 var f: [String: JSONValue] = [
                     "path": .string(format.display(candidate.path)), "kind": .string((candidate.path as NSString).lastPathComponent),
@@ -488,7 +539,7 @@ public struct MCPTools: Sendable {
                     "project_last_activity": .string(format.ago(project.lastWorked)),
                     "project_last_activity_iso": .string(ToolFormat.iso.string(from: project.lastWorked)),
                 ]
-                f.merge(format.sizeFields(bytes)) { a, _ in a }
+                f.merge(format.sizeFields(m)) { a, _ in a }
                 rows.append((f, bytes ?? -1))
             }
         }
@@ -691,6 +742,13 @@ public struct MCPTools: Sendable {
         }
 
         let deadline = Deadline(seconds: env.timeBudget)
+        // Measured before anything's said about it: a folder with something private inside is turned down.
+        var sizes: [String: BulkSizer.Measurement] = [:]
+        for i in checked.indices where checked[i].rejection == nil {
+            let m = BulkSizer.measure(atPath: checked[i].resolved, policy: policy, threads: 4,
+                                      cancel: deadline.flag)
+            if m.privatePlaces > 0 { checked[i].rejection = HoldReason.holdsPrivate.explanation } else { sizes[checked[i].resolved] = m }
+        }
         var acceptedBytes: Int64 = 0, acceptedCount = 0
         let items: [JSONValue] = checked.map { item in
             var f: [String: JSONValue] = [
@@ -703,8 +761,9 @@ public struct MCPTools: Sendable {
                 if item.given != format.display(item.resolved) { f["given_path"] = .string(item.given) }
             } else {
                 f["status"] = "accepted"
-                let bytes = deadline.expired ? nil : BulkSizer.allocatedSize(atPath: item.resolved, threads: 4, cancel: deadline.flag)
-                f.merge(format.sizeFields(bytes)) { a, _ in a }
+                let m = sizes[item.resolved]
+                let bytes = m?.complete == true ? m?.bytes : nil
+                f.merge(format.sizeFields(m)) { a, _ in a }
                 if kerb?.contains(path: item.resolved) == true { f["already_on_kerb"] = true }
                 acceptedBytes += bytes ?? 0
                 acceptedCount += 1

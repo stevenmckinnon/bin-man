@@ -153,6 +153,30 @@ struct ToolFormat {
         return ["modified": .string(ago(date)), "modified_iso": .string(Self.iso.string(from: date))]
     }
 
+    /// What a total leaves out, so it's honest.
+    func excludes(_ m: BulkSizer.Measurement) -> [String: JSONValue] { excludes(privatePlaces: m.privatePlaces, notLooked: m.notLooked) }
+
+    func excludes(privatePlaces: Int, notLooked: Int) -> [String: JSONValue] {
+        var out: [String: JSONValue] = [:]
+        var parts: [String] = []
+        if privatePlaces > 0 {
+            out["excludes_private_places"] = .int(Int64(privatePlaces))
+            parts.append("\(privatePlaces) private place\(privatePlaces == 1 ? "" : "s")")
+        }
+        if notLooked > 0 {
+            out["excludes_not_looked_in"] = .int(Int64(notLooked))
+            parts.append("\(notLooked) place\(notLooked == 1 ? "" : "s") he couldn't look in (macOS, the cloud or another disk)")
+        }
+        if !parts.isEmpty { out["excludes"] = .string("The size leaves out \(parts.joined(separator: " and ")).") }
+        return out
+    }
+
+    /// A finished measurement's size, or the unknown one, with what it leaves out.
+    func sizeFields(_ m: BulkSizer.Measurement?) -> [String: JSONValue] {
+        guard let m, m.complete else { return sizeFields(Int64?.none) }
+        return sizeFields(m.bytes).merging(excludes(m)) { a, _ in a }
+    }
+
     func sizeFields(_ bytes: Int64?) -> [String: JSONValue] {
         guard let bytes else { return ["size": "unknown (ran out of time measuring)", "bytes": .null] }
         return ["size": .string(Self.size(bytes)), "bytes": .int(bytes)]
@@ -168,6 +192,10 @@ struct Entry {
     let modified: Date?
     /// For files: bytes on disk. Folders are measured separately.
     let fileBytes: Int64
+    /// Kept in the cloud: never listed, never opened.
+    var isDataless = false
+    /// Which volume it's on.
+    var device: Int32 = 0
 
     static func at(_ path: String) -> Entry? {
         var st = stat()
@@ -183,7 +211,8 @@ struct Entry {
         case S_IFLNK: kind = .symlink
         default: kind = .other
         }
-        return Entry(path: path, kind: kind, modified: modified, fileBytes: kind == .file ? Int64(st.st_blocks) * 512 : 0)
+        return Entry(path: path, kind: kind, modified: modified, fileBytes: kind == .file ? Int64(st.st_blocks) * 512 : 0,
+                     isDataless: st.st_flags & UInt32(SF_DATALESS) != 0, device: st.st_dev)
     }
 
     var isDirectoryLike: Bool { kind == .folder || kind == .app || kind == .package }

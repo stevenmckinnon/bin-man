@@ -176,6 +176,8 @@ public struct DiskScanner: Sendable {
         if policy.keep.entry(coveringResolved: root.path) != nil { return .kept }
 
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .contentModificationDateKey, .addedToDirectoryDateKey]
+        if QuietFolder.isDataless(root.path) { return .unreadable } // in the cloud: listing it would download it
+        QuietFolder.note(root.path)
         let children: [URL]
         do {
             children = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys, options: [])
@@ -273,12 +275,17 @@ public struct DiskScanner: Sendable {
             if hold == .needsFullDiskAccess, leftover != nil {
                 return [ScanItem(url: url, bytes: 0, modified: modified, sourceID: sourceID, leftover: leftover, hold: hold)]
             }
-            guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: threads, cancel: cancel) else { return [] }
-            return [ScanItem(url: url, bytes: bytes, modified: modified, sourceID: sourceID, project: project, leftover: leftover, hold: hold)]
+            let m = BulkSizer.measure(atPath: url.path, policy: policy, threads: threads, cancel: cancel)
+            guard m.complete else { return [] }
+            // Something private inside: the whole of it is left alone, and shown as that.
+            return [ScanItem(url: url, bytes: m.bytes, modified: modified, sourceID: sourceID, project: project, leftover: leftover,
+                             hold: hold ?? (m.privatePlaces > 0 ? .holdsPrivate : nil))]
 
         case .model(let url, let sourceID, let minBytes, let hold):
-            guard let bytes = BulkSizer.allocatedSize(atPath: url.path, threads: 4, cancel: cancel), bytes >= minBytes else { return [] }
-            return [ScanItem(url: url, bytes: bytes, modified: ModelCaches.lastModified(url.path), sourceID: sourceID, hold: hold)]
+            let m = BulkSizer.measure(atPath: url.path, policy: policy, threads: 4, cancel: cancel)
+            guard m.complete, m.bytes >= minBytes else { return [] }
+            return [ScanItem(url: url, bytes: m.bytes, modified: ModelCaches.lastModified(url.path), sourceID: sourceID,
+                             hold: hold ?? (m.privatePlaces > 0 ? .holdsPrivate : nil))]
 
         case .findLarge(let root, let source, let minBytes, let days):
             let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
