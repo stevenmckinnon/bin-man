@@ -126,8 +126,8 @@ async function script(a) {
 const REST = { wide: { x: 198, y: 596 }, compact: { x: 96, y: 432 } };
 const REST_AFTER = { wide: { x: 470, y: 400 }, compact: { x: 250, y: 250 } };
 
-// The strip: nine bins on the wide window (2.2 px a cell), five on a phone's (the crate at the left end either way).
-const STRIP = { wide: { cols: 200, rows: 51, bins: 9, w: 576 }, compact: { cols: 120, rows: 50, bins: 5, w: 342 } };
+// The strip: ten bins on the wide window (2.2 px a cell), five on a phone's (the crate at the left end either way).
+const STRIP = { wide: { cols: 200, rows: 51, bins: 10, w: 576 }, compact: { cols: 120, rows: 50, bins: 5, w: 342 } };
 // He stands at the selected bin, as in the app: Old projects, the fifth.
 const SELECTED = 4;
 

@@ -22,3 +22,7 @@ export const ARCH = "universal";
 export const MACS = ARCH === "universal"
   ? "Any Mac, Apple silicon or Intel, running macOS 14 Sonoma or later."
   : "Macs with Apple silicon (M1 or later) running macOS 14 Sonoma or later.";
+
+/** Homebrew: the cask in the tap, live since 0.14.0. */
+export const BREW = "brew install --cask stevenmckinnon/tap/bin-man";
+export const BREW_LIVE = true;

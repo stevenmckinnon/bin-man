@@ -86,12 +86,12 @@ export function ToolbarIcons() {
   );
 }
 
-// The nine bins in the app's order (Catalog.swift, 0.13.0): caches, logs, Xcode, packages; old projects, downloads,
+// The ten bins in the app's order (Catalog.swift, 0.14.0): caches, logs, Xcode, packages; old projects, moved out, downloads,
 // big files, backups; the Trash. A narrow strip shows the first `bins` of them.
-const SAFETY = ["safe", "safe", "safe", "safe", "review", "review", "review", "review", "caution"];
-const LEVELS = [3, 2, 4, 3, 3, 2, 3, 3, 2];
+const SAFETY = ["safe", "safe", "safe", "safe", "review", "review", "review", "review", "review", "caution"];
+const LEVELS = [3, 2, 4, 3, 3, 3, 2, 3, 3, 2];
 /** The bin labels' names in the same order, for the demos that show them. */
-export const BIN_NAMES = ["Caches", "Logs", "Xcode", "Packages", "Projects", "Downloads", "Big files", "Backups", "Trash"];
+export const BIN_NAMES = ["Caches", "Logs", "Xcode", "Packages", "Projects", "Moved out", "Downloads", "Big files", "Backups", "Trash"];
 // Dusk, the street the app's own screenshots show: the sky purple, the lamps on.
 export const HOUR = 19;
 // The street is pixel art: it moves in whole cells, a frame at a time, exactly as the app draws it, so it is
@@ -105,7 +105,7 @@ const FPS = 30;
  * time a collection started, and the lorry then drives its real round (LorryRoute: in, a stop at each bin with
  * bags, out, always within 3.6 s).
  */
-export function StreetStrip({ cols, rows, bins: count = 9, selected = 2, bags = 0, lorryAt = null, mood = "idle", hour = HOUR, crate = 0, crab = selected, clear = false }) {
+export function StreetStrip({ cols, rows, bins: count = 10, selected = 2, bags = 0, lorryAt = null, mood = "idle", hour = HOUR, crate = 0, crab = selected, clear = false }) {
   const [elapsed, setElapsed] = useState(null);
 
   useEffect(() => {

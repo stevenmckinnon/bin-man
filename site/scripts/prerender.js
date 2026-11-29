@@ -72,7 +72,6 @@ const app = {
   license: config.LICENSE_URL,
   isAccessibleForFree: true,
   image: `${SITE}og.png`,
-  screenshot: [`${SITE}screenshots/main-dark.webp`, `${SITE}screenshots/collect.webp`, `${SITE}screenshots/chat-pane.webp`],
   author: { "@type": "Person", name: "Steve McKinnon" },
   sameAs: [config.REPO],
 };

@@ -21,3 +21,5 @@ Unresolved: on the phone the pointer rests over "5.5 GB" before the button.
 Not checked: Safari, Firefox, a real phone.
 
 0.13.2: the apps on the Mac are now invented, with neutral glyph tiles (`AppTile` in `../parts.jsx`); no third-party marks or app names, and the kit copy's brand artwork is gone. Posters rephotographed. Refilmed: `--gate` passes on the loop at 1280 and 390 (also "inconclusive": sampling gaps).
+
+0.14.0: ten bins on the street (Moved out after Projects). Refilmed: `--gate` passes on the loop at 1280 and 390 (also "inconclusive": sampling gaps).

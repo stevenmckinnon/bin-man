@@ -7,7 +7,7 @@ import * as L from "./lines.js";
 
 // Which bins a narrow street keeps (a phone shows five: caches, downloads, Xcode, the Trash, big files); the rest
 // join as it widens, in this order, and always stand in the app's order.
-const PRIORITY = ["caches", "downloads", "xcode", "trash", "bigfiles", "projects", "logs", "packages", "backups"];
+const PRIORITY = ["caches", "downloads", "xcode", "trash", "bigfiles", "projects", "leftovers", "logs", "packages", "backups"];
 const POKES_FOR_SEAGULL = 15;
 const SLEEP_AFTER = 45;
 const now = () => performance.now() / 1000;

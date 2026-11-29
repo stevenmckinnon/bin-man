@@ -22,7 +22,7 @@ export function streetMetrics(width) {
 
 /** How many bins fit, at least 20 columns apart (the app's tightest street). */
 export function binsThatFit(cols) {
-  return Math.max(3, Math.min(9, Math.floor((cols - 40) / 20) + 1));
+  return Math.max(3, Math.min(10, Math.floor((cols - 40) / 20) + 1));
 }
 
 export class StreetLayout {

@@ -23,10 +23,10 @@ const bin = (safety, extra = {}) => ({ safety, level: 2, open: false, selected: 
 
 /** The whole street, still: the hero's picture before (or without) JavaScript. */
 export function StreetStill() {
-  // The nine bins in the app's order: caches, logs, Xcode, packages (green); old projects, downloads, big files,
+  // The ten bins in the app's order: caches, logs, Xcode, packages (green); old projects, moved out, downloads, big files,
   // backups (amber); the Trash.
-  const safety = ["safe", "safe", "safe", "safe", "review", "review", "review", "review", "caution"];
-  const levels = [3, 2, 4, 3, 3, 2, 3, 4, 2];
+  const safety = ["safe", "safe", "safe", "safe", "review", "review", "review", "review", "review", "caution"];
+  const levels = [3, 2, 4, 3, 3, 3, 2, 3, 4, 2];
   const art = streetRuns({
     cols: 320, rows: 60, hour: 11, t: 0.4,
     bins: safety.map((s, i) => bin(s, { level: levels[i], bags: i === 0 ? 2 : i === 2 ? 3 : 0, selected: i === 2, open: i === 2, crabSide: i === 2 ? 1 : 0 })),

@@ -21,3 +21,5 @@ Not checked: Safari, Firefox, a real phone; the turned-down section of the card 
 0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the phone layout drops the title beside it, which no longer fits in the visible crop. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.
 
 0.13.0: nine bins on the street, and Projects in the labels. Nine labels wrapped "Big files" (`uneven padding`): no wrap, 10px, tighter gaps; `--gate` then passes at 1280 and 390, loop and `--states`; captures had sampling gaps; posters rephotographed.
+
+0.14.0: ten bins on the street (Moved out after Projects). Refilmed: `--gate` passes on the loop at 1280 and 390 (also "inconclusive": sampling gaps).

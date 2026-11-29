@@ -370,6 +370,15 @@ h2.display { font-size: 32px; }
 /* Uninstalling: the copy on the left, the demo on the right; stacked, the demo comes first, as memory's does. */
 .split-uninstall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 600px); gap: 56px; align-items: start; margin-top: 48px; }
 @media (max-width: 1100px) { .split-uninstall { grid-template-columns: 1fr; gap: 32px; } .split-uninstall .demo { order: -1; max-width: 600px; } }
+.weigh { margin: 0; padding: 20px; background: #1e1e1e; color: #ececec; box-shadow: var(--border), var(--lift); }
+.weigh-line { display: flex; align-items: center; gap: 14px; font: 500 15px/1.4 var(--mono); }
+.weigh-line .crab { flex: none; width: 52px; height: 40px; }
+.weigh ul { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 14px; }
+.weigh li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; font-size: 16px; }
+.weigh svg { width: 100%; height: 12px; }
+.weigh-private, .weigh figcaption { color: #b5b5ba; }
+.weigh figcaption { margin-top: 16px; font-size: 15px; }
+.weigh-points { margin-top: 0; }
 .uninstall-store { margin-top: 28px; }
 .split-memory { display: grid; grid-template-columns: minmax(0, 580px) minmax(0, 1fr); gap: 56px; align-items: start; margin-top: 48px; }
 @media (max-width: 1100px) { .split-memory { grid-template-columns: 1fr; gap: 32px; } .split-memory .demo { max-width: 580px; } }
@@ -379,10 +388,10 @@ h2.display { font-size: 32px; }
 .memory-quiet { margin-top: 22px; color: var(--ink-2); }
 .memory-wont { margin-top: 24px; }
 .section-bins { background: var(--paper-2); border-top: 4px solid var(--ink); border-bottom: 4px solid var(--ink); }
-/* Nine bins: three rows of three; two columns on a tablet, the Trash then across both, laid out as on a phone. */
+/* Ten bins: three rows of three, then the Trash across; five rows of two on a tablet. */
 .bins { list-style: none; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
-@media (max-width: 900px) {
-  .bins { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 900px) { .bins { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 900.02px) {
   .bins .bin-caution { grid-column: 1 / -1; flex-direction: row; align-items: flex-start; }
   .bins .bin-caution .bin { flex: none; }
 }

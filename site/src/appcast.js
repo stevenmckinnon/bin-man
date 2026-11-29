@@ -19,7 +19,8 @@ function notesFrom(description) {
   const html = decode(description);
   let parts = [...html.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => strip(m[1]));
   if (!parts.length) parts = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => strip(m[1]));
-  if (!parts.length) parts = strip(html.replace(/<br\s*\/?>/gi, "\n")).split(/\n+/);
+  // Plain text or Markdown: a note a line, without the list dashes, bold and code marks.
+  if (!parts.length) parts = html.replace(/<br\s*\/?>/gi, "\n").split(/\n+/).map((l) => strip(l.replace(/^\s*[-*]\s+/, "").replace(/\*\*|`/g, "")));
   return parts.filter(Boolean).slice(0, 6).map((p) => (p.length > 220 ? p.slice(0, 217) + "…" : p));
 }
 

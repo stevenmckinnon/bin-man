@@ -64,5 +64,5 @@
 .bm-binday .bmd-head__safety { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c7c7cc; }
 .bm-binday .bmd-head__safety i { width: 7px; height: 7px; border-radius: 50%; background: var(--ss-success); }
 
-/* Nine bins (0.13.0): nine label columns; the ones the crop would cut through are left out */
-.bm-binday .ss-stage[data-layout="wide"] .bm-labels { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+/* Ten bins (0.14.0): ten label columns; the ones the crop would cut through are left out */
+.bm-binday .ss-stage[data-layout="wide"] .bm-labels { grid-template-columns: repeat(10, minmax(0, 1fr)); }

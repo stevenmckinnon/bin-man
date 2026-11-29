@@ -51,7 +51,8 @@ const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 console.log(`check: first load ${first.length} files: JS ${kb(js)} (${kb(jsGz)} gzipped), CSS ${kb(css)} (${kb(cssGz)} gzipped)`);
 // Budgets: the size before the demos (JS 261 KB, CSS 18 KB) plus a few KB for the loader and the poster boxes.
 if (js > 268 * 1024) fail.push(`first-load JS is ${kb(js)}, over the 268 KB budget`);
-if (css > 21 * 1024) fail.push(`first-load CSS is ${kb(css)}, over the 21 KB budget`);
+// 0.14.0: 22 KB, for the weigh-in panel.
+if (css > 22 * 1024) fail.push(`first-load CSS is ${kb(css)}, over the 22 KB budget`);
 
 // The 404 page: light, with Bin Run loaded after first paint, and its box reserved (no layout shift) but hidden
 // without JavaScript.

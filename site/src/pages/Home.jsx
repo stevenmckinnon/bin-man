@@ -1,5 +1,5 @@
-import { HERO, BINS, BIN_PLAIN, SAFETY_LABEL, STEPS, PROMISES, UNINSTALL, BIN_DAY, MEMORY, HEAD_OFFICE, INSTALL, FAQ } from "../content.js";
-import { REPO } from "../config.js";
+import { HERO, BINS, BIN_PLAIN, SAFETY_LABEL, STEPS, PROMISES, UNINSTALL, WEIGH_IN, BIN_DAY, MEMORY, HEAD_OFFICE, INSTALL, FAQ } from "../content.js";
+import { REPO, BREW, BREW_LIVE } from "../config.js";
 import { Header, Footer } from "../components/Chrome.jsx";
 import { Bin, Crab } from "../components/Pixel.jsx";
 import { StepScene } from "../components/StepScene.jsx";
@@ -71,7 +71,7 @@ export default function Home({ release }) {
         <section className="section section-bins" id="bins" aria-labelledby="bins-title">
           <div className="wrap">
             <p className="eyebrow">What he checks</p>
-            <h2 id="bins-title" className="display">Nine bins. One for each kind of clutter.</h2>
+            <h2 id="bins-title" className="display">Ten bins. One for each kind of clutter.</h2>
             <p className="section-lede">Green bins are safe to bin. Amber ones are your stuff, so have a look first. The dark one with the red lid is the Trash. (Memory isn't a bin. It gets <a href="#memory">a gauge of its own</a>.)</p>
             <ul className="bins">
               {BINS.map((b) => (
@@ -89,7 +89,32 @@ export default function Home({ release }) {
           </div>
         </section>
 
-        {/* Uninstalling, straight after the bins: the other thing he takes away, and just before the safety promise,
+        {/* The weigh-in, after the bins: where the space went, without judging any of it. A still panel, drawn as HTML. */}
+        <section className="section" id="weigh-in" aria-labelledby="weigh-title">
+          <div className="wrap">
+            <p className="eyebrow">The weigh-in</p>
+            <h2 id="weigh-title" className="display">{WEIGH_IN.heading}</h2>
+            <p className="section-lede">{WEIGH_IN.lede}</p>
+            <div className="split-memory">
+              <figure className="weigh">
+                <p className="weigh-line"><Crab mood="clipboard" /><q>{WEIGH_IN.line}</q></p>
+                <ul>
+                  {WEIGH_IN.rows.map(([name, size, w]) => (
+                    <li key={name}>
+                      <span>{name}</span><span>{size}</span>
+                      <svg viewBox="0 0 100 4" preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true"><path fill="#4a4e58" d="M0 0h100v4H0z" /><path fill="#e09a2b" d={`M0 0h${w}v4H0z`} /></svg>
+                    </li>
+                  ))}
+                  <li className="weigh-private"><span>Private, not looked in</span><span>not measured</span></li>
+                </ul>
+                <figcaption>Pretend sizes.</figcaption>
+              </figure>
+              <ul className="points weigh-points">{WEIGH_IN.points.map((p) => <li key={p}>{p}</li>)}</ul>
+            </div>
+          </div>
+        </section>
+
+        {/* Uninstalling, after the bins and the weigh-in: the other thing he takes away, and just before the safety promise,
             which names it as the one exception to "inside your home folder". The demo sits on the right, so the
             page alternates: bins (grid), this (demo right), safety, bin day (demo right after the navy break). */}
         <section className="section section-uninstall" id="uninstall" aria-labelledby="uninstall-title">
@@ -167,7 +192,7 @@ export default function Home({ release }) {
                 <h2 id="office-title" className="display">He radios head office.</h2>
               </div>
             </div>
-            <p className="section-lede">Head office is Claude. Ask "What's eating my disk?" and it looks around for things rule-based cleaners miss, like leftovers from apps you've already deleted, then suggests a cleanup for you to approve.</p>
+            <p className="section-lede">Head office is Claude. Ask "What's eating my disk?" and it looks around, names, sizes and dates only, then suggests a cleanup for you to approve.</p>
             <p className="note">{HEAD_OFFICE.needs}</p>
             <div className="office-demo"><Demo name="office" /></div>
             <div className="office-grid">
@@ -201,6 +226,7 @@ export default function Home({ release }) {
             </div>
             <div className="install-side">
               <div className="island" data-island="cta" data-variant="install"><DownloadCTA release={release} variant="install" /></div>
+              {BREW_LIVE && <p className="note">Or with Homebrew: <code>{BREW}</code></p>}
             </div>
           </div>
         </section>

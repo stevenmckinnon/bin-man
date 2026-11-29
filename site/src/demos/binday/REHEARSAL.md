@@ -19,3 +19,5 @@ Not checked: Safari, Firefox, a real phone.
 0.12.0: the toolbar now carries the memory gauge (`MemoryGauge` in `../parts.jsx`: a chip, a green dot and "Memory", as the app shows it by default); the wide glance has the real glance's memory row (dot, Normal, Details…); the phone glance keeps its three rows, as it already left out the last haul. Refilmed: `--gate` passes at 1280 and 390; posters rephotographed.
 
 0.13.0: nine bins on the street, and Projects in the labels. The seventh label was cut by the crop at 1280 (`framing`, the gate failed): labels past the crop left out; 390 passes; 1280 was re-gated after that fix and passes; captures had sampling gaps; posters rephotographed.
+
+0.14.0: ten bins on the street (Moved out after Projects). Refilmed: `--gate` passes on the loop at 1280 and 390 (also "inconclusive": sampling gaps).
