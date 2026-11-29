@@ -1824,6 +1824,8 @@ final class UISmoke {
         await click("Quit Slack", role: .button)
         await SmokeKit.wait(4) { memory.quits[memory.rows.first { $0.pid == 502 }?.id ?? ""] == .stillRunning }
         check(memory.rows.contains { $0.pid == 502 }, "Slack is still open")
+        // (The store knows first; the row is drawn, and read by VoiceOver, a moment after.)
+        await SmokeKit.wait(2) { self.hasText("may be asking you to save") }
         check(hasText("may be asking you to save"), "the row says it may be asking to save")
         check(!fake.log.contains { $0.kind == "force" }, "nothing forced yet")
         snap("memory-asking-to-save")
