@@ -104,7 +104,7 @@ public struct SimulatorDevice: Sendable, Hashable {
         guard let last = id.split(separator: ".").last else { return nil }
         let parts = last.split(separator: "-")
         guard let system = parts.first, parts.count > 1 else { return String(last.prefix(40)) }
-        return "\(system) \(parts.dropFirst().joined(separator: "."))"
+        return "\(system == "xrOS" ? "visionOS" : system) \(parts.dropFirst().joined(separator: "."))"
     }
 }
 

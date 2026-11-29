@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(AppModel.self) private var app
     @Environment(ChatStore.self) private var chat
     @Environment(MemoryStore.self) private var memory
+    @Environment(SurveyStore.self) private var survey
     @State private var confirmCollect = false
     @State private var confirmEmptyTrash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -52,6 +53,9 @@ struct ContentView: View {
                     if memory.panelOpen {
                         MemoryPanel()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if survey.panelOpen {
+                        SurveyPanel()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         DetailView(confirmEmptyTrash: $confirmEmptyTrash)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,6 +74,7 @@ struct ContentView: View {
                 HStack(spacing: 10) {
                     if let disk = model.disk {
                         DiskGauge(disk: disk)
+                            .disabled(gameUp)
                     }
                     if app.settings.memory.showGauge {
                         MemoryGauge()
@@ -92,6 +97,14 @@ struct ContentView: View {
                 }
                 .disabled(model.results.isEmpty || model.isBinning || gameUp)
                 .help("Put everything that's safe to bin on the kerb. Nothing moves until you collect.")
+
+                Button {
+                    app.toggleWeighIn()
+                } label: {
+                    Label("What's eating my disk?", systemImage: "scalemass")
+                }
+                .disabled(gameUp || app.welcomeStep != nil)
+                .help(survey.panelOpen ? "Back to the bins (⌘D)" : "The weigh-in: what's eating my disk? (⌘D)")
 
                 Button {
                     chat.paneOpen.toggle()
@@ -127,6 +140,8 @@ struct ContentView: View {
         }
         // Picking a bin (on the street or by its label) goes back to the bins.
         .onChange(of: model.selectedCategoryID) { memory.panelOpen = false }
+        .onChange(of: model.binChosen) { survey.panelOpen = false; memory.panelOpen = false }
+        .onChange(of: memory.panelOpen) { if memory.panelOpen { survey.panelOpen = false } }
         // The uninstall card: dropped app, File › Uninstall an App…, or the menu bar.
         .sheet(item: Binding(get: { model.uninstall }, set: { if $0 == nil { model.dismissUninstall() } })) { session in
             UninstallCard(session: session).environment(model)
@@ -151,22 +166,37 @@ struct ContentView: View {
     }
 }
 
-/// Free space, tucked into the toolbar.
+/// Free space, tucked into the toolbar. A click opens the weigh-in (and another goes back).
 private struct DiskGauge: View {
+    @Environment(AppModel.self) private var app
+    @Environment(SurveyStore.self) private var survey
     let disk: DiskStats
 
     var body: some View {
-        HStack(spacing: 8) {
-            ProgressView(value: disk.usedFraction)
-                .tint(disk.usedFraction > 0.9 ? .red : disk.usedFraction > 0.75 ? .orange : .accentColor)
-                .frame(width: 90)
-            Text("\(disk.available.bytesString) free")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+        Button {
+            app.toggleWeighIn()
+        } label: {
+            HStack(spacing: 8) {
+                ProgressView(value: disk.usedFraction)
+                    .tint(disk.usedFraction > 0.9 ? .red : disk.usedFraction > 0.75 ? .orange : .accentColor)
+                    .frame(width: 90)
+                Text("\(disk.available.bytesString) free")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background {
+                if survey.panelOpen { RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)) }
+            }
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 6)
-        .help("\(disk.used.bytesString) used of \(disk.total.bytesString)")
+        .buttonStyle(.plain)
+        .help("\(disk.used.bytesString) used of \(disk.total.bytesString). \(survey.panelOpen ? "Click to go back to the bins." : "Click to see what's eating it.")")
+        .accessibilityLabel("\(disk.available.bytesString) free of \(disk.total.bytesString)")
+        .accessibilityHint(survey.panelOpen ? "Goes back to the bins" : "Shows what's eating the disk")
+        .accessibilityIdentifier("disk-gauge")
     }
 }
 

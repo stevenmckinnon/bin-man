@@ -6,7 +6,8 @@ import Foundation
 /// - `--projects-probe`: the project folders found, then every old project with its candidate
 ///   folders, sizes and "last worked on", with timings.
 /// - `--survey-probe`: a whole weigh-in of home, with the time, the memory and the biggest rows
-///   (`--threads N`; `--names` prints names, otherwise only sizes and counts).
+///   (`--threads N`; `--names` prints names, otherwise only sizes and counts; `--store`
+///   runs it through the screen's store and times the main thread).
 /// - `--uninstall-probe <path to .app>`: what the uninstall card would list for that app, with
 ///   the match evidence, what's left alone and why, or why it would be refused.
 @MainActor

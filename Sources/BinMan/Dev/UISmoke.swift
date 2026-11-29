@@ -234,6 +234,7 @@ final class UISmoke {
         await settingsWindow()
         await menuBar()
         await memoryPanel()
+        await weighIn()
         await keyboard()
         await accessibilityAudit()
         await appearances()
@@ -1800,6 +1801,98 @@ final class UISmoke {
         memory.simulate(.normal)
         model.resetRepliesForSmoke()
         check(fake.log.allSatisfy { [504, 502, 505, 777, 779].contains($0.pid) }, "the terminator only ever heard about the apps clicked")
+    }
+
+    // MARK: The weigh-in
+
+    private func weighIn() async {
+        let survey = app.survey
+        step("weigh-in: the free-space gauge opens it, explained before anything's walked")
+        app.memory.panelOpen = false
+        model.resetRepliesForSmoke()
+        if let gauge = SmokeKit.find(window, role: .button, where: { $0.name.contains("free of") }) {
+            await SmokeKit.click(SmokeKit.center(of: gauge, in: window), in: window)
+        } else {
+            check(false, "the gauge is a button")
+        }
+        await SmokeKit.wait(3) { survey.panelOpen }
+        check(survey.panelOpen && !survey.hasResults, "open, and nothing walked yet")
+        check(node("Start the weigh-in", role: .button) != nil, "the start is there")
+        check(hasText("Private places"), "and says what he keeps out of")
+        snap("weigh-in-start")
+
+        step("weigh-in: the walk, biggest first, private places never named")
+        await click("Start the weigh-in", role: .button)
+        await SmokeKit.wait(20) { survey.progress.isOver && survey.reckoning != nil && !survey.details.isEmpty }
+        check(survey.progress.state == .finished, "finished (\(survey.progress.files) files)")
+        let rows = survey.folder?.rows ?? []
+        check(!rows.isEmpty && rows.reduce(Int64(0)) { $0 + $1.bytes } == survey.folder?.bytes, "home's lines add up")
+        check(rows.contains { $0.kind == .privatePlaces }, "the private line is there")
+        check(!rows.contains { $0.name == ".ssh" }, ".ssh isn't named")
+        check(survey.details.values.allSatisfy { !$0.verdict.isAllowed }, "no whole top-level folder can be put out")
+        snap("weigh-in-home")
+
+        step("weigh-in: drilling in and out")
+        if let documents = rows.first(where: { $0.name == "Documents" }) { survey.drillIn(documents) }
+        await SmokeKit.wait(5) { !survey.details.isEmpty }
+        check(survey.path == ["Documents"], "in Documents")
+        let home = AppPaths.home.path
+        let lump = home + "/Documents/\(SmokeFixture.lump)", mixed = home + "/Documents/binman-e2e-mixed"
+        check(survey.details[lump]?.verdict == .allowed, "the lump can be put out")
+        check(survey.details[mixed]?.verdict.reason != nil, "the one with a Photos library in it can't")
+        snap("weigh-in-documents")
+        await SmokeKit.key(String(UnicodeScalar(NSUpArrowFunctionKey)!), code: 126, flags: [.command], in: window)
+        await SmokeKit.wait(2) { survey.path.isEmpty }
+        check(survey.path.isEmpty && survey.selection == home + "/Documents", "Command-Up goes back, with Documents selected")
+
+        step("weigh-in: putting the lump out, and taking it back in")
+        survey.open(["Documents"])
+        await SmokeKit.wait(5) { !survey.details.isEmpty }
+        let before = model.kerb.kerb.count
+        if let row = survey.folder?.rows.first(where: { $0.path == lump }) {
+            survey.putOut(row)
+            await SmokeKit.wait(5) { self.model.kerb.kerb.contains(path: lump) }
+            check(model.kerb.kerb.contains(path: lump) && model.kerb.kerb.count == before + 1, "on the kerb, that and nothing else")
+            check(FileManager.default.fileExists(atPath: lump), "and not moved")
+            check(survey.noted.contains(lump), "with the note")
+            await SmokeKit.wait(3) { survey.details[lump]?.verdict == .out }
+            snap("weigh-in-put-out")
+            survey.takeIn(row)
+            check(!model.kerb.kerb.contains(path: lump), "and back in")
+        } else {
+            check(false, "the lump has a row")
+        }
+        if let row = survey.folder?.rows.first(where: { $0.path == mixed }) {
+            survey.putOut(row)
+            await SmokeKit.sleep(0.5)
+            check(!model.kerb.kerb.contains(path: mixed), "the mixed folder is refused whatever's asked")
+        }
+
+        step("weigh-in: simulators are named, and hands off")
+        survey.open(["Library", "Developer", "CoreSimulator", "Devices"])
+        await SmokeKit.wait(5) { !survey.details.isEmpty }
+        check(survey.folder?.rows.first?.simulator?.name == "iPhone E2E", "named from device.plist")
+        check(survey.details.values.allSatisfy { !$0.verdict.isAllowed }, "and can't be put out")
+        snap("weigh-in-simulators")
+
+        step("weigh-in: the game blocks it, and Esc goes back to the bins")
+        survey.open([])
+        await SmokeKit.wait(5) { !survey.details.isEmpty }
+        await click("Back to the bins", role: .button)
+        await SmokeKit.wait(2) { !survey.panelOpen }
+        check(!survey.panelOpen, "back to the bins")
+        app.showWeighIn()
+        if let bin = model.bins.first(where: { $0.id == "caches" }) {
+            survey.showBin(bin)
+            check(!survey.panelOpen && model.selectedCategoryID == "caches", "Show in bin goes to the bin")
+        }
+        if model.startGame(.reply) {
+            let walks = survey.progress.startedAt
+            survey.start()
+            check(survey.progress.startedAt == walks, "no weighing while the game's up")
+            model.game.leave()
+            await SmokeKit.sleep(0.3)
+        }
     }
 
     private static func firstButton(in view: NSView) -> NSStatusBarButton? {

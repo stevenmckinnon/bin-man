@@ -28,6 +28,8 @@ public enum ReplyAction: Hashable, Sendable {
     case playGame
     /// Opens the Memory panel. Quits nothing: quitting is always the user's own click on an app.
     case showMemory
+    /// Opens the weigh-in ("What's eating my disk?").
+    case showWeighIn
 }
 
 /// A question for head office: what's sent, and what the transcript shows.
@@ -258,6 +260,8 @@ public enum Dialogue {
             if total < tinyBytes {
                 if !s.talkedAbout.contains(.tips) { out.append(Reply("tips", "Any tidy tips?", next: .smallTalk(.tips, 0))) }
                 if !s.binDayOn { out.append(Reply("setBinDay", "Set a bin day", action: .openSettings(.binDay))) }
+                // Little to bin, but the space went somewhere.
+                if out.count < 2 { out.append(weighIn) }
             } else if s.safeNotOut >= lotBytes || total >= bigBinBytes {
                 out.append(Reply("putOutSafe", "Put out the safe stuff", action: .putOutSafe))
                 out.append(Reply("biggest", "Show me the biggest", action: .showBiggestBin))
@@ -374,7 +378,7 @@ public enum Dialogue {
         case .rescan: return !s.busy
         case .showBiggestBin: return s.biggestBin != nil
         case .playGame: return !s.busy && s.gameAvailable
-        case .showMemory: return true
+        case .showMemory, .showWeighIn: return true
         }
     }
 
@@ -397,6 +401,8 @@ public enum Dialogue {
     static func valid(_ replies: [Reply], in s: Situation) -> [Reply] {
         Array(replies.filter { stillValid($0, in: s) }.prefix(maxReplies))
     }
+
+    static let weighIn = Reply("weighIn", "What's eating my disk?", action: .showWeighIn)
 
     /// "Not now", or once you've said it twice, a way to make him stop asking.
     static func notNow(_ s: Situation, _ label: String) -> Reply {
@@ -553,8 +559,8 @@ public enum Dialogue {
         }
         if !s.binDayOn {
             return DialogueLine(text: T.todoNoBinDay,
-                                replies: [Reply("setBinDay", "Set a bin day", action: .openSettings(.binDay)), later])
+                                replies: [Reply("setBinDay", "Set a bin day", action: .openSettings(.binDay)), weighIn, later])
         }
-        return DialogueLine(text: T.todoNothing, replies: [Reply("endChat", "Fair enough", action: .dismiss)])
+        return DialogueLine(text: T.todoNothing, replies: [weighIn, Reply("endChat", "Fair enough", action: .dismiss)])
     }
 }

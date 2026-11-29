@@ -19,6 +19,8 @@ final class AppModel {
     let chat: ChatStore
     /// Memory pressure and the Memory panel.
     let memory: MemoryStore
+    /// The weigh-in ("What's eating my disk?").
+    let survey: SurveyStore
     /// The Memory panel's pretend Mac, when it's on one (smoke run, renders, `--memory-fixture`).
     let memoryFixture: MemoryFixtureWorld?
 
@@ -59,6 +61,7 @@ final class AppModel {
         let fixture = !persist || UISmoke.requested || args.contains("--memory-fixture") ? MemoryFixtureWorld() : nil
         memoryFixture = fixture
         memory = MemoryStore(sources: fixture.map(MemorySources.fixture) ?? .live())
+        survey = SurveyStore(model: model)
         // Uninstalling: "Ask it to quit" is the Memory panel's polite quit, and "is it open?" reads
         // the same process table (the pretend Mac's, on a pretend Mac).
         model.quitDesk = memory.desk
@@ -144,6 +147,8 @@ final class AppModel {
             showSettings(SettingsTab(rawValue: page.rawValue) ?? .binDay)
         case .showMemory:
             showMemory()
+        case .showWeighIn:
+            showWeighIn()
         default:
             break
         }
@@ -155,7 +160,22 @@ final class AppModel {
     func showMemory() {
         model.suspendGame()
         showMainWindow()
+        survey.panelOpen = false
         memory.panelOpen = true
+    }
+
+    /// Opens the weigh-in in the main window (the toolbar, the free-space gauge, the View menu, his
+    /// reply, and the chat pane when head office isn't there).
+    func showWeighIn() {
+        guard welcomeStep == nil else { return }
+        model.suspendGame()
+        showMainWindow()
+        memory.panelOpen = false
+        survey.panelOpen = true
+    }
+
+    func toggleWeighIn() {
+        if survey.panelOpen, mainWindowOpen { survey.panelOpen = false } else { showWeighIn() }
     }
 
     /// A pressure episode's events: at most one line on the street (with "Show me" / "Not now")

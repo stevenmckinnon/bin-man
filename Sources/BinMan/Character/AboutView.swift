@@ -110,6 +110,8 @@ struct BinManCommands: Commands {
         CommandGroup(before: .sidebar) {
             Button("Show or Hide the Bin Man Chat") { AppModel.shared?.toggleChatFromMenu() }
                 .keyboardShortcut("/", modifiers: .command)
+            Button("Weigh-In: What’s Eating My Disk?") { AppModel.shared?.toggleWeighIn() }
+                .keyboardShortcut("d", modifiers: .command)
             Divider()
         }
         CommandGroup(replacing: .help) {

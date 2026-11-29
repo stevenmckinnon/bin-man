@@ -97,7 +97,22 @@ enum SmokeFixture {
         // Can't move: "root-owned" logs (by the smoke run's stand-in facts), and a cache the Trash refuses.
         try file("Library/Logs/binman-e2e-system-logs/daemon.log", kb: 80)
         try file("Library/Caches/binman-e2e-stuck/cache.db", kb: 150)
+        try buildSurvey(home: home) { try file($0, kb: $1, modified: $2) }
         try buildApps(home: home)
+    }
+
+    /// For the weigh-in: a lump nobody knows, one with something private in it, a simulator, and a
+    /// folder that won't open.
+    static let lump = "binman-e2e-lump"
+    private static func buildSurvey(home: URL, file: (String, Int, Date?) throws -> Void) throws {
+        try file("Documents/\(lump)/blob.bin", 6_000, nil)
+        try file("Documents/binman-e2e-mixed/film.bin", 2_000, nil)
+        try file("Documents/binman-e2e-mixed/Family.photoslibrary/original", 2_000, nil)
+        let device = "Library/Developer/CoreSimulator/Devices/E2E0E2E0-0000-0000-0000-000000000000"
+        try file(device + "/data/blob.bin", 3_000, nil)
+        try PropertyListSerialization.data(fromPropertyList: ["name": "iPhone E2E", "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0"],
+                                           format: .xml, options: 0)
+            .write(to: home.appendingPathComponent(device + "/device.plist"))
     }
 
     /// The fake Applications folder (`<stand-in home>/Applications`, the only one an isolated run

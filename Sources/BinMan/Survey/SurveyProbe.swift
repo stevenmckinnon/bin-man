@@ -8,6 +8,7 @@ import Foundation
 @MainActor
 enum SurveyProbe {
     static func run(_ args: [String]) {
+        if args.contains("--store") { throughStore(); return }
         func number(_ flag: String) -> Int? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return Int(args[i + 1])
@@ -51,6 +52,47 @@ enum SurveyProbe {
                 print("  \(i + 1). \(names ? row.name : "—")  \(row.bytes.bytesString)  \(row.files.formatted()) files  \(row.kind)")
             }
         }
+    }
+
+    /// `--survey-probe --store`: the same walk through the screen's own store (an in-memory model:
+    /// no kerb, no records), with a heartbeat on the main thread to catch anything that stalls it,
+    /// then a drill into the biggest folder and back, and a stopped second walk.
+    private static func throughStore() {
+        let model = BinManModel(persist: false)
+        model.skipLaunch()
+        let store = SurveyStore(model: model)
+        store.panelOpen = true
+        var last = DispatchTime.now(), worst = 0.0, beats = 0
+        func turn(until done: () -> Bool) {
+            last = DispatchTime.now()
+            while !done() {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+                let now = DispatchTime.now()
+                worst = max(worst, Double(now.uptimeNanoseconds - last.uptimeNanoseconds) / 1e6)
+                last = now
+                beats += 1
+            }
+        }
+        store.start()
+        turn { store.progress.isOver && store.reckoning != nil }
+        print(String(format: "Store: walk of %@ files finished in %.1f s. Longest gap on the main thread %.1f ms over %d turns.",
+                     store.progress.files.formatted(), store.progress.duration ?? 0, worst, beats))
+        turn { !store.details.isEmpty }
+        let verdicts = store.details.values
+        print("Home: \(store.folder?.rows.count ?? 0) lines, \(verdicts.filter { $0.verdict.isAllowed }.count) of \(verdicts.count) could be put out (whole top-level folders never can).")
+        if let biggest = store.folder?.rows.first(where: \.canDrillIn) {
+            store.drillIn(biggest)
+            turn { !store.details.isEmpty }
+            print("Drilled in: \(store.path.count) deep, \(store.folder?.rows.count ?? 0) lines, adds up: \(store.folder.map { $0.rows.reduce(Int64(0)) { $0 + $1.bytes } == $0.bytes } ?? false)")
+            store.goUp()
+            print("Back up: \(store.path.isEmpty), selected the folder just left: \(store.selection == biggest.id)")
+        }
+        store.start()
+        let soon = Date().addingTimeInterval(0.5)
+        turn { Date() > soon }
+        store.stop()
+        turn { store.progress.isOver && store.reckoning != nil }
+        print("Stopped a second walk: \(store.progress.isPartial ? "partial" : "finished"), \(store.progress.files.formatted()) files. Longest gap overall \(String(format: "%.1f", worst)) ms. Kerb: \(model.kerb.kerb.count).")
     }
 
     private static func footprint() -> (now: Double, peak: Double) {

@@ -29,6 +29,8 @@ final class BinManModel {
     /// Bins being measured right now.
     var scanningBins: Set<String> = []
     var selectedCategoryID: String?
+    /// Bumped when someone picks a bin (even the one already picked): the weigh-in makes way.
+    private(set) var binChosen = 0
     var disk: DiskStats? = DiskStats.current()
 
     var isScanning = false
@@ -817,6 +819,7 @@ final class BinManModel {
     func choose(_ binID: String) {
         guard !game.isUp else { return }
         touch()
+        binChosen += 1
         guard selectedCategoryID != binID else { return }
         selectedCategoryID = binID
         sounds.play(.lid)
@@ -1119,7 +1122,7 @@ final class BinManModel {
         case .putBackLast:
             guard let haul = kerb.latestHaul else { return }
             Task { await putBack(haul.id) }
-        case .ask, .openSettings, .showMemory:
+        case .ask, .openSettings, .showMemory, .showWeighIn:
             act(.clipboard, for: 1.2)
             performAppAction?(action)
         case .openShelf:

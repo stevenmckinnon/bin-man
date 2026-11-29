@@ -138,6 +138,11 @@ struct BinManApp: App {
         if CharacterRender.handle(args) { exit(0) }
         // 0.13: the uninstall card and the "Old projects" list (see `UninstallRender`).
         if UninstallRender.handle(args) { exit(0) }
+        // `--render-survey out.png`: the weigh-in in every state, three sizes, light, dark and contrast.
+        if let i = args.firstIndex(of: "--render-survey"), i + 1 < args.count {
+            SurveyRender.write(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
         if Probes.handle(args) { exit(0) }
         // One Bin Man per data folder: a second copy brings the first forward and leaves.
         SingleInstance.claim()
@@ -157,6 +162,7 @@ struct BinManApp: App {
                 .environment(app.chat)
                 .environment(app.notifier)
                 .environment(app.memory)
+                .environment(app.survey)
                 .frame(minWidth: 940, minHeight: 660)
                 .defaultAppStorage(AppPaths.defaults)
         }

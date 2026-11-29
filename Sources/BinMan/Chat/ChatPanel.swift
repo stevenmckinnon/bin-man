@@ -143,6 +143,7 @@ struct ChatEmptyState: View {
 
 struct SuggestionChip: View {
     let title: String
+    var hint = "Asks the Bin Man"
     let action: () -> Void
     @State private var hovering = false
 
@@ -167,7 +168,7 @@ struct SuggestionChip: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(title)
-        .accessibilityHint("Asks the Bin Man")
+        .accessibilityHint(hint)
     }
 }
 
@@ -214,6 +215,10 @@ struct NotAvailableView: View {
                 Text("Everything else in Bin Man works without head office.")
                     .font(ChatTheme.Typo.meta)
                     .foregroundStyle(.tertiary)
+                // The one question he can answer by himself: the weigh-in.
+                SuggestionChip(title: "What's eating my disk?", hint: "Opens the weigh-in") {
+                    AppModel.shared?.showWeighIn()
+                }
             }
             .padding(.horizontal, ChatTheme.gutter + 4)
             .padding(.vertical, ChatTheme.Space.xxxl)

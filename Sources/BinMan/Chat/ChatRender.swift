@@ -83,7 +83,7 @@ enum ChatRender {
         app.model.selectedCategoryID = "caches"
         app.chat.loadSample(ChatSamples.fullAnswer)
         return ContentView()
-            .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
+            .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory).environment(app.survey)
             .frame(width: width, height: height)
     }
 

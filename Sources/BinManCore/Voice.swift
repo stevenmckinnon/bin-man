@@ -1800,3 +1800,89 @@ extension Voice {
         return Note(title: "Collected \(bytes.bytesString)", body: "Bin day done: \(moved) went, \(codes.count) stayed (\(reasons)). Review says why.")
     }
 }
+
+// MARK: - The weigh-in (0.14)
+
+extension Voice {
+    /// The survey of the home folder ("What's eating my disk?"). He says where the space went; he
+    /// never says what's safe to bin.
+    public enum WeighIn {
+        /// Before the first one of a session.
+        public static var intro: String {
+            say(["Want to know what's eating your disk? I'll put it all on the scales, biggest first.",
+                 "Let's weigh the place. Biggest lumps at the top, and you can have a dig around in them.",
+                 "I'll walk the whole house with the scales. You'll see where the space went."])
+        }
+
+        public static var started: String {
+            say(["Right, scales out. Let's see where it's all gone.",
+                 "Off I go with the scales. I'll call out the big ones.",
+                 "Weighing the lot. Won't be long."])
+        }
+
+        public static var walking: String {
+            say(["Heaving it all onto the scales…", "One room at a time. Biggest lumps float to the top.",
+                 "Mind your backs. Weighing."])
+        }
+
+        public static func done(_ bytes: Int64, biggest name: String?, _ biggest: Int64) -> String {
+            guard let name else { return nothing }
+            let n = short(name, 24), b = bytes.bytesString, s = biggest.bytesString
+            return say(["\(b) weighed. \(n)'s the heavy one, at \(s).",
+                        "All weighed: \(b). The biggest lump's \(n), \(s).",
+                        "That's \(b) on the scales, and \(s) of it's \(n)."])
+        }
+
+        public static func stopped(_ bytes: Int64) -> String {
+            say(["Stopped there. \(bytes.bytesString) weighed so far, and there's more I didn't get to.",
+                 "Scales down. That's only part of it: \(bytes.bytesString) up to now."])
+        }
+
+        public static var nothing: String {
+            say(["Nothing to weigh here. Light as a feather.", "Scales say nothing at all in here."])
+        }
+
+        /// "Here's where it goes", under the heading: the biggest few of what he weighed.
+        public static func whereItGoes(total: Int64, top: [(name: String, bytes: Int64)]) -> String {
+            guard total > 0, let first = top.first, first.bytes > 0 else { return nothing }
+            let share = Int((Double(first.bytes) / Double(total) * 100).rounded())
+            let shareWords = share < 1 ? "a sliver" : share > 99 ? "nearly all" : "\(share)%"
+            let next = top.dropFirst().prefix(2).filter { $0.bytes > 0 }.map { "\(short($0.name, 18)) (\($0.bytes.bytesString))" }
+            let tail = next.isEmpty ? "" : " Then \(next.joined(separator: " and "))."
+            return "Here's where it goes: \(short(first.name, 18)) is \(shareWords) of it.\(tail)"
+        }
+
+        /// Put out something no bin looks after, or something big.
+        public static func putOutUnknown(_ name: String) -> String {
+            let n = short(name, 24)
+            return say(["\(n)'s on the kerb. I don't know what this is. You do.",
+                        "Out it goes. I don't know what \(n) is; you do. Nothing moves till you collect.",
+                        "Your call, that one: I don't know what \(n) is. It's on the kerb."])
+        }
+
+        public static func putOut(_ name: String, bytes: Int64) -> String {
+            let n = short(name, 24)
+            return say(["\(n)'s on the kerb. \(bytes.bytesString) of it.", "Out goes \(n). \(bytes.bytesString)."])
+        }
+
+        public static func refused(_ name: String, why: String) -> String {
+            let n = short(name, 24)
+            let line = "\(n) stays put. \(why)"
+            return line.count <= Voice.bubbleLimit ? line : "\(n) stays put. Hover over it and I'll say why."
+        }
+
+        public static var busy: String {
+            say(["One thing at a time. Let me finish this first.", "Hands full just now. Try me in a minute."])
+        }
+
+        // Plain words for the screen: no variants.
+
+        public static let what = "He adds up the sizes of the files in your home folder and shows the biggest first. Names, sizes and dates only, and nothing moves. It usually takes less than a minute."
+        public static let promptsWithoutAccess = "macOS may ask about Desktop, Documents and Downloads if you haven't answered already, the same questions as a scan. He won't look anywhere that would make it ask anything else: other apps' containers and your Music library are left out, and shown as not looked in. With Full Disk Access he can weigh those too."
+        public static let promptsWithAccess = "Bin Man has Full Disk Access, so macOS shouldn't ask you anything."
+        public static let privacy = "Private places (your mail, messages, keys, browser profiles, Photos, iCloud Drive and the rest) are never looked in. He can't weigh them without listing what's inside, so they're not measured."
+        public static let upTo = "Sizes are space used on disk. Copies that share their storage (APFS clones) count in full, so totals are up to this much."
+        public static let simulators = "Remove simulators in Xcode, not by hand: Window › Devices and Simulators, then right-click a device and choose Delete."
+        public static let note = "I don't know what this is. You do."
+    }
+}

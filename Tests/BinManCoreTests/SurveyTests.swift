@@ -656,6 +656,44 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         #expect(SurveyPutOut.needsNote(SurveyRow(kind: .folder, name: "x", path: "/x", bytes: 2_000_000_000), bin: bin))
     }
 
+    @Test func hisLinesFitAndNeverSayWhatsSafe() {
+        let names = ["x", "Library", String(repeating: "A very long folder name ", count: 8)]
+        let sizes: [Int64] = [0, 1, 999, 1_500_000, 356_000_000_000, 98_765_432_109_876]
+        let lines = Lines.capturing {
+            _ = Voice.WeighIn.intro; _ = Voice.WeighIn.started; _ = Voice.WeighIn.walking; _ = Voice.WeighIn.nothing; _ = Voice.WeighIn.busy
+            for name in names {
+                _ = Voice.WeighIn.putOutUnknown(name)
+                for b in sizes {
+                    _ = Voice.WeighIn.done(b, biggest: name, b)
+                    _ = Voice.WeighIn.putOut(name, bytes: b)
+                    _ = Voice.WeighIn.stopped(b)
+                }
+            }
+        }.flatMap(\.options)
+        #expect(!lines.isEmpty)
+        for line in lines {
+            #expect(line.count <= Voice.bubbleLimit, "\(line)")
+            for word in ["safe", "rubbish", "junk", "delete"] { #expect(!line.lowercased().contains(word), "\(line)") }
+        }
+        for name in names {
+            #expect(Voice.WeighIn.refused(name, why: SurveyPutOut.notLookedInside).count <= Voice.bubbleLimit)
+            #expect(Voice.WeighIn.refused(name, why: "Short.").contains("Short."))
+            #expect(Voice.WeighIn.whereItGoes(total: 100, top: [(name, 60), (name, 30), (name, 10)]).contains("60%"))
+        }
+        #expect(!Voice.WeighIn.whereItGoes(total: 0, top: []).isEmpty)
+    }
+
+    @Test func whatsEatingMyDiskIsOffered() {
+        var s = Situation()
+        let small = Dialogue.replies(for: .scanFinished, in: s)
+        #expect(small.contains { $0.id == "setBinDay" })
+        s.binDayOn = true
+        #expect(Dialogue.replies(for: .scanFinished, in: s).contains { $0.action == .showWeighIn })
+        #expect(Dialogue.line(for: .anythingToDo, in: s).replies.contains { $0.action == .showWeighIn })
+        #expect(Dialogue.weighIn.label.count <= Dialogue.labelLimit)
+        #expect(Dialogue.line(for: .anythingToDo, in: s).replies.contains { $0.action == .dismiss })
+    }
+
     // MARK: The reckoning
 
     @Test func theRestIsWhatsLeftAndNeverInvented() throws {
