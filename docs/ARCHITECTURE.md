@@ -102,6 +102,14 @@ Every bin but the Trash has a tri-state checkbox above its list (`SelectAllRow`,
 - **Elsewhere.** Head office's card has one over 3 rows (never what's kept, collected or already out). The kerb review has "Take everything back in".
 - **Cost** (release, 50,000 rows): what a box shows, 17 to 32 ms; unticking one, 16 ms more to redraw than in a bin of 22; select all, 2.6 s in all with the main thread held for at most 0.1 s at a time (2.5 s in one go before); deselect all, 0.2 s. `--bench-select`, `--render-select`.
 
+## App names (0.14.2)
+
+In App caches and Logs, and wherever the same folders show (the kerb review, head office's cards), a folder named after an installed app's bundle id is titled with the app's name and icon, and its own name goes in the caption. Hauls list no single items, and weigh-in rows keep their names.
+
+- **Core (`AppNames.swift`, `AppNamesTests`).** `AppNamer` asks LaunchServices for each id (`urlsForApplications(withBundleIdentifier:)`), takes only apps in `InstalledWorld.appFolders`, and checks the id in the app's own Info.plist; no index is built. An app inside another goes by the outer one, unless two different apps carry it. An id that only extends an app's id counts when `BundleIndex.embedded` finds it in that app, or it's the id plus `.ShipIt` and the app has Squirrel ("Paintbox (updater)"). Nothing fuzzy, no list of apps. `AppNamer.plainly` is a dozen certain folders ("GeoServices": "Maps and location"), captions only. Names lose control and direction characters. At most 2,000 of a bin's biggest rows are asked about.
+- **App.** `BinManModel.resolveNames` runs once for each bin per scan, detached, after the bin is in; the scan doesn't wait. `AppNameBook` answers by path, for exactly those folders. `AppIcons` draws each app's icon once. VoiceOver reads the name and the folder. Nothing else sees the names: not ids, policy, sorting, the kerb's or history's JSON, the last scan, or head office.
+- **Dev.** `--names-probe [--names]` (read-only), `--render-names out.png`, the smoke run's `appNames` step.
+
 ## The keep list
 
 Anything the user marks "keep" (an item, or a whole folder) is never listed in a scan, never proposed by Claude, and never put on the kerb. It is persisted next to the kerb (`keep.json`), editable in Settings, and enforced in one place (`PathPolicy` consults it). Every item row and every proposal row offers "Keep this, stop suggesting it". A cleaner that nags about the same folder twice gets uninstalled.

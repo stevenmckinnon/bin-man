@@ -546,10 +546,17 @@ struct ItemRow: View {
     let category: CleanupCategory
     @State private var hovering = false
 
+    /// "com.example.Paintbox · Modified 2 hours ago": the folder first when the title is its app's name.
+    private static func caption(_ item: ScanItem, folder: String?, plainly: String?) -> String? {
+        let parts = [folder ?? plainly, item.modified.map { "Modified \($0.formatted(.relative(presentation: .named)))" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         let isOut = model.kerb.isOut(item.url)
         // A removed app's things share its id for a name; what each one is tells them apart.
-        let spoken = item.leftover.map { "\(item.name), \($0.kind.title)\($0.rebuildable ? "" : ", its data")" } ?? item.name
+        let spoken = item.leftover.map { "\(item.name), \($0.kind.title)\($0.rebuildable ? "" : ", its data")" } ?? model.names.spoken(item.name, path: item.path)
+        let app = model.names.name(ofPath: item.path)
         HStack(spacing: 10) {
             if !category.isTrash {
                 Toggle(isOn: Binding(get: { isOut }, set: { _ in model.clicked(item, in: category, extending: NSEvent.isShiftClick) })) { EmptyView() }
@@ -562,11 +569,11 @@ struct ItemRow: View {
                     .accessibilityAction(named: "Keep this, stop suggesting it") { model.keep(item) }
                     .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
             }
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+            Image(nsImage: app.map { AppIcons.icon($0.appPath, folder: item.path) } ?? NSWorkspace.shared.icon(forFile: item.path))
                 .resizable()
                 .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.project?.relative ?? item.name).lineLimit(1).truncationMode(.middle)
+                Text(item.project?.relative ?? app?.title ?? item.name).lineLimit(1).truncationMode(.middle)
                 if let project = item.project {
                     Text(project.reason)
                         .font(.caption)
@@ -579,10 +586,12 @@ struct ItemRow: View {
                     Text((item.modified.map { "Modified \($0.formatted(.relative(presentation: .named))). " } ?? "") + ModelCaches.restore)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if let modified = item.modified {
-                    Text("Modified \(modified, format: .relative(presentation: .named))")
+                } else if let caption = Self.caption(item, folder: app == nil ? nil : item.name, plainly: model.names.plainly(path: item.path)) {
+                    Text(caption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
             Spacer()

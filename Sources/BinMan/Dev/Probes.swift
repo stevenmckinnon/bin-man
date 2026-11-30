@@ -10,6 +10,8 @@ import Foundation
 ///   runs it through the screen's store and times the main thread).
 /// - `--leftovers-probe [--why]`: what the "Moved out" bin would list, from the real index of what's
 ///   installed; `--why` adds every id left alone and the reason.
+/// - `--names-probe [--names]`: how many rows of App caches and Logs would show an app's name, and how
+///   long that takes; `--names` lists them.
 /// - `--models-probe`: the AI models the Big files bin would list.
 /// - `--uninstall-probe <path to .app>`: what the uninstall card would list for that app, with
 ///   the match evidence, what's left alone and why, or why it would be refused.
@@ -26,6 +28,7 @@ enum Probes {
         if args.contains("--collect-preview") { collectPreview(); return true }
         if args.contains("--scan-probe") { scanProbe(); return true }
         if args.contains("--leftovers-probe") { leftovers(verbose: args.contains("--why")); return true }
+        if args.contains("--names-probe") { appNames(list: args.contains("--names")); return true }
         if args.contains("--models-probe") { models(); return true }
         if let i = args.firstIndex(of: "--uninstall-probe") {
             let paths = args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }
@@ -169,6 +172,27 @@ enum Probes {
         }
         print("\n\(search.apps.count) apps, \(search.apps.flatMap(\.items).count) things, \(total.bytesString). Left alone: \(search.claimed) ids claimed, \(search.recent) with signs of life, \(search.kept) kept.")
         if verbose { for (id, why) in search.leftAlone.sorted(by: { $0.key < $1.key }) { print("  \(id): \(why)") } }
+    }
+
+    static func appNames(list: Bool) {
+        let namer = AppNamer.live(.live())
+        for bin in CleanupCategory.catalog(home: AppPaths.home) where AppNameBook.binIDs.contains(bin.id) {
+            let policy = PathPolicy(home: AppPaths.home, keep: keep)
+            let children = bin.sources.flatMap { source in
+                ((try? FileManager.default.contentsOfDirectory(atPath: source.root.path)) ?? [])
+                    .filter { !$0.hasPrefix(".") && policy.mayBin(source.root.appendingPathComponent($0)).isAllowed }
+            }.sorted()
+            let started = Date()
+            let found = namer.names(for: children)
+            let took = Date().timeIntervalSince(started)
+            let described = children.filter { found[$0.lowercased()] == nil && AppNamer.plainly($0, inBin: bin.id) != nil }
+            print("\(bin.name): \(children.count) rows, \(found.count) named, \(described.count) described, \(children.count - found.count - described.count) as they are · \(String(format: "%.0f", took * 1000)) ms")
+            guard list else { continue }
+            for child in children {
+                if let app = found[child.lowercased()] { print("  \(child)  →  \(app.title)  [\(app.appPath)]") }
+                else { print("  \(child)\(AppNamer.plainly(child, inBin: bin.id).map { "  (\($0))" } ?? "")") }
+            }
+        }
     }
 
     static func models() {

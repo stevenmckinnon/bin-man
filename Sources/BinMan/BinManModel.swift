@@ -67,6 +67,8 @@ final class BinManModel {
     @ObservationIgnored let sounds = SoundBoard()
     /// Bin Run: the street as a game (his secret).
     let game = BinRunController()
+    /// The apps behind folders named after bundle ids. Only for showing.
+    var names = AppNameBook()
     /// The bin list's keyboard: its arrow-key rows, ⌘A, Space.
     let listKeys = BinListKeys()
     /// One of the window's questions (collect, empty the Trash) is open. Set by the window.
@@ -294,6 +296,7 @@ final class BinManModel {
         guard let cached, !cached.isEmpty, results.isEmpty else { return }
         log.info("Loaded last scan: \(cached.count) bins")
         results = cached
+        for result in cached { resolveNames(in: result) }
         if selectedCategoryID == nil {
             selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id
         }
@@ -379,10 +382,32 @@ final class BinManModel {
             if selectedCategoryID == nil || selectedResult == nil {
                 selectedCategoryID = results.max { $0.totalBytes < $1.totalBytes }?.id
             }
+            resolveNames(in: result)
             // Saved bin by bin, so a bin stuck behind a permission prompt doesn't stop the rest being kept.
             scheduleSave()
         }
     }
+
+    /// Once a scan for each bin that has them, off the main thread; nothing waits for it. The list
+    /// shows the folders' own names until then.
+    private func resolveNames(in result: ScanResult) {
+        guard AppNameBook.binIDs.contains(result.id) else { return }
+        // Things on the kerb too: what's kept or held isn't in the list any more.
+        let paths = result.items.prefix(AppNamer.looked).map(\.path) + kerb.kerb.items(inBin: result.id).prefix(AppNamer.looked).map(\.path)
+        let world = kerb.installedWorld(), category = result.category
+        nameTasks[result.id]?.cancel()
+        nameTasks[result.id] = Task { [weak self] in
+            let found = await Task.detached(priority: .utility) {
+                AppNamer.live(world).names(for: paths.map { ($0 as NSString).lastPathComponent })
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            var book = self.names
+            book.set(found, for: category)
+            if book != self.names { self.names = book }
+        }
+    }
+
+    @ObservationIgnored private var nameTasks: [String: Task<Void, Never>] = [:]
 
     private var pendingSave: Task<Void, Never>?
 

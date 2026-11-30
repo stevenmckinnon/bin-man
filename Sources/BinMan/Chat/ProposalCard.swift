@@ -306,6 +306,9 @@ private struct ProposalItemRow: View {
         let kept = block.kept.contains(item.path)
         let ticked = block.ticked.contains(item.path)
         let note = block.notes[item.path]
+        let app = chat.appName(ofPath: item.path)
+        // The card's row has the folder's own name beside its path, so both are read.
+        let spoken = app.map { "\($0.title), \(item.name)" } ?? item.name
         HStack(alignment: .top, spacing: ChatTheme.Space.s) {
             Toggle(isOn: Binding(get: { ticked }, set: { _ in chat.toggle(item, in: block.id) })) { EmptyView() }
                 .labelsHidden()
@@ -313,17 +316,17 @@ private struct ProposalItemRow: View {
                 .controlSize(.small)
                 .disabled(kept)
                 .padding(.top, 1)
-                .accessibilityLabel(ticked ? "Selected: \(item.name)" : "Select \(item.name)")
-            FileIcon(path: item.path)
+                .accessibilityLabel(ticked ? "Selected: \(spoken)" : "Select \(spoken)")
+            FileIcon(path: item.path, app: app)
                 .padding(.top, 0.5)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: ChatTheme.Space.s) {
-                    Text(item.name)
+                    Text(app?.title ?? item.name)
                         .font(ChatTheme.Typo.secondaryStrong)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
-                    Text(Self.parent(item.path))
+                    Text(app == nil ? Self.parent(item.path) : (item.path as NSString).abbreviatingWithTildeInPath)
                         .font(ChatTheme.Typo.monoMeta)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
@@ -355,7 +358,7 @@ private struct ProposalItemRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.name), \(item.bytes?.sizeLabel ?? "size unknown"). \(note ?? item.reason)")
+        .accessibilityLabel("\(spoken), \(item.bytes?.sizeLabel ?? "size unknown"). \(note ?? item.reason)")
         .accessibilityAddTraits(ticked ? .isSelected : [])
         .accessibilityAction(named: ticked ? "Untick" : "Tick") { chat.toggle(item, in: block.id) }
         .accessibilityAction(named: "Show in Finder") { MarkdownTextView.reveal(item.path) }
@@ -397,10 +400,14 @@ private struct RejectedRow: View {
 /// The Finder's own icon when the thing exists; a plain glyph otherwise.
 struct FileIcon: View {
     let path: String
+    /// The app it belongs to, whose icon it wears.
+    var app: AppName?
 
     var body: some View {
         Group {
-            if FileManager.default.fileExists(atPath: path) {
+            if let app {
+                Image(nsImage: AppIcons.icon(app.appPath, folder: path)).resizable()
+            } else if FileManager.default.fileExists(atPath: path) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
             } else {
                 Image(systemName: (path as NSString).pathExtension.isEmpty ? "folder.fill" : "doc.fill")

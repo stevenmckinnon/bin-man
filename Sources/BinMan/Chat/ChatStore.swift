@@ -319,6 +319,9 @@ final class ChatStore {
         }
     }
 
+    /// For showing only; head office is never told.
+    func appName(ofPath path: String) -> AppName? { model.names.name(ofPath: path) }
+
     /// What a card's "Select all" covers.
     func selectable(_ block: ProposalBlock) -> [Proposal.Item] {
         let kerb = model.kerb.kerb

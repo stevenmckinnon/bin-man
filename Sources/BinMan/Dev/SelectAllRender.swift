@@ -14,6 +14,10 @@ enum SelectAllRender {
             write(to: URL(fileURLWithPath: args[i + 1]))
             return true
         }
+        if let i = args.firstIndex(of: "--render-names"), i + 1 < args.count {
+            names(to: URL(fileURLWithPath: args[i + 1]))
+            return true
+        }
         if args.contains("--bench-select") { bench(); return true }
         return false
     }
@@ -51,6 +55,74 @@ enum SelectAllRender {
             .environment(app.model).environment(app).environment(app.chat)
             .frame(width: width, height: height)
             .border(Color(nsColor: .separatorColor))
+    }
+
+    /// `--render-names out.png`: rows that say their app's name, with made-up apps (in the temporary folder).
+    static func names(to url: URL) {
+        let fm = FileManager.default
+        let apps = fm.temporaryDirectory.appendingPathComponent("binman-render-apps-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: apps) }
+        func made(_ name: String, _ color: NSColor) -> AppName {
+            let app = apps.appendingPathComponent(name + ".app")
+            try? fm.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            NSWorkspace.shared.setIcon(NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+                color.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: 10, dy: 10), xRadius: 28, yRadius: 28).fill()
+                return true
+            }, forFile: app.path)
+            return AppName(title: name, appPath: app.path)
+        }
+        let paintbox = made("Paintbox", .systemPink), radio = made("Wireless & Radio: Ünïcode Edition", .systemTeal)
+        let found = ["com.example.paintbox": paintbox, "com.example.paintbox.shipit": AppName(title: "Paintbox (updater)", appPath: paintbox.appPath),
+                     "com.example.paintbox.agent": paintbox, "org.example.a-very-long-maker-name.wireless-and-radio": radio]
+        func result(_ id: String, _ folders: [String]) -> ScanResult {
+            let category = bin(id), source = category.sources[0]
+            return ScanResult(category: CleanupCategory(id: category.id, name: category.name, shortName: category.shortName, detail: category.detail,
+                                                        quip: category.quip, symbol: category.symbol, safety: category.safety, sources: [source]),
+                              items: folders.enumerated().map {
+                                  ScanItem(url: source.root.appendingPathComponent($1), bytes: Int64(900_000_000 / ($0 + 1)),
+                                           modified: Date().addingTimeInterval(-7_200 * Double($0 + 1)), sourceID: source.id)
+                              })
+        }
+        let caches = result("caches", ["com.example.Paintbox", "com.example.Paintbox.ShipIt", "com.example.Paintbox.agent",
+                                       "org.example.a-very-long-maker-name.wireless-and-radio", "net.example.Uninstalled", "GeoServices", "node-gyp"])
+        let logs = result("logs", ["DiagnosticReports", "com.example.Paintbox", "old-crash.log"])
+        func app() -> AppModel {
+            let app = AppModel(persist: false)
+            app.model.skipLaunch()
+            app.model.names.set(found, for: caches.category)
+            app.model.names.set(found, for: logs.category)
+            return app
+        }
+        func list(_ result: ScanResult, width: Double, height: Double) -> some View {
+            let app = app()
+            app.model.results = [result]
+            app.model.selectedCategoryID = result.id
+            app.model.kerb.loadSample(kerb: KerbStore(items: out(result.items.prefix(1), result.category)), hauls: [], restorable: [])
+            return DetailView(confirmEmptyTrash: .constant(false)).environment(app.model).environment(app).environment(app.chat)
+                .frame(width: width, height: height)
+        }
+        let review = app()
+        review.model.kerb.loadSample(kerb: KerbStore(items: out(caches.items, caches.category)), hauls: [], restorable: [])
+        let cards = app()
+        let proposal = Proposal(id: "names", title: "Big caches", summary: "Two apps' caches and one from something long gone.", confidence: .high, items: [0, 1, 4].map {
+            .init(path: caches.items[$0].path, reason: "It makes this again when it needs it.", bytes: caches.items[$0].bytes, status: .accepted)
+        })
+        let card = ProposalCard(block: ChatStore.ProposalBlock(proposal: proposal, ticked: [caches.items[0].path]))
+        for (suffix, look, scheme) in [("", NSAppearance.Name.aqua, ColorScheme.light), ("-dark", .darkAqua, .dark)] {
+            let sheet = HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 16) { list(caches, width: 560, height: 480); list(logs, width: 560, height: 320) }
+                VStack(spacing: 16) {
+                    KerbReview().environment(review.model)
+                    card.environment(cards.chat).environment(cards.model).frame(width: 400)
+                }
+                list(caches, width: 900, height: 480)
+            }
+            .padding(16)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, scheme)
+            Snapshot.write(sheet, to: URL(fileURLWithPath: url.deletingPathExtension().path + suffix + ".png"), appearance: look)
+        }
     }
 
     static func write(to url: URL) {

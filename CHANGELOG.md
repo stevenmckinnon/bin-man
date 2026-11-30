@@ -7,11 +7,12 @@ All notable changes to Bin Man. Versions follow `VERSION`. Release builds use th
 - New: **Select all**, a checkbox at the top of every bin's list that stays put while the list scrolls: ticked, unticked, or a dash when some are ticked ("Select all · 5 of 22 selected · 900 MB"). It replaces "Put all out" and covers exactly the same things, including anything past the end of a long list, and says how many those are. Sections, projects and removed apps have their own in place of the text link. In Moved out it's "Select all crumbs": an app's data is still ticked one thing at a time. The Trash has none.
 - New: with the list clicked, ⌘A selects all and ⇧⌘A deselects all (Edit menu); the arrow keys pick rows and Space ticks them; Shift-click ticks a run of rows.
 - New: head office's cards with more than three rows have a Select all too.
+- New: **app names** in App caches, Logs, the kerb review and head office's cards. A folder named after an installed app's bundle id shows the app's name and icon, with the folder underneath ("com.example.Paintbox · Modified 2 hours ago"); so does one named after something inside an app. Only exact matches: anything else keeps its own name. A dozen well-known folders get a few words of explanation. It's only for show: paths, records, order and what Claude is told haven't changed.
 - Changed: Deselect all takes in only what that bin has out. "Take all back in" also took in things another bin or an uninstall had put out, if they were listed here.
 - Fixed: "Put all out" never turned into "Take all back in" when something in the list couldn't go out because its folder was already out.
 - Fixed: putting tens of thousands of things out at once no longer freezes the window for a couple of seconds.
 - Long lists in Old projects now say what isn't listed, as other bins do.
-- For developers: `--render-select`, `--bench-select`, `SelectAllTests`.
+- For developers: `--render-select`, `--bench-select`, `--render-names`, `--names-probe`, `SelectAllTests`, `AppNamesTests`.
 
 ## 0.14.1 (2026-11-29)
 

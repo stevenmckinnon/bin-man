@@ -190,6 +190,13 @@ enum SmokeFixture {
         try library("Application Support/com.example/shared.db", kb: 50)          // the maker's: shared with Gadget Pro
         try library("Caches/com.example.gadget.pro/cache.db", kb: 300)            // Gadget Pro's, not Gadget's
         // Locked's (made unwritable by the run: the leftovers-only tidy).
+        // Inside Gadget, and named after it: its updater. One that only looks like it has no name.
+        let agent = apps.appendingPathComponent(gadget + "/Contents/Library/LoginItems/Agent.app/Contents")
+        try fm.createDirectory(at: agent, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": gadgetID + ".agent"], format: .xml, options: 0)
+            .write(to: agent.appendingPathComponent("Info.plist"))
+        try library("Logs/com.example.gadget.agent/agent.log", kb: 40)
+        try library("Logs/com.example.gadget.pretender/x.log", kb: 30)
         try library("Caches/com.example.locked/cache.db", kb: 400)
         try library("Preferences/com.example.locked.plist", kb: 4)
         try library("Application Support/com.example.locked/library.db", kb: 120)

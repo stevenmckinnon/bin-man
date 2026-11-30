@@ -271,12 +271,20 @@ private struct KerbReviewRow: View {
     }
 
     private var mainRow: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+        let app = item.uninstall == nil ? model.names.name(ofPath: item.path) : nil
+        return HStack(spacing: 8) {
+            Image(nsImage: app.map { AppIcons.icon($0.appPath, folder: item.path) } ?? NSWorkspace.shared.icon(forFile: item.path))
                 .resizable()
                 .frame(width: 16, height: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.name).lineLimit(1).truncationMode(.middle)
+                Text(app?.title ?? item.name).lineLimit(1).truncationMode(.middle)
+                if app != nil {
+                    Text(item.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 switch item.origin {
                 case .proposal(let title):
                     Text("From head office: \(title)")
@@ -311,7 +319,7 @@ private struct KerbReviewRow: View {
             .foregroundStyle(.secondary)
             .disabled(model.isBinning)
             .help("Take back in")
-            .accessibilityLabel("Take \(item.name) back in")
+            .accessibilityLabel("Take \(app == nil ? item.name : model.names.spoken(item.name, path: item.path)) back in")
         }
     }
 }

@@ -290,7 +290,7 @@ final class UISmoke {
 
     private var mainSteps: [(name: String, run: @MainActor () async -> Void)] {
         [("street", street), ("rows", rows), ("kerbBar", kerbBar), ("keep", keepAndUndo), ("sections", sections), ("drops", drops),
-         ("collection", collection), ("emptySkip", emptySkip), ("emptyBin", emptyBinState), ("oldProjects", oldProjects),
+         ("collection", collection), ("emptySkip", emptySkip), ("emptyBin", emptyBinState), ("appNames", appNames), ("oldProjects", oldProjects),
          ("movedOut", movedOut), ("uninstalling", uninstalling), ("stuck", stuckThings), ("chat", chatPane), ("finds", finds),
          ("replies", replies), ("binRun", binRun), ("shelf", shelfAndAbout), ("settings", settingsWindow), ("menuBar", menuBar),
          ("memory", memoryPanel), ("weighIn", weighIn), ("keyboard", keyboard), ("accessibility", accessibilityAudit),
@@ -609,6 +609,49 @@ final class UISmoke {
         _ = await SmokeKit.wait(3) { !SmokeKit.popovers.isEmpty }
         await SmokeKit.sleep(0.3)
         return SmokeKit.popovers.last
+    }
+
+    /// Rows named after an installed app's bundle id say the app's name, with the folder under it.
+    private func appNames() async {
+        step("app names in App caches and Logs")
+        model.kerb.clear()
+        await model.scan(quietScan: true)
+        await SmokeKit.wait(5) { self.model.names.name(ofPath: AppPaths.home.path + "/Library/Caches/\(SmokeFixture.gadgetID)") != nil }
+        await select("caches")
+        let caches = model.selectedResult?.items ?? []
+        guard let gadget = caches.first(where: { $0.name == SmokeFixture.gadgetID }) else { check(false, "Gadget's cache is listed"); return }
+        let title = String(SmokeFixture.gadget.dropLast(4))
+        check(model.names.name(ofPath: gadget.path)?.title == title, "Gadget's cache has its name (\(model.names.name(ofPath: gadget.path)?.title ?? "none"))")
+        check(node(title, role: .staticText) != nil, "the row's title is the app")
+        check(hasText("\(SmokeFixture.gadgetID) · Modified"), "the folder is under it")
+        let box = node("Put \(title), \(gadget.name) on the kerb", role: .checkBox)
+        check(box != nil, "VoiceOver reads both")
+        check(caches.map(\.bytes) == caches.map(\.bytes).sorted(by: >), "the order is still by size")
+        check(node("com.example.Radio", role: .staticText) != nil, "what isn't installed keeps its folder's name")
+        snap("app-names-caches")
+        await press(box)
+        check(model.kerb.kerb.items.map(\.path) == [gadget.path], "the kerb has its path")
+        if let data = try? Data(contentsOf: AppPaths.dataDirectory.appendingPathComponent(KerbStore.fileName)) {
+            check(!String(decoding: data, as: UTF8.self).contains(title), "and kerb.json has no name in it")
+        } else {
+            check(false, "read kerb.json")
+        }
+        await click("Review", role: .button)
+        if let popover = await waitForPopover() {
+            check(hasText(title, in: popover) && hasText(gadget.name, in: popover), "the review says both too")
+            snap("app-names-review", popover)
+            popover.close()
+            await SmokeKit.sleep(0.3)
+        } else {
+            check(false, "Review opens")
+        }
+        model.kerb.clear()
+        await select("logs")
+        await SmokeKit.wait(3) { self.model.names.name(ofPath: AppPaths.home.path + "/Library/Logs/com.example.gadget.agent") != nil }
+        check(model.names.name(ofPath: AppPaths.home.path + "/Library/Logs/com.example.gadget.agent")?.title == title, "a helper inside the app goes by the app's name")
+        check(model.names.name(ofPath: AppPaths.home.path + "/Library/Logs/com.example.gadget.pretender") == nil, "one that isn't inside it doesn't")
+        await SmokeKit.sleep(0.2)
+        snap("app-names-logs")
     }
 
     private func keepAndUndo() async {
