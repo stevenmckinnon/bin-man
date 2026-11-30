@@ -459,6 +459,7 @@ if swift test > "$WORK/tests.log" 2>&1; then
   grep -E "Test run with" "$WORK/tests.log" | tail -1 | sed 's/^/    /'
 else
   tail -40 "$WORK/tests.log" >&2
+  grep -E "✘|error:" "$WORK/tests.log" | head -40 >&2 || true   # which: the end of the log rarely says
   fail "tests failed (log: $WORK/tests.log); nothing was changed"
 fi
 
