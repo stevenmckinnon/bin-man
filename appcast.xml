@@ -3,6 +3,23 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.14.2</title>
+            <pubDate>Mon, 30 Nov 2026 21:01:28 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.2</link>
+            <sparkle:version>0.14.2</sparkle:version>
+            <sparkle:shortVersionString>0.14.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Somebody asked for a select all. Fair enough. And names you can read, while I was at it.
+
+- **Select all.** A proper checkbox at the top of every bin, and one on each section. Tick it and the lot goes on the kerb; untick it and it all comes back in. A dash means some of it's out. Nothing moves till you collect, same as ever.
+- **Keys, too.** Click the list, then ⌘A for everything and ⇧⌘A for nothing. Arrows and Space to go through it, Shift-click for a run.
+- **Moved out** does the crumbs only. An app's data, you still tick one at a time. I'm not being talked into that.
+- **Head office's cards** get one as well, when there's more than three things on them.
+- **Names.** com.something.or.other means nothing to anybody. If it's an app you've got, the list now says which, with its icon, and the folder underneath. If I'm not certain, I leave it as it is.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.14.2/Bin-Man-0.14.2.dmg" length="12628186" type="application/octet-stream" sparkle:edSignature="ZzxNYJBkZBskItNz+cvF1Tc8b6ASyraIM5XpSml8OTa3CM5d5YkYaRgWb9p9aIEN5WMOphqCLAPsi/0R68IpBQ=="/>
+        </item>
+        <item>
             <title>0.14.1</title>
             <pubDate>Sun, 29 Nov 2026 19:46:58 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.1</link>

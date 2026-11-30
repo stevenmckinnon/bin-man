@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.14.2 (unreleased)
+## 0.14.2 (2026-11-30)
 
 - New: **Select all**, a checkbox at the top of every bin's list that stays put while the list scrolls: ticked, unticked, or a dash when some are ticked ("Select all · 5 of 22 selected · 900 MB"). It replaces "Put all out" and covers exactly the same things, including anything past the end of a long list, and says how many those are. Sections, projects and removed apps have their own in place of the text link. In Moved out it's "Select all crumbs": an app's data is still ticked one thing at a time. The Trash has none.
 - New: with the list clicked, ⌘A selects all and ⇧⌘A deselects all (Edit menu); the arrow keys pick rows and Space ticks them; Shift-click ticks a run of rows.
