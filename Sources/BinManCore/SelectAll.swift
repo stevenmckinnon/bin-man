@@ -53,12 +53,13 @@ public struct TickTally: Sendable, Equatable {
 
     // MARK: Words
 
-    /// Beside the checkbox: "Select all · 22 items · 1.81 GB", "5 of 22 selected · 900 MB".
+    /// Beside the checkbox: "Select all · 22 items · 1.81 GB", "Select all · 5 of 22 selected · 900 MB".
+    /// What it does comes first, so a narrow window cuts off the rest.
     public func title(crumbs: Bool = false) -> String {
         let what = crumbs ? "all crumbs" : "all"
         switch state {
         case .none: return "Select \(what) · \(items) · \(bytes.sizeLabel)"
-        case .some: return "\(ticked.formatted()) of \(count.formatted()) \(crumbs ? "crumbs " : "")selected · \(tickedBytes.sizeLabel)"
+        case .some: return "Select \(what) · \(part) · \(tickedBytes.sizeLabel)"
         case .all: return "Deselect \(what) · \(items) · \(bytes.sizeLabel)"
         }
     }
@@ -67,7 +68,7 @@ public struct TickTally: Sendable, Equatable {
     public var shortTitle: String {
         switch state {
         case .none: "Select all"
-        case .some: "\(ticked.formatted()) of \(count.formatted()) selected"
+        case .some: "Select all · \(part)"
         case .all: "Deselect all"
         }
     }
@@ -77,10 +78,10 @@ public struct TickTally: Sendable, Equatable {
     public func spoken(of name: String? = nil, crumbs: Bool = false) -> String {
         let verb = state == .all ? "Deselect" : "Select"
         let what = (crumbs ? "all crumbs" : "all") + (name.map { " in \($0)" } ?? "")
-        let part = state == .some ? ", \(ticked.formatted()) of them selected, \(tickedBytes.sizeLabel)" : ""
-        return "\(verb) \(what), \(items), \(bytes.sizeLabel)\(part)"
+        return state == .some ? "\(verb) \(what), \(part), \(tickedBytes.sizeLabel)" : "\(verb) \(what), \(items), \(bytes.sizeLabel)"
     }
 
+    private var part: String { "\(ticked.formatted()) of \(count.formatted()) selected" }
     private var items: String { "\(count.formatted()) item\(count == 1 ? "" : "s")" }
 }
 

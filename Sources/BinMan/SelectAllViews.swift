@@ -102,6 +102,7 @@ struct SelectAllRow: View {
                             .fontWeight(.medium)
                             .monospacedDigit()
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         Text(SelectAllText.note(unlisted: unlisted, crumbs: crumbs))
                             .font(.caption)
                             .foregroundStyle(.secondary)

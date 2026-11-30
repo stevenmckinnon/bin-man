@@ -27,8 +27,9 @@ import Testing
         t = TickTally(items, binID: "caches", kerb: KerbStore(items: [out("\(root)/x", bytes: 300)]))
         #expect(t.state == .some && t.ticked == 1 && t.tickedBytes == 300)
         #expect(t.clickSelects, "mixed selects the rest")
-        #expect(t.title() == "1 of 3 selected · \(Int64(300).bytesString)")
-        #expect(t.spoken(of: "DerivedData") == "Select all in DerivedData, 3 items, \(Int64(600).bytesString), 1 of them selected, \(Int64(300).bytesString)")
+        #expect(t.title() == "Select all · 1 of 3 selected · \(Int64(300).bytesString)")
+        #expect(t.spoken(of: "DerivedData") == "Select all in DerivedData, 1 of 3 selected, \(Int64(300).bytesString)")
+        #expect(t.spoken() == "Select all, 1 of 3 selected, \(Int64(300).bytesString)" && t.shortTitle == "Select all · 1 of 3 selected")
 
         t = TickTally(items, binID: "caches", kerb: KerbStore(items: items.map { out($0.path, bytes: $0.bytes) }))
         #expect(t.state == .all && !t.clickSelects)
@@ -116,7 +117,7 @@ import Testing
         #expect(tally([]).title(crumbs: true) == "Select all crumbs · 2 items · \(Int64(20).bytesString)")
         #expect(tally(data).state == .none, "data ticked by hand doesn't half-tick the crumbs")
         #expect(tally(crumbs).state == .all, "nor does data left unticked")
-        #expect(tally([crumbs[0]] + data).title(crumbs: true) == "1 of 2 crumbs selected · \(Int64(10).bytesString)")
+        #expect(tally([crumbs[0]] + data).title(crumbs: true) == "Select all crumbs · 1 of 2 selected · \(Int64(10).bytesString)")
         #expect(tally(crumbs + data).spoken(crumbs: true).hasPrefix("Deselect all crumbs, 2 items"))
         // A shift-click, or Space on several rows, never sweeps data up.
         #expect(Set(result.tickableTogether(result.items)) == Set(crumbs))

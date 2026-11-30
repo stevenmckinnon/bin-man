@@ -86,13 +86,14 @@ enum SelectAllRender {
                 }
                 VStack(spacing: 16) {
                     detail(sectioned, out: out(sectioned.sections[0].items.prefix(1), xcode) + out(sectioned.sections[1].items, xcode), width: 560, height: 460)
-                    detail(many, out: out(many.items.prefix(2), many.category), width: 900, height: 300)
+                    detail(many, out: out(many.items.prefix(49_999), many.category), width: 560, height: 300)
                     detail(projects, out: out(projects.projectGroups[0].items, projects.category) + out(projects.projectGroups[1].items.prefix(1), projects.category),
                            width: 560, height: 520)
                 }
                 VStack(spacing: 16) {
                     detail(moved, out: out(crumbs, moved.category) + out(data.prefix(1), moved.category), width: 560, height: 640)
                     detail(moved, out: out(data, moved.category), width: 900, height: 300)
+                    detail(moved, out: out(crumbs.prefix(1), moved.category), width: 560, height: 330)
                     detail(few, out: out(few.items.prefix(2), few.category), width: 900, picked: 1...2)
                 }
                 VStack(spacing: 16) {

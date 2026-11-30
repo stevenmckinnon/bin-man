@@ -489,7 +489,7 @@ final class UISmoke {
         }
         await click("Put \(first.name) on the kerb", role: .checkBox)
         check(selectAllBox?.value == "2", "one ticked: mixed (\(selectAllBox?.value ?? "none"))")
-        check(selectAllBox?.name.contains("1 of them selected") == true, "VoiceOver hears how many (\(selectAllBox?.name ?? "none"))")
+        check(selectAllBox?.name.hasPrefix("Select all, 1 of \(all) selected, ") == true, "VoiceOver hears how many (\(selectAllBox?.name ?? "none"))")
         snap("select-all-mixed")
         await press(selectAllBox)
         check(model.kerb.kerb.count == all, "clicking mixed selects all (\(model.kerb.kerb.count))")

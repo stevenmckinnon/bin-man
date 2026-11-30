@@ -108,6 +108,8 @@ struct ProposalCard: View, Equatable {
                 Text(tally.shortTitle)
                     .font(ChatTheme.Typo.secondaryStrong)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
             }
