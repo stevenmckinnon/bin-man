@@ -203,7 +203,7 @@ public struct Collector: Sendable {
     /// What this user can't move, and, looked at now rather than when it went out, anything with
     /// something private inside.
     private func hold(_ url: URL) -> HoldReason? {
-        policy.hold(url) ?? (BulkSizer.holdsPrivate(url.path, policy: policy) ? .holdsPrivate : nil)
+        policy.hold(url) ?? BulkSizer.hold(inside: url.path, policy: policy)
     }
 
     /// One trash call, with the error classified when it throws.
@@ -234,10 +234,12 @@ public struct Collector: Sendable {
             } else {
                 switch check(target) {
                 case .denied(let reason): outcome = .refused(reason)
-                case .allowed(let url) where BulkSizer.holdsPrivate(url.path, policy: policy):
-                    outcome = .refused(HoldReason.holdsPrivate.explanation)
                 case .allowed(let url):
-                    do { try remover.remove(url); outcome = .deleted } catch { outcome = .failed(error.localizedDescription) }
+                    if let hold = BulkSizer.hold(inside: url.path, policy: policy) {
+                        outcome = .refused(hold.explanation)
+                    } else {
+                        do { try remover.remove(url); outcome = .deleted } catch { outcome = .failed(error.localizedDescription) }
+                    }
                 }
             }
             log(target, outcome)

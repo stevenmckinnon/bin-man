@@ -2,7 +2,7 @@
 # Proves an update works end to end on this Mac, without publishing anything:
 #
 #   scripts/update-test.sh [path/to/Bin-Man-<version>.dmg]     (default: the latest release dry run)
-#   SHOT=window.png ABOUT=about.png scripts/update-test.sh       also saves Sparkle's window and the new About
+#   SHOT=window.png scripts/update-test.sh                       also saves Sparkle's window
 #
 # 1. Serves a test appcast and the DMG from a server on 127.0.0.1.
 # 2. Builds an "old" Bin Man (0.9.9) whose Info.plist points at that server
@@ -11,8 +11,8 @@
 # 3. Copies it into a temporary folder (never /Applications) and runs it isolated
 #    (--data-dir, --home in a throwaway folder) with --update-test: Sparkle checks, downloads,
 #    verifies the EdDSA signature and installs, without any window. It doesn't relaunch: the new
-#    version would start without the isolation flags and open the real records, so this script
-#    runs the installed copy itself (offscreen, isolated) and checks it's the new version.
+#    version would open the real records, so this script runs the installed copy itself, only as
+#    head office's tool server (which opens nothing here), and checks it's the new version.
 # 4. First, the same with a tampered DMG, which must be refused and leave the old app in place.
 #
 # Needs the release dry run's notarized DMG, the Developer ID, and Keychain access to the Sparkle
@@ -146,12 +146,13 @@ xcrun stapler validate "$NEWAPP" | tail -1 | sed 's/^/    /'
 
 say "3) the installed $NEWVER runs, and says it's $NEWVER"
 # Not a full launch: the installed copy has the real bundle id, and a windowed run (even isolated)
-# lets AppKit write its status-item and window bookkeeping into the real app's preferences. The
-# About render runs the new binary's whole app start-up path up to the first scene, offscreen.
-"$NEWAPP/Contents/MacOS/BinMan" --data-dir "$E2E/data" --home "$E2E/home" --render-about "$WORK/about.png" > "$WORK/new.log" 2>&1 \
+# lets AppKit write its status-item and window bookkeeping into the real app's preferences. And a
+# released copy takes no developer flags: it says so, and answers as head office's tool server.
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$NEWAPP/Contents/MacOS/BinMan" --mcp > "$WORK/new.log" 2>&1 \
   || { cat "$WORK/new.log"; fail "the new version didn't run"; }
-[[ -s "$WORK/about.png" ]] || fail "the new version drew nothing"
-[[ -n "${ABOUT:-}" ]] && cp "$WORK/about.png" "$ABOUT" && say "   About saved to $ABOUT"
+grep -q '"serverInfo"' "$WORK/new.log" || { cat "$WORK/new.log"; fail "the new version didn't answer"; }
+rc=0; "$NEWAPP/Contents/MacOS/BinMan" --login-item-status > "$WORK/flag.log" 2>&1 || rc=$?
+[[ $rc == 64 ]] || fail "the new version accepts developer flags"
 say "   the installed binary ran ($(lipo -archs "$NEWAPP/Contents/MacOS/BinMan"))"
 
 if [[ -n "${SHOT:-}" ]]; then

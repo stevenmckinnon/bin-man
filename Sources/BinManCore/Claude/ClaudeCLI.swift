@@ -48,53 +48,50 @@ public struct ClaudeCLI: Sendable, Equatable {
         ]
     }
 
-    /// Node version managers keep `node` (which an npm-installed `claude` needs) under versioned
-    /// folders; the newest of each is added to PATH.
-    static func nodeManagerPaths(home: String) -> [String] {
-        let roots = ["\(home)/.nvm/versions/node", "\(home)/.fnm/node-versions", "\(home)/Library/Application Support/fnm/node-versions"]
-        return roots.compactMap { root in
-            guard let versions = try? FileManager.default.contentsOfDirectory(atPath: root),
-                  let newest = versions.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else { return nil }
-            let bin = root.hasSuffix("node-versions") ? "\(root)/\(newest)/installation/bin" : "\(root)/\(newest)/bin"
-            return FileManager.default.fileExists(atPath: bin) ? bin : nil
-        }
+    /// The first `claude` in the usual places, then anywhere on PATH, that's Anthropic's.
+    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
+                              home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                              trust: CLITrust = .anthropic) -> ClaudeCLI? {
+        look(environment: environment, home: home, trust: trust).found
     }
 
-    /// The first executable `claude` in the usual places, then anywhere on PATH.
-    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
-                              home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> ClaudeCLI? {
+    /// The same, and the first one that was there but isn't signed by Anthropic, when none will do.
+    public static func look(environment: [String: String] = ProcessInfo.processInfo.environment,
+                            home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                            trust: CLITrust = .anthropic) -> (found: ClaudeCLI?, turnedDown: String?) {
         let pathDirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen = Set<String>()
+        var turnedDown: String?
         for dir in searchPaths(home: home) + pathDirs where seen.insert(dir).inserted {
             let candidate = URL(fileURLWithPath: dir).appendingPathComponent("claude")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) { return ClaudeCLI(executable: candidate) }
+            guard FileManager.default.isExecutableFile(atPath: candidate.path) else { continue }
+            if trust.looksRight(candidate.path) { return (ClaudeCLI(executable: candidate), nil) }
+            turnedDown = turnedDown ?? candidate.path
         }
-        return nil
+        return (nil, turnedDown)
     }
 
     // MARK: Running it
 
-    /// PATH for the CLI: its own folder, the usual install places and node managers, then whatever
-    /// we were given. Session variables from a Claude Code that launched *us* (when developing) are
-    /// dropped, so the child doesn't think it's nested inside another session.
+    /// What the CLI runs with. Only what it needs is passed on, because a signed program can still be
+    /// made to run somebody else's code by what's around it: variables that load code (`NODE_OPTIONS`,
+    /// `BUN_OPTIONS`, `DYLD_…`) never are, and PATH is the system's own folders, so a helper it looks
+    /// up by name can't be one left in a folder the user can write to. (Anthropic's own build carries
+    /// everything it needs, `node` included.) Session variables from a Claude Code that launched *us*
+    /// (when developing) aren't passed either, so the child doesn't think it's nested.
     public func environment(base: [String: String] = ProcessInfo.processInfo.environment,
                             home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [String: String] {
-        var env = base
-        for key in Self.inheritedSessionKeys { env.removeValue(forKey: key) }
-        var dirs = [executable.deletingLastPathComponent().path]
-        dirs += Self.searchPaths(home: home) + Self.nodeManagerPaths(home: home)
-        dirs += (base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
-        var seen = Set<String>()
-        env["PATH"] = dirs.filter { seen.insert($0).inserted }.joined(separator: ":")
-        if env["HOME"] == nil { env["HOME"] = home }
+        var env = base.filter { Self.passedOn.contains($0.key) || $0.key.hasPrefix("LC_") || $0.key.hasPrefix("ANTHROPIC_") }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["HOME"] = home
         return env
     }
 
-    static let inheritedSessionKeys = [
-        "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-        "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
-        "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ARTIFACT", "CLAUDE_EFFORT", "AI_AGENT",
+    static let passedOn: Set<String> = [
+        "USER", "LOGNAME", "TMPDIR", "LANG", "TZ", "TERM", "__CF_USER_TEXT_ENCODING",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+        "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
     ]
 
     public enum Conversation: Sendable, Equatable {
@@ -165,7 +162,7 @@ public struct ClaudeCLI: Sendable, Equatable {
     /// `claude --version`'s number ("2.1.332"), or nil if it wouldn't say within a few seconds.
     public func version(timeout: TimeInterval = 5) -> String? {
         guard let child = try? ChildProcess.spawn(executable: executable.path, arguments: ["--version"],
-                                                  environment: environment(), directory: NSTemporaryDirectory()) else { return nil }
+                                                  environment: environment(), directory: NSTemporaryDirectory(), trust: .anthropic) else { return nil }
         close(child.stdin)
         let killer = DispatchWorkItem { child.terminateGroup(signal: SIGKILL) }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)

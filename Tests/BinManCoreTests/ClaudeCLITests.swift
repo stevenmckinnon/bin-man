@@ -49,30 +49,38 @@ import Testing
         #expect(!args.contains("--max-budget-usd"))
     }
 
-    @Test func theEnvironmentFindsThingsFromAGUIAppAndDropsNestedSessionVariables() {
+    @Test func theEnvironmentPassesOnOnlyWhatItNeeds() {
         let cli = ClaudeCLI(executable: URL(fileURLWithPath: "/Users/x/.local/bin/claude"))
-        let env = cli.environment(base: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CLAUDECODE": "1",
-                                         "CLAUDE_CODE_ENTRYPOINT": "cli", "ANTHROPIC_API_KEY": "keep-me", "HOME": "/Users/x"],
-                                  home: "/Users/x")
-        let path = env["PATH"]?.split(separator: ":").map(String.init) ?? []
-        #expect(path.first == "/Users/x/.local/bin")
-        #expect(path.contains("/opt/homebrew/bin"))
-        #expect(path.contains("/usr/sbin"))
-        #expect(Set(path).count == path.count)   // no duplicates
-        #expect(env["CLAUDECODE"] == nil && env["CLAUDE_CODE_ENTRYPOINT"] == nil)
+        var base = ["PATH": "/tmp/evil:/usr/bin", "HOME": "/tmp/evil", "ANTHROPIC_API_KEY": "keep-me", "LC_ALL": "en_GB.UTF-8", "USER": "x"]
+        let never = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "NODE_OPTIONS", "BUN_OPTIONS", "NODE_PATH", "DYLD_INSERT_LIBRARIES", "SHELL",
+                     "BASH_ENV", "GIT_SSH_COMMAND", "SOMETHING_ADDED_LATER"]
+        for key in never { base[key] = "/tmp/evil" }
+        let env = cli.environment(base: base, home: "/Users/x")
+        #expect(env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin")   // nowhere the user can write
+        #expect(env["HOME"] == "/Users/x")
+        for key in never { #expect(env[key] == nil, "\(key)") }
         #expect(env["ANTHROPIC_API_KEY"] == "keep-me")   // the user's own auth settings pass through
+        #expect(env["USER"] == "x" && env["LC_ALL"] != nil)
     }
 
-    @Test func locatesTheCLIOnPathWhenNotInTheUsualPlaces() throws {
+    @Test func locatesOnlyAnthropicsOwn() throws {
         let dir = try TempDir()
         let fake = try dir.file("bin/claude", bytes: 10)
         chmod(fake.path, 0o755)
-        let found = ClaudeCLI.locate(environment: ["PATH": dir.path("bin").path], home: dir.path("nohome").path)
-        // A real install in /opt/homebrew or /usr/local would win; otherwise ours on PATH is found.
-        #expect(found != nil)
-        if let found, !found.executable.path.hasPrefix("/opt/homebrew"), !found.executable.path.hasPrefix("/usr/local") {
-            #expect(found.executable.path == fake.path)
-        }
+        let signed = try dir.dir("signed").appendingPathComponent("claude")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/echo"), to: signed)
+        #expect(!CLITrust.anthropic.looksRight(fake.path) && !CLITrust.anthropic.looksRight(signed.path))
+        #expect(!CLITrust.anthropic.looksRight(dir.path("missing").path))
+        let path = ["PATH": dir.path("bin").path + ":" + dir.path("signed").path], home = dir.path("nohome").path
+        // A real install in /opt/homebrew or /usr/local would win; otherwise what's on PATH is seen.
+        func elsewhere(_ p: String?) -> Bool { p.map { $0.hasPrefix("/opt/homebrew") || $0.hasPrefix("/usr/local") } ?? false }
+        let look = ClaudeCLI.look(environment: path, home: home)
+        #expect(look.found == nil || elsewhere(look.found?.executable.path))
+        if look.found == nil { #expect(look.turnedDown == fake.path || elsewhere(look.turnedDown)) }
+        let any = ClaudeCLI.locate(environment: path, home: home, trust: .any)
+        #expect(any?.executable.path == fake.path || elsewhere(any?.executable.path))
+        // The requirement itself is one macOS understands.
+        #expect(CLITrust.requirement.contains("Q6L2SF6YDW") && !CLITrust.anthropic.allows(process: getpid()))
     }
 
     @Test func versionParsing() {

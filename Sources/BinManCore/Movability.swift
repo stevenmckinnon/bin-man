@@ -12,6 +12,8 @@ public enum HoldReason: String, Codable, Sendable, Hashable {
     /// Something private is inside it (a Photos library, a keychain): taking the folder would take
     /// that too, so it's left alone.
     case holdsPrivate
+    /// Part of it couldn't be looked in, so there's no telling whether something private is inside.
+    case cantTell
 
     /// Plain words, for rows and the kerb.
     public var explanation: String {
@@ -19,6 +21,7 @@ public enum HoldReason: String, Codable, Sendable, Hashable {
         case .system: "It belongs to the system, so moving it needs an administrator's password. Finder can do that; Bin Man can't."
         case .needsFullDiskAccess: "macOS is guarding this: Bin Man needs Full Disk Access to remove another app's container."
         case .holdsPrivate: "There's something private inside, like a Photos library or a keychain. Bin Man leaves the whole folder alone."
+        case .cantTell: "Bin Man couldn't look in all of it, so he can't tell what would go with it. He leaves the whole folder alone."
         }
     }
 }
@@ -208,7 +211,7 @@ public struct CollectProblem: Codable, Sendable, Hashable {
         let code: Code = switch reason {
         case .system: .system
         case .needsFullDiskAccess: .needsFullDiskAccess
-        case .holdsPrivate: .refused
+        case .holdsPrivate, .cantTell: .refused
         }
         return CollectProblem(code: code, message: reason.explanation)
     }

@@ -28,7 +28,7 @@ import Testing
         #expect(Voice.toolRunning("list_folder", input: ["path": "~/Downloads"]) == "Having a look in ~/Downloads…")
         #expect(Voice.toolRunning("find_dev_leftovers", input: [:]) == "Looking for builder's rubble in ~…")
         #expect(Voice.toolRunning("something_new", input: [:]) == "Using something new…")
-        for failure: ChatFailure in [.notInstalled, .notSignedIn, .rateLimited(resetsAt: nil), .rateLimited(resetsAt: Date()),
+        for failure: ChatFailure in [.notInstalled, .notTrusted("/x/claude"), .notSignedIn, .rateLimited(resetsAt: nil), .rateLimited(resetsAt: Date()),
                                      .cancelled, .cliTooOld("x"), .busy, .cliError("boom")] {
             #expect(!Voice.headOfficeFailure(failure).isEmpty)
             #expect(!failure.detail.isEmpty)

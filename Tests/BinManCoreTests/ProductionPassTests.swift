@@ -23,6 +23,19 @@ import Testing
         #expect(throws: AppPaths.IsolationError.homeWithoutDataDirectory) {
             try AppPaths.applyCommandLine(["BinMan", "--home", "/Users/x/y"])
         }
+        // A stand-in home where the private places' paths would no longer be theirs.
+        let library = try #require(PathPolicy.realPath(AppPaths.realHome.path)) + "/Library"
+        #expect(throws: AppPaths.IsolationError.homePrivate(library)) {
+            try AppPaths.validate(dataDirectory: dir.path("data").path, home: library)
+        }
+        for path in ["", "/Library", "/library/Caches", "/Library/Application Support/Google", "/Library/Containers/com.x", "/.ssh", "/.ssh/sub",
+                     "/.config", "/.cache", "/.cache/huggingface", "/Pictures/Family.photoslibrary/originals"] {
+            #expect(!AppPaths.mayStandIn("/Users/me" + path, realHome: "/Users/me"), "\(path)")
+        }
+        #expect(!AppPaths.mayStandIn("/Users/other", realHome: "/Users/me"))
+        for path in ["/binman-e2e-x/home", "/Development/fake", "/Librarything"] {
+            #expect(AppPaths.mayStandIn("/Users/me" + path, realHome: "/Users/me"), "\(path)")
+        }
         let ok = try AppPaths.validate(dataDirectory: dir.path("data").path, home: nil)
         #expect(FileManager.default.fileExists(atPath: ok.dataDirectory.path))
         #expect(ok.home == nil)
@@ -259,5 +272,18 @@ import Testing
         try kerb.save()
         let loaded = KerbStore(directory: home.path("support"))
         #expect(loaded.items.map(\.name) == names)
+    }
+}
+
+@Suite struct ReleaseFlagsTests {
+    @Test func aReleasedCopyTakesOnlyMCP() {
+        for ok in [["BinMan"], ["BinMan", "--mcp"], ["BinMan", "-ApplePersistenceIgnoreState", "YES"], ["BinMan", "-psn_0_1"]] {
+            #expect(ReleaseFlags.refused(ok) == nil, "\(ok)")
+        }
+        for flag in ["--data-dir", "--home", "--chat-probe", "--ui-smoke", "--memory-probe", "--login-item-status", "--render-icon", "--scan-probe",
+                     "--fake-chat", "--MCP", "--mcp=1", "--", "--something-added-later"] {
+            #expect(ReleaseFlags.refused(["BinMan", flag]) == flag)
+            #expect(ReleaseFlags.refused(["BinMan", "--mcp", flag, "x"]) == flag)
+        }
     }
 }

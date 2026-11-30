@@ -213,13 +213,13 @@ final class KerbModel {
 
     // MARK: Keep list
 
-    /// Adds to the keep list and takes it (and anything inside it) off the kerb.
+    /// Adds to the keep list and takes it, anything inside it, and any folder holding it, off the kerb.
     @discardableResult
     func keep(_ url: URL) -> KeepList.Entry? {
         guard let entry = keepStore.list.add(url) else { return nil }
         lastKept = entry
         if !isCollecting {
-            kerb.remove(paths: kerb.items.filter { keep.entry(coveringResolved: KeepList.normalize($0.url)) != nil }.map(\.path))
+            kerb.remove(paths: kerb.items.filter { keep.entry(touchingResolved: KeepList.normalize($0.url)) != nil }.map(\.path))
         }
         save([.kerb, .keep])
         return entry

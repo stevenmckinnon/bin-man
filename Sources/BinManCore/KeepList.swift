@@ -25,13 +25,21 @@ public struct KeepList: Sendable, Equatable {
     public private(set) var entries: [Entry]
     /// Lowercased paths, for quick lookups.
     private var keys: Set<String>
+    /// Every folder above a kept thing, lowercased: "is anything kept in here?" is asked of every
+    /// row on the kerb, so it has to be a lookup.
+    private var above: Set<String> = []
 
     public init(entries: [Entry] = []) {
         self.entries = []
         self.keys = []
         for entry in entries where keys.insert(entry.path.lowercased()).inserted {
             self.entries.append(entry)
+            noteAbove(entry.path)
         }
+    }
+
+    private mutating func noteAbove(_ path: String) {
+        for folder in KerbStore.ancestors(of: path.lowercased()) { above.insert(folder) }
     }
 
     public var isEmpty: Bool { entries.isEmpty }
@@ -50,6 +58,7 @@ public struct KeepList: Sendable, Equatable {
         guard keys.insert(path.lowercased()).inserted else { return nil }
         let entry = Entry(path: path, added: now)
         entries.append(entry)
+        noteAbove(path)
         return entry
     }
 
@@ -58,6 +67,8 @@ public struct KeepList: Sendable, Equatable {
     public mutating func remove(path: String) -> Bool {
         guard keys.remove(path.lowercased()) != nil else { return false }
         entries.removeAll { $0.path.lowercased() == path.lowercased() }
+        above = []
+        entries.forEach { noteAbove($0.path) }
         return true
     }
 
@@ -81,6 +92,19 @@ public struct KeepList: Sendable, Equatable {
         return nil
     }
 
+    /// Something kept inside this already-resolved folder: taking the folder would take that too.
+    public func entry(insideResolved path: String) -> Entry? {
+        let lower = path.lowercased()
+        guard above.contains(lower) else { return nil }
+        return entries.first { $0.path.lowercased().hasPrefix(lower + "/") }
+    }
+
+    /// The entry that rules out taking this already-resolved path: it, a folder above it, or
+    /// something inside it is kept.
+    public func entry(touchingResolved path: String) -> Entry? {
+        entry(coveringResolved: path) ?? entry(insideResolved: path)
+    }
+
     /// Just this exact path, no parents. For walks that already checked the folders above.
     public func containsExactly(resolvedPath path: String) -> Bool {
         !keys.isEmpty && keys.contains(path.lowercased())
@@ -93,15 +117,20 @@ extension KeepList.Entry {
         let candidate = url.path.lowercased(), mine = path.lowercased()
         return candidate == mine || candidate.hasPrefix(mine.hasSuffix("/") ? mine : mine + "/")
     }
+
+    /// Is this path the entry, inside it, or a folder holding it? Any of those can't go.
+    public func touches(_ url: URL) -> Bool {
+        covers(url) || path.lowercased().hasPrefix(url.path.lowercased() + "/")
+    }
 }
 
 extension ScanResult {
-    /// The same result without anything the keep list covers. For results saved before something
+    /// The same result without anything the keep list covers, or that holds something kept. For results saved before something
     /// was kept; a fresh scan already leaves kept things out. Paths are compared as saved (resolved).
     public func leavingOut(_ keep: KeepList) -> ScanResult {
         guard !keep.isEmpty else { return self }
         var copy = self
-        copy.items = items.filter { keep.entry(coveringResolved: $0.url.path) == nil }
+        copy.items = items.filter { keep.entry(touchingResolved: $0.url.path) == nil }
         return copy
     }
 }

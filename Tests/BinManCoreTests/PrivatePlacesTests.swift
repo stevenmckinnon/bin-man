@@ -77,7 +77,6 @@ import Testing
             "QuietFolder.swift": 1, "BulkDirectory.swift": 1, "FileWalker.swift": 1, "Scanner.swift": 1, // reported
             "Movability.swift": 1,            // the Full Disk Access check, in PRIVACY.md
             "Rummage.swift": 1, "InstalledWorld.swift": 5, "AppLeftovers.swift": 8, "UninstallPlanner.swift": 1, "AppBundle.swift": 1, // apps and plug-ins
-            "ClaudeCLI.swift": 1,             // where Claude Code is installed
         ]
         var found: [String: Int] = [:]
         let calls = ["contentsOfDirectory(", "enumerator(at", "opendir(", "fts_open(", "getattrlistbulk(fd", "subpathsOfDirectory", "subpaths(atPath"]
@@ -111,8 +110,8 @@ import Testing
                 #expect(m.bytes == 0 && m.files == 0 && m.privatePlaces == 1, "\(path)")
             }
         }
-        #expect(ItemSize.look(home.path("Documents/Holiday"), policy: policy).holdsPrivate)
-        #expect(!ItemSize.look(home.path(".npm/_cacache"), policy: policy).holdsPrivate)
+        #expect(ItemSize.look(home.path("Documents/Holiday"), policy: policy).hold == .holdsPrivate)
+        #expect(ItemSize.look(home.path(".npm/_cacache"), policy: policy).hold == nil)
     }
 
     @Test func noPermissionOnThePrivateFoldersChangesNothing() throws {
@@ -291,6 +290,52 @@ import Testing
         // Without it, it goes as it always did.
         try FileManager.default.removeItem(at: home.path("Documents/Later/x.keychain"))
         #expect(collector.moveToTrash([later]).first?.outcome.succeeded == true)
+    }
+
+    @Test func somewhereHeCantLookCountsAgainstIt() async throws {
+        // A Photos library in a folder that won't open can't be seen, so the whole stays.
+        for folder in ["Documents/Shut", "Downloads/Shut", "Library/Caches/com.example.shut", "Library/Caches/com.acme.shut", ".Trash/Shut"] {
+            try home.file(folder + "/plain", bytes: 5_000, modified: daysAgo(400))
+            try home.file(folder + "/inner/Family.photoslibrary/CANARY", bytes: 5_000)
+            chmod(home.path(folder + "/inner").path, 0)
+        }
+        struct NoRemover: PermanentRemover { func remove(_ url: URL) throws { Issue.record("removed \(url.path)") } }
+        struct NoTrasher: Trasher { func trash(_ url: URL) throws -> URL? { Issue.record("trashed \(url.path)"); return nil } }
+        let collector = Collector(policy: policy, trasher: NoTrasher(), remover: NoRemover())
+        let bins = CleanupCategory.kerbBins(home: home.url)
+        func target(_ path: String, _ id: String, _ source: String) throws -> Collector.Target {
+            let bin = bins.first { $0.id == id }
+            return .init(item: ScanItem(url: home.path(path), bytes: 1, modified: nil, sourceID: source), bin: try #require(bin))
+        }
+        let refused = Collector.Outcome.refused(HoldReason.cantTell.explanation)
+        let targets = [try target("Documents/Shut", CleanupCategory.droppedID, CleanupCategory.droppedSourceID),
+                       try target("Library/Caches/com.example.shut", "caches", "caches.library"),
+                       try target("Downloads/Shut", "downloads", "downloads.old")]
+        for report in collector.moveToTrash(targets) {
+            #expect(report.outcome == refused, "\(report.item.name)")
+            #expect(report.problem?.code == .refused)
+        }
+        let skipBin = bins.first { $0.isTrash }
+        let skip = try #require(skipBin)
+        let emptied = collector.deleteFromTrash([try target(".Trash/Shut", skip.id, "trash.user")])
+        #expect(emptied.first?.outcome == refused)
+        #expect(collector.trashLeftover(home.path("Library/Caches/com.acme.shut"), owners: ["com.acme.shut"]) == refused)
+        // Dropped, proposed, measured and scanned: the same answer.
+        #expect(ItemSize.look(home.path("Documents/Shut"), policy: policy).hold == .cantTell)
+        let card = tools.call("propose_cleanup", arguments: ["title": "t", "summary": "s", "confidence": "low",
+                                                            "items": [["path": "~/Documents/Shut", "reason": "r"]]])
+        #expect(card?.result["accepted"] == 0)
+        let measured = tools.call("measure", arguments: ["path": "~/Documents/Shut"])
+        #expect(measured?.result["proposable"] == false)
+        let caches = bin("c", [CleanupSource(id: "c", name: "Caches", root: home.path("Library/Caches"))])
+        let scanning = policy
+        let result = await DiskScanner(bins: [caches], policy: scanning).scan(caches)
+        #expect(result.held.filter { $0.hold == .cantTell }.count == 2)
+        #expect(!result.items.contains { $0.name.hasSuffix(".shut") })
+        // Once he can look, and there's nothing private, it can go.
+        chmod(home.path("Library/Caches/com.example.shut/inner").path, 0o755)
+        try FileManager.default.removeItem(at: home.path("Library/Caches/com.example.shut/inner/Family.photoslibrary"))
+        #expect(BulkSizer.hold(inside: home.path("Library/Caches/com.example.shut").path, policy: policy) == nil)
     }
 
     @Test func proposalsTurnThemDown() throws {

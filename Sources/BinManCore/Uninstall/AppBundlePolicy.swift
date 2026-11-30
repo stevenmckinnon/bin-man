@@ -137,6 +137,19 @@ public struct AppBundlePolicy: Sendable {
         return AppBundlePolicy(roots: liveRoots, keep: keep, ownBundlePath: own)
     }
 
+    // MARK: Where apps go
+
+    /// Whether a path, by its spelling alone, is where an app may be: `X.app` in an Applications
+    /// folder or one folder down in it. Nothing is looked at, so it says nothing about what's there.
+    public func isPlaceForApps(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard path.hasPrefix("/"), !parts.contains("."), !parts.contains(".."),
+              parts.last?.lowercased().hasSuffix(".app") == true else { return false }
+        let parent = (path as NSString).deletingLastPathComponent
+        let grandparent = (parent as NSString).deletingLastPathComponent
+        return roots.contains { PathPolicy.samePath($0, parent) || PathPolicy.samePath($0, grandparent) }
+    }
+
     // MARK: Approving
 
     /// May this app be uninstalled? On success, what it says about itself.
@@ -213,6 +226,7 @@ public struct AppBundlePolicy: Sendable {
         }
         if info.bundleID.lowercased().hasPrefix("com.apple.") || info.signing.isApple { return .failure(.apple) }
         if keep.entry(coveringResolved: canonical) != nil { return .failure(.kept(info.name)) }
+        if let entry = keep.entry(insideResolved: canonical) { return .failure(.kept(entry.name)) }
         // Moving a folder to another folder needs write access to where it is and to the folder
         // itself (its `..` changes). Without both, Finder would ask for an administrator.
         let movable = volumes.isWritable(parent) && volumes.isWritable(canonical)

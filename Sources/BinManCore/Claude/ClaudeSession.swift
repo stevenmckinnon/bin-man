@@ -25,6 +25,8 @@ public final class ClaudeSession: @unchecked Sendable {
         public var maxBudgetUSD: Double?
         /// Nil: find `claude` on every send (it may be installed while the app is open).
         public var cli: ClaudeCLI?
+        /// Whose `claude` may be started. Anything but Anthropic's is for tests.
+        public var trust: CLITrust = .anthropic
         /// Extra environment for the CLI (tests).
         public var environment: [String: String]?
         /// Developer aid: every byte the CLI prints on stdout is appended here (`--chat-probe --raw`).
@@ -162,7 +164,13 @@ public final class ClaudeSession: @unchecked Sendable {
         if state.withLock({ _ in run.cancelled }) { return complete(run, failure: .cancelled) }
 
         let config = configuration
-        guard let cli = config.cli ?? ClaudeCLI.locate() else { return complete(run, failure: .notInstalled) }
+        var chosen = config.cli
+        if chosen == nil {
+            let look = ClaudeCLI.look(trust: config.trust)
+            if look.found == nil, let path = look.turnedDown { return complete(run, failure: .notTrusted(path)) }
+            chosen = look.found
+        }
+        guard let cli = chosen else { return complete(run, failure: .notInstalled) }
         let conversation: ClaudeCLI.Conversation = state.withLock { s in
             if s.resumable, let id = s.conversationID { return .resume(id: id) }
             let id = UUID().uuidString.lowercased()
@@ -179,7 +187,9 @@ public final class ClaudeSession: @unchecked Sendable {
         let child: ChildProcess
         do {
             child = try ChildProcess.spawn(executable: cli.executable.path, arguments: ClaudeCLI.arguments(options),
-                                           environment: env, directory: config.workingDirectory.path)
+                                           environment: env, directory: config.workingDirectory.path, trust: config.trust)
+        } catch is ChildProcess.NotTrusted {
+            return complete(run, failure: .notTrusted(cli.executable.path))
         } catch {
             return complete(run, failure: .cliError(String(describing: error)))
         }

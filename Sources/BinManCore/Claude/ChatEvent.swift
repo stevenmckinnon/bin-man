@@ -48,6 +48,8 @@ public struct ChatUsage: Sendable, Equatable {
 public enum ChatFailure: Error, Sendable, Equatable {
     /// No `claude` command anywhere we looked.
     case notInstalled
+    /// There's a `claude` command here, but it isn't signed by Anthropic, so it isn't started.
+    case notTrusted(String)
     /// The CLI is there but nobody's signed in (or the sign-in expired).
     case notSignedIn
     /// Usage limit or rate limit. `resetsAt` when the CLI said.
@@ -64,6 +66,7 @@ public enum ChatFailure: Error, Sendable, Equatable {
     /// The raw reason, for the "show details" part of an error row.
     public var detail: String {
         switch self {
+        case .notTrusted(let path): "\(path) isn't signed by Anthropic, so Bin Man didn't start it."
         case .notInstalled: "The claude command wasn't found."
         case .notSignedIn: "Claude Code isn't signed in."
         case .rateLimited(let date):

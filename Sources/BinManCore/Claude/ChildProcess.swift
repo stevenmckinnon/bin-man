@@ -15,8 +15,12 @@ struct ChildProcess: Sendable {
         var description: String { "Couldn't start the process: \(String(cString: strerror(code)))" }
     }
 
+    /// It was started, wasn't what it should be, and was ended before any of it ran.
+    struct NotTrusted: Error {}
+
+    /// `trust` is asked about the process once it exists and before it runs.
     static func spawn(executable: String, arguments: [String], environment: [String: String],
-                      directory: String) throws -> ChildProcess {
+                      directory: String, trust: CLITrust) throws -> ChildProcess {
         var inPipe: [Int32] = [-1, -1], outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
         guard pipe(&inPipe) == 0 else { throw SpawnError(code: errno) }
         guard pipe(&outPipe) == 0 else { close(inPipe[0]); close(inPipe[1]); throw SpawnError(code: errno) }
@@ -41,7 +45,8 @@ struct ChildProcess: Sendable {
         defer { posix_spawnattr_destroy(&attributes) }
         // Own process group (pgid = its pid); every other descriptor closed in the child; default
         // signal handling and an empty mask whatever we have.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
+        // Started stopped, and only let go once it's been checked.
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
                                                     | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
         posix_spawnattr_setpgroup(&attributes, 0)
         var defaults = sigset_t(), empty = sigset_t()
@@ -64,6 +69,14 @@ struct ChildProcess: Sendable {
             close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
             throw SpawnError(code: status)
         }
+        guard trust.allows(process: pid) else {
+            kill(pid, SIGKILL)
+            var ended: Int32 = 0
+            while waitpid(pid, &ended, 0) < 0, errno == EINTR {}
+            close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
+            throw NotTrusted()
+        }
+        kill(pid, SIGCONT)
         return ChildProcess(pid: pid, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0])
     }
 

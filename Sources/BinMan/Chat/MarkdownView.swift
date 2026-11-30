@@ -61,7 +61,7 @@ enum InlineMarkdown {
                 piece.font = font
             }
             if run.strike { piece.strikethroughStyle = .single }
-            if let link = run.link, let url = URL(string: link), !link.isEmpty {
+            if let url = run.openableURL {
                 piece.link = url
                 piece.foregroundColor = Color(nsColor: .linkColor)
             }
@@ -337,8 +337,9 @@ enum MarkdownAttributed {
                 }
                 if run.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
                 if let link = run.link, !run.code {
-                    attrs[.foregroundColor] = NSColor.linkColor
-                    if let url = URL(string: link), !link.isEmpty {
+                    // Empty: still arriving, and looks like a link already.
+                    if link.isEmpty || run.openableURL != nil { attrs[.foregroundColor] = NSColor.linkColor }
+                    if let url = run.openableURL {
                         attrs[.link] = url
                         attrs[.toolTip] = link
                     }
@@ -730,7 +731,7 @@ final class MarkdownTextView: NSTextView {
         guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return }
         if url.scheme == MarkdownAttributed.revealScheme {
             Self.reveal(String(url.path.dropFirst()))
-        } else if url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" {
+        } else if let url = InlineRun.openable(url.absoluteString) {
             NSWorkspace.shared.open(url)
         }
     }

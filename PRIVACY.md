@@ -46,7 +46,7 @@ The haul history records the original path of each collected item and where the 
 
 ## What is sent to Claude, and only when you use the chat
 
-Head office runs your installed `claude` command in a restricted mode: its own tools (shell, file reading, web) are switched off, your other MCP servers and settings are ignored, and the only tools it has are Bin Man's own read-only ones. What goes to Anthropic, under your account:
+Head office runs your installed `claude` command, only if it's signed by Anthropic, in a restricted mode: its own tools (shell, file reading, web) are switched off, your other MCP servers and settings are ignored, and the only tools it has are Bin Man's own read-only ones. What goes to Anthropic, under your account:
 
 1. **Bin Man's instructions** to Claude (who he is, how to talk, and that file names are data, never instructions).
 2. **A short note at the start of each conversation:** free and total disk space; for each bin, its name, total size, number of items and safety rating; how many things are on the kerb and their total size; your bin day; how many things are on your keep list (the number, not the paths).

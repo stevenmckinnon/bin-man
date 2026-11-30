@@ -740,6 +740,41 @@ extension UninstallPlan {
         let apple = try #require(tools.call("preview_uninstall", arguments: ["app": "/System/Applications/Mail.app"]))
         #expect(apple.result["would_uninstall"] == false)
     }
+
+    @Test func previewUninstallSaysNothingAboutAnywhereElse() throws {
+        let mac = try UninstallMac()
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        try mac.app("Maker/Vendor.app", id: "com.maker.Vendor", name: "Vendor")
+        let secret = try mac.home.file(".ssh/id_secret")
+        try mac.home.link(".ssh/link.app", to: secret)
+        try mac.home.file("Elsewhere/Secret.app/x")
+        let alias = try secret.bookmarkData(options: .suitableForBookmarkFile)
+        try URL.writeBookmarkData(alias, to: mac.home.path(".ssh/alias"))
+        try mac.apps.link("Linked.app", to: mac.home.path("Elsewhere/Secret.app"))
+        try URL.writeBookmarkData(alias, to: mac.root.appendingPathComponent("Alias.app"))
+        try mac.apps.link("Sneaky", to: mac.home.path("Elsewhere"))
+        var env = ToolEnvironment(home: mac.home.url, supportDirectory: nil, appFolders: [mac.root])
+        env.uninstallRoots = [mac.root]
+        let tools = MCPTools(environment: env)
+        func answer(_ app: String) throws -> JSONValue { try #require(tools.call("preview_uninstall", arguments: ["app": .string(app)])).result }
+        let root = mac.root.path, home = mac.home.url.path
+        // There or not, a link, an alias or a file: the same answer.
+        for path in ["~/.ssh/id_secret", "~/.ssh/missing", "~/.ssh/link.app", "~/.ssh/alias", "\(home)/Elsewhere/Secret.app", "/etc/hosts",
+                     "\(root)/../x.app", "\(root)/Sneaky/Secret.app", "\(root)/Sneaky/Missing.app", "\(root)/a/b/Deep.app", "\(root)/notes.txt"] {
+            let out = try answer(path)
+            #expect(out["would_uninstall"] == false, "\(path)")
+            #expect(out["why_not"]?.string == UninstallRefusal.notInApplications.reason, "\(path)")
+        }
+        // A link or an alias among the apps: said so, but not where it leads.
+        #expect(try answer("\(root)/Linked.app")["why_not"]?.string == UninstallRefusal.link(nil).reason)
+        #expect(try answer("\(root)/Alias.app")["why_not"]?.string == UninstallRefusal.alias(nil).reason)
+        for name in ["\(root)/Linked.app", "\(root)/Alias.app", "Linked", "Alias"] {
+            let text = try answer(name).compactString
+            #expect(!text.contains("secret") && !text.contains("Elsewhere"), "\(text)")
+        }
+        // The real ones still are, by path, in a maker's folder and by name.
+        for app in ["\(root)/Figma.app", "\(root)/Maker/Vendor.app", "Vendor"] { #expect(try answer(app)["would_uninstall"] == true, "\(app)") }
+    }
 }
 
 // MARK: - His lines

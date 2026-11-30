@@ -225,6 +225,8 @@ public final class DiskSurvey: @unchecked Sendable {
         var refused: SurveyNotLooked?
         /// The listing broke off part-way (it changed or went while being read).
         var isPartial = false
+        /// Why it broke off, when some of it had been read.
+        var brokeOff: SurveyNotLooked?
     }
 
     private func read(_ item: Work, floor: Int64, buffer: UnsafeMutableRawPointer) -> Reading {
@@ -285,12 +287,15 @@ public final class DiskSurvey: @unchecked Sendable {
                     out.smallBytes += entry.bytes
                 }
             case .other:
-                break // links, sockets, devices: never followed, not counted
+                // Links, sockets, devices: never followed, not counted. Unless it couldn't even be told what it is.
+                if entry.error != 0, let why = Self.reason(Int32(entry.error)) { out.notLooked.append(.init(name: entry.nameString, why: why)) }
             }
         }
         if problem != 0 {
             out.isPartial = true
             if out.folders.isEmpty, out.files.isEmpty, out.smallFiles == 0 { out.refused = Self.reason(problem) }
+            // Some of it was read and the rest wasn't: what's there isn't all there is.
+            else if let why = Self.reason(problem) { out.brokeOff = why }
         }
         if options.namesSimulators, item.path == policy.home.path + SimulatorDevice.folder {
             for folder in out.folders {
@@ -351,6 +356,10 @@ public final class DiskSurvey: @unchecked Sendable {
             tree.nodes[index].refused = item.flat ? tree.nodes[index].refused : refused
             tree.climb(item.node) { $0.notLookedInside += 1 }
             tree.notLookedCounts[refused, default: 0] += 1
+        }
+        if let why = reading.brokeOff {
+            tree.climb(item.node) { $0.notLookedInside += 1 }
+            tree.notLookedCounts[why, default: 0] += 1
         }
         var bytes = reading.smallBytes
         var files = reading.smallFiles
