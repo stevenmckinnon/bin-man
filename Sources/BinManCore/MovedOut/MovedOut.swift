@@ -113,7 +113,7 @@ public enum MovedOutRules {
         return nil
     }
 
-    /// Kinds an app makes for itself and makes again: "Put the crumbs out" covers these and nothing else.
+    /// Kinds an app makes for itself and makes again: "Select all crumbs" covers these and nothing else.
     /// WebKit data and cookies aren't: they hold sign-ins, and what web pages saved for the user.
     public static func isRebuildable(_ place: AppLeftovers.Place, name: String) -> Bool {
         switch place {

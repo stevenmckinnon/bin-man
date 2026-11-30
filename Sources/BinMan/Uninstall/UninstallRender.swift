@@ -87,10 +87,9 @@ enum UninstallRender {
         }
     }
 
-    static func movedOut(to url: URL) {
+    static func sampleMovedOut() -> ScanResult {
         let home = AppPaths.home
         let bin = CleanupCategory.catalog(home: home).first { $0.id == CleanupCategory.movedOutID }!
-        let big = CleanupCategory.catalog(home: home).first { $0.id == "bigfiles" }!
         func item(_ app: String, _ name: String, _ place: AppLeftovers.Place, _ file: String, _ bytes: Int64, _ months: Double, hold: HoldReason? = nil) -> ScanItem {
             let source = bin.sources.first { $0.name == place.rawValue }!
             let kinds: [AppLeftovers.Place: LeftoverKind] = [.caches: .caches, .savedState: .savedState, .applicationSupport: .applicationSupport,
@@ -107,6 +106,13 @@ enum UninstallRender {
             item(b, "VideoStitcher", .caches, b, 88_000_000, 30), item(b, "VideoStitcher", .webKit, b, 3_000_000, 30),
         ].sorted { $0.bytes > $1.bytes }
         let held = [item(a, "SketchPad", .containers, a, 0, 14, hold: .needsFullDiskAccess), item(c, "Radio", .containers, c, 0, 7, hold: .needsFullDiskAccess)]
+        return ScanResult(category: bin, items: items, held: held)
+    }
+
+    static func movedOut(to url: URL) {
+        let home = AppPaths.home
+        let full = sampleMovedOut(), bin = full.category
+        let big = CleanupCategory.catalog(home: home).first { $0.id == "bigfiles" }!
         let hub = big.sources.first { $0.id == "bigfiles.huggingface" }!.root, lm = big.sources.first { $0.id == "bigfiles.lmstudio" }!.root
         let models = [
             ScanItem(url: hub.appendingPathComponent("models--acme--big-words-70b"), bytes: 141_000_000_000, modified: Date().addingTimeInterval(-86_400 * 12), sourceID: "bigfiles.huggingface"),
@@ -123,7 +129,6 @@ enum UninstallRender {
                 .environment(app.model).environment(app).environment(app.chat)
                 .frame(width: width, height: height)
         }
-        let full = ScanResult(category: bin, items: items, held: held)
         let empty = ScanResult(category: bin, items: [], note: Voice.MovedOut.nothing)
         let blind = ScanResult(category: bin, items: [], note: Voice.MovedOut.cantTell(.tooFewApps(2)))
         for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -140,7 +145,7 @@ enum UninstallRender {
         }
     }
 
-    static func projects(to url: URL) {
+    static func sampleProjects() -> ScanResult {
         let home = AppPaths.home
         let scan = ScanSettings()
         var bin = CleanupCategory.catalog(home: home, scan: scan).first { $0.id == CleanupCategory.projectsID }!
@@ -164,6 +169,11 @@ enum UninstallRender {
             item("OldiOSApp", "DerivedData", 1_100_000_000, 26, 4),
             item("ml-notebook", ".venv", 2_200_000_000, 4, 15),
         ]
+        return ScanResult(category: bin, items: items.sorted { $0.bytes > $1.bytes })
+    }
+
+    static func projects(to url: URL) {
+        let full = sampleProjects(), bin = full.category
         func detail(_ result: ScanResult, width: Double) -> some View {
             let app = AppModel(persist: false)
             app.model.skipLaunch()
@@ -173,7 +183,6 @@ enum UninstallRender {
                 .environment(app.model).environment(app).environment(app.chat)
                 .frame(width: width, height: 520)
         }
-        let full = ScanResult(category: bin, items: items.sorted { $0.bytes > $1.bytes })
         let noFolders = ScanResult(category: CleanupCategory(id: bin.id, name: bin.name, shortName: bin.shortName, detail: bin.detail,
                                                              quip: bin.quip, symbol: bin.symbol, safety: bin.safety, sources: []),
                                    items: [], note: Voice.Projects.noFolders)

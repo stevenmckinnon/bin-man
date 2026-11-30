@@ -61,6 +61,7 @@ struct ProposalCard: View, Equatable {
 
             if !proposal.accepted.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
+                    if proposal.accepted.count > Self.selectAllOver { selectAll }
                     ForEach(proposal.accepted) { item in
                         ProposalItemRow(item: item, block: block)
                     }
@@ -90,6 +91,31 @@ struct ProposalCard: View, Equatable {
         .modifier(CardShell())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Proposal: \(proposal.title)")
+    }
+
+    /// A card with more rows than this has a "Select all".
+    static let selectAllOver = 3
+
+    /// The footer says how much, so this is only the words.
+    @ViewBuilder private var selectAll: some View {
+        let tally = chat.selectable(block).reduce(into: TickTally()) { $0.add($1.bytes ?? 0, ticked: block.ticked.contains($1.path)) }
+        if !tally.isEmpty {
+            let go = { chat.setAll(tally.clickSelects, in: block.id) }
+            HStack(spacing: ChatTheme.Space.s) {
+                TriStateBox(state: tally.state, label: tally.spoken(of: block.proposal.title),
+                            help: tally.clickSelects ? "Tick everything on this card" : "Untick everything on this card", action: go)
+                    .controlSize(.small)
+                Text(tally.shortTitle)
+                    .font(ChatTheme.Typo.secondaryStrong)
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, ChatTheme.Space.m)
+            .padding(.vertical, ChatTheme.Space.s)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: go)
+        }
     }
 
     private var footer: some View {

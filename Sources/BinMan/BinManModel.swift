@@ -67,6 +67,8 @@ final class BinManModel {
     @ObservationIgnored let sounds = SoundBoard()
     /// Bin Run: the street as a game (his secret).
     let game = BinRunController()
+    /// The bin list's keyboard: its arrow-key rows, ⌘A, Space.
+    let listKeys = BinListKeys()
     /// One of the window's questions (collect, empty the Trash) is open. Set by the window.
     var confirmationOpen = false
     /// The line that nudged towards the game; Space starts it while he's still saying it.
@@ -426,7 +428,8 @@ final class BinManModel {
 
     /// Ticking a row: puts it on the kerb, or takes it back in.
     func toggle(_ item: ScanItem, in category: CleanupCategory) {
-        guard !game.isUp else { return }
+        guard !game.isUp, !isBinning else { return }
+        listKeys.lastTicked = item.url
         touch()
         if kerb.isOut(item.url) {
             kerb.takeIn([item.url.path])
@@ -437,22 +440,88 @@ final class BinManModel {
         }
     }
 
-    /// "Put all out" / "Take all back in" for a bin or one of its sections.
+    /// A click on a row or its checkbox. With Shift, every row from the last one ticked to this one
+    /// goes the way this one does.
+    func clicked(_ item: ScanItem, in category: CleanupCategory, extending: Bool) {
+        guard extending, let last = listKeys.lastTicked, last != item.url, let result = selectedResult, result.id == category.id,
+              let range = rowRange(from: last, to: item.url, in: result) else { return toggle(item, in: category) }
+        // Over the data of removed apps, only the row clicked: the rest of it is one at a time.
+        let rows = result.tickableTogether(range)
+        setAll(!kerb.isOut(item.url), items: rows.contains(item) ? rows : rows + [item], in: category)
+        listKeys.lastTicked = item.url
+    }
+
+    private func rowRange(from a: URL, to b: URL, in result: ScanResult) -> [ScanItem]? {
+        let rows = result.listedRows(limit: DetailView.rowLimit)
+        guard let i = rows.firstIndex(where: { $0.url == a }), let j = rows.firstIndex(where: { $0.url == b }) else { return nil }
+        return Array(rows[min(i, j)...max(i, j)])
+    }
+
+    /// Space on the rows picked with the arrow keys: one toggles; several all go out, or all come in
+    /// if they're all out.
+    func toggle(rows: [ScanItem]) {
+        guard let result = selectedResult else { return }
+        let rows = result.tickableTogether(rows)
+        if rows.count == 1 { return toggle(rows[0], in: result.category) }
+        guard !rows.isEmpty else { return }
+        setAll(!rows.allSatisfy { kerb.isOut($0.url) }, items: rows, in: result.category)
+    }
+
+    /// What a "Select all" over these shows.
+    func tally(_ items: [ScanItem], in category: CleanupCategory) -> TickTally {
+        TickTally(items, binID: category.id, kerb: kerb.kerb)
+    }
+
+    /// "Select all" / "Deselect all" for a bin or one of its sections. Deselecting takes in only what
+    /// this bin has out: not another bin's, nor part of an uninstall.
     func setAll(_ on: Bool, items: [ScanItem], in category: CleanupCategory) {
-        guard !game.isUp else { return }
+        guard !game.isUp, !isBinning, !isPuttingOut, !category.isTrash else { return }
         touch()
-        if on {
+        if on, items.count > Self.allAtOnce {
+            isPuttingOut = true
+            Task { [weak self] in
+                guard let self else { return }
+                let before = self.kerb.kerb.totalBytes
+                // What's kept meanwhile stays off: the rules are asked again for every bit.
+                let outcome = await self.kerb.putOutBit(by: Self.allAtOnce, items, in: category) { !self.game.isUp && !self.isBinning }
+                self.isPuttingOut = false
+                self.wentOut(outcome, before: before)
+            }
+        } else if on {
             putOut(items, in: category)
         } else {
-            kerb.takeIn(items.map(\.url.path))
+            let paths = kerb.kerb.outOf(items, binID: category.id)
+            guard !paths.isEmpty else { return }
+            kerb.takeIn(paths)
             speech = Voice.takenBackIn
             sounds.play(.unsnip)
         }
     }
 
+    /// ⌘A and ⇧⌘A in the list: the same as the bin's checkbox.
+    func selectAllListed(_ on: Bool) {
+        guard canSelectAll(on), let result = selectedResult else { return }
+        setAll(on, items: result.putAllItems, in: result.category)
+    }
+
+    func canSelectAll(_ on: Bool) -> Bool {
+        guard !game.isUp, !isBinning, !isPuttingOut, let result = selectedResult, !result.category.isTrash else { return false }
+        let tally = tally(result.putAllItems, in: result.category)
+        return on ? tally.state != .all && !tally.isEmpty : tally.ticked > 0
+    }
+
     private func putOut(_ items: [ScanItem], in category: CleanupCategory) {
         let before = kerb.kerb.totalBytes
-        let (added, refusal) = kerb.putOut(items, in: category)
+        wentOut(kerb.putOut(items, in: category), before: before)
+    }
+
+    /// More than this go out a bit at a time (about a tenth of a second each).
+    private static let allAtOnce = 2_000
+    /// A long "Select all" is under way.
+    private(set) var isPuttingOut = false
+
+    private func wentOut(_ outcome: (added: Int, refusal: String?), before: Int64) {
+        let (added, refusal) = outcome
         if added > 0 {
             worried = false
             sounds.play(.snip)

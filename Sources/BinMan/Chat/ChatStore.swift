@@ -310,6 +310,24 @@ final class ChatStore {
         }
     }
 
+    /// The card's "Select all" / "Deselect all". Never what's kept, collected or out already.
+    func setAll(_ on: Bool, in proposalID: String) {
+        guard let block = proposalBlock(proposalID), block.status == .proposed, !model.game.isUp else { return }
+        let paths = selectable(block).map(\.path)
+        updateProposal(proposalID) {
+            if on { $0.ticked.formUnion(paths) } else { $0.ticked.subtract(paths) }
+        }
+    }
+
+    /// What a card's "Select all" covers.
+    func selectable(_ block: ProposalBlock) -> [Proposal.Item] {
+        let kerb = model.kerb.kerb
+        return block.proposal.accepted.filter {
+            !block.kept.contains($0.path) && !kerb.contains(path: $0.path) && !kerb.covers(path: $0.path)
+                && block.notes[$0.path] != Voice.proposalItemCollected
+        }
+    }
+
     /// "Not now": the card folds away, and can be brought back.
     func dismiss(_ proposalID: String) {
         updateProposal(proposalID) { if $0.status == .proposed { $0.status = .dismissed } }

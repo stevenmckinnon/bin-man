@@ -107,6 +107,9 @@ struct BinManCommands: Commands {
             Divider()
             Button("Uninstall an App…") { AppModel.shared?.chooseAppToUninstall() }
         }
+        CommandGroup(after: .pasteboard) {
+            DeselectAllMenuItem()
+        }
         CommandGroup(before: .sidebar) {
             Button("Show or Hide the Bin Man Chat") { AppModel.shared?.toggleChatFromMenu() }
                 .keyboardShortcut("/", modifiers: .command)

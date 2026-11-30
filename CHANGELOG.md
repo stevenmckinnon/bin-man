@@ -2,6 +2,17 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.14.2 (unreleased)
+
+- New: **Select all**, a checkbox at the top of every bin's list that stays put while the list scrolls: ticked, unticked, or a dash when some are ticked ("5 of 22 selected · 900 MB"). It replaces "Put all out" and covers exactly the same things, including anything past the end of a long list, and says how many those are. Sections, projects and removed apps have their own in place of the text link. In Moved out it's "Select all crumbs": an app's data is still ticked one thing at a time. The Trash has none.
+- New: with the list clicked, ⌘A selects all and ⇧⌘A deselects all (Edit menu); the arrow keys pick rows and Space ticks them; Shift-click ticks a run of rows.
+- New: head office's cards with more than three rows have a Select all too.
+- Changed: Deselect all takes in only what that bin has out. "Take all back in" also took in things another bin or an uninstall had put out, if they were listed here.
+- Fixed: "Put all out" never turned into "Take all back in" when something in the list couldn't go out because its folder was already out.
+- Fixed: putting tens of thousands of things out at once no longer freezes the window for a couple of seconds.
+- Long lists in Old projects now say what isn't listed, as other bins do.
+- For developers: `--render-select`, `--bench-select`, `SelectAllTests`.
+
 ## 0.14.1 (2026-11-29)
 
 - New: **Christmas on the street**, 29 November to 27 December (by your own clock, changing over at midnight). He wears a Santa hat everywhere he's drawn, menu bar included (not on the app icon); fairy lights on the wall, snow lying on the roofs, wall, lamps and lids, bows and tinsel on some bins, the odd bag in wrapping paper, antlers on the lorry. It snows on about a third of days, and on the 24th and 25th. Below the equator there's everything but the snow. Bin Run is dressed the same way and plays exactly as before.

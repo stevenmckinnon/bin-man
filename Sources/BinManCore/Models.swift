@@ -128,6 +128,8 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
 
     public var id: URL { url }
     public let url: URL
+    /// `url.path`, worked out once: the kerb goes by path, and asking a URL 50,000 times is slow.
+    public let path: String
     public let bytes: Int64
     public let modified: Date?
     /// Which of the bin's sources this came from.
@@ -144,6 +146,7 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
     public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil,
                 leftover: LeftoverDetail? = nil, hold: HoldReason? = nil) {
         self.url = url
+        path = url.path
         self.bytes = bytes
         self.modified = modified
         self.sourceID = sourceID
@@ -231,8 +234,8 @@ public struct ScanResult: Identifiable, Sendable {
         }.sorted { $0.totalBytes != $1.totalBytes ? $0.totalBytes > $1.totalBytes : $0.app < $1.app }
     }
 
-    /// What the bin's own button may put out: everything ("Put all out"), except in "Moved out"
-    /// ("Put the crumbs out"), where the apps' data is only ever ticked one thing at a time.
+    /// What the bin's own checkbox covers: everything ("Select all"), except in "Moved out"
+    /// ("Select all crumbs"), where the apps' data is only ever ticked one thing at a time.
     public var putAllItems: [ScanItem] {
         category.id == CleanupCategory.movedOutID ? items.filter { $0.leftover?.rebuildable == true } : items
     }

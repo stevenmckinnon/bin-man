@@ -2,7 +2,7 @@ import BinManCore
 import SwiftUI
 
 /// The "Moved out" bin's list: one section per removed app, what it would make again first, then its
-/// data, then what macOS guards. Nothing starts ticked, and "Put the crumbs out" never takes data.
+/// data, then what macOS guards. Nothing starts ticked, and "Select all crumbs" never takes data.
 struct MovedOutList: View {
     let result: ScanResult
 
@@ -59,6 +59,7 @@ private struct MovedOutHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            SelectAllBox(items: group.rebuildable, category: category, name: group.name, crumbs: true)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(group.name).fontWeight(.semibold)
@@ -84,12 +85,6 @@ private struct MovedOutHeader: View {
                 .fixedSize()
                 .help("Never suggest anything \(group.name) left again")
                 .accessibilityLabel("Keep everything \(group.name) left")
-            if !group.rebuildable.isEmpty {
-                PutAllButton(items: group.rebuildable, category: category, crumbsOnly: true)
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .fixedSize()
-            }
         }
     }
 }

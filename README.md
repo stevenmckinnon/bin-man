@@ -28,7 +28,7 @@ From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-p
 ## Using it
 
 1. **The street.** Each bin is a group of places junk collects. Green is safe to bin, amber means have a look first, the dark one with the red lid is the Trash. Click a bin (or its label underneath) to see what's in it.
-2. **Tick things to put them on the kerb.** Nothing has moved yet. "Put all out" does a whole bin; "Review" in the bottom bar shows everything that's out and lets you take things back in. "Keep this, stop suggesting it" (hover a row, or right-click) adds it to your keep list.
+2. **Tick things to put them on the kerb.** Nothing has moved yet. "Select all" at the top of the list does a whole bin, and each section has its own (with the list clicked: ⌘A and ⇧⌘A, arrow keys and Space, and Shift-click for a run of rows); "Review" in the bottom bar shows everything that's out and lets you take things back in. "Keep this, stop suggesting it" (hover a row, or right-click) adds it to your keep list.
 3. **Collect.** "Collect now" asks first, then moves everything on the kerb to the Trash. Or set a **bin day** in Settings: he reminds you the evening before and asks on the day (or collects by himself, if you tell him to).
 4. **Changed your mind?** "Put it back" in the bottom bar, or "Hauls", moves a collection back out of the Trash to where each thing was. It never overwrites anything that's appeared there since.
 5. **Emptying the Trash** is its own, separately confirmed action on the Trash bin. It's the only thing Bin Man deletes for good.

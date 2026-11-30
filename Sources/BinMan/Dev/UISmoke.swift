@@ -427,7 +427,7 @@ final class UISmoke {
 
     private func dump(_ root: NSObject, _ name: String) {
         let text = SmokeKit.walk(root).map { n in
-            "\(String(repeating: "  ", count: n.depth))\(n.role) label='\(n.label)' title='\(n.title)' value='\(n.value.prefix(60))' \(type(of: n.object))"
+            "\(String(repeating: "  ", count: n.depth))\(n.role) label='\(n.label)' title='\(n.title)' value='\(n.value.prefix(60))' \(type(of: n.object)) \(n.frame)"
         }.joined(separator: "\n")
         try? text.write(to: out.appendingPathComponent("ax-\(name).txt"), atomically: true, encoding: .utf8)
     }
@@ -455,9 +455,133 @@ final class UISmoke {
         } else {
             check(false, "found the row's name")
         }
-        await click("Put all out", role: .button)
-        check(model.kerb.kerb.count == caches.items.count, "Put all out puts every cache on the kerb (\(model.kerb.kerb.count))")
-        check(node("Take all back in", role: .button) != nil, "the button now says Take all back in")
+        await selectAll(caches, first)
+    }
+
+    /// The bin's "Select all" checkbox (and, from `boxes`, each heading's).
+    private var selectAllBox: SmokeKit.Node? { boxes.first { $0.name.contains("elect all, ") || $0.name.contains("elect all crumbs, ") } }
+    private var boxes: [SmokeKit.Node] {
+        SmokeKit.findAll(window, role: .checkBox) { $0.name.hasPrefix("Select all") || $0.name.hasPrefix("Deselect all") }
+    }
+
+    /// Where the boxes themselves are (the bin's speaks for its whole row, so its accessibility frame is wider).
+    private var boxCentres: [CGFloat] {
+        func find(_ v: NSView) -> [CGFloat] {
+            (v is TriStateBox.Box && !v.isHiddenOrHasHiddenAncestor ? [window.convertToScreen(v.convert(v.bounds, to: nil)).midX] : []) + v.subviews.flatMap(find)
+        }
+        return window.contentView.map(find) ?? []
+    }
+
+    private func press(_ box: SmokeKit.Node?, flags: NSEvent.ModifierFlags = []) async {
+        guard let box else { check(false, "found the checkbox"); return }
+        await SmokeKit.click(SmokeKit.center(of: box, in: window), in: window, flags: flags)
+    }
+
+    /// Select all in a one-source bin: three states, the row's place, ⌘A, arrows and Space, a shift-click.
+    private func selectAll(_ caches: ScanResult, _ first: ScanItem) async {
+        let all = caches.items.count
+        check(selectAllBox?.value == "0", "Select all starts unticked (\(selectAllBox?.value ?? "none"))")
+        check(selectAllBox?.name.hasPrefix("Select all, \(all) item") == true, "and says how many (\(selectAllBox?.name ?? "none"))")
+        check(node("Put all out") == nil, "there's no Put all out any more")
+        if let row = node("Put \(first.name) on the kerb", role: .checkBox) {
+            let xs = boxCentres
+            check(xs.count == 1 && xs.allSatisfy { abs($0 - row.frame.midX) <= 0.5 }, "it's right above the rows' checkboxes (\(xs), \(row.frame.midX))")
+        }
+        await click("Put \(first.name) on the kerb", role: .checkBox)
+        check(selectAllBox?.value == "2", "one ticked: mixed (\(selectAllBox?.value ?? "none"))")
+        check(selectAllBox?.name.contains("1 of them selected") == true, "VoiceOver hears how many (\(selectAllBox?.name ?? "none"))")
+        snap("select-all-mixed")
+        await press(selectAllBox)
+        check(model.kerb.kerb.count == all, "clicking mixed selects all (\(model.kerb.kerb.count))")
+        check(selectAllBox?.value == "1" && selectAllBox?.name.hasPrefix("Deselect all") == true, "ticked, and now says Deselect all")
+        snap("select-all-ticked")
+        await press(selectAllBox)
+        check(model.kerb.kerb.isEmpty && selectAllBox?.value == "0", "clicking ticked deselects all")
+
+        _ = selectAllBox?.press()
+        await SmokeKit.sleep(0.3)
+        check(model.kerb.kerb.count == all && selectAllBox?.value == "1", "VoiceOver's press does the same")
+        _ = selectAllBox?.press()
+        await SmokeKit.sleep(0.3)
+        check(model.kerb.kerb.isEmpty, "and back")
+
+        // The list has the keyboard once it's been clicked.
+        let edit = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.items.contains { $0.action == #selector(NSResponder.selectAll(_:)) } }
+        func item(_ title: String) -> NSMenuItem? { edit?.items.first { $0.title == title } }
+        check(window.firstResponder is BinListKeyView, "a click gives the list the keyboard (\(window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none"))")
+        await SmokeKit.key("a", code: 0, flags: .command, in: window)
+        check(model.kerb.kerb.count == all, "⌘A selects all (\(model.kerb.kerb.count))")
+        // As opening the menu does; SwiftUI only brings its items up to date then.
+        func freshen() async {
+            guard let edit else { return }
+            edit.delegate?.menuNeedsUpdate?(edit)
+            edit.delegate?.menuWillOpen?(edit)
+            edit.update()
+            await SmokeKit.sleep(0.2)
+        }
+        await freshen()
+        note("  delegate \(edit?.delegate.map { String(describing: Swift.type(of: $0)) } ?? "none"), item target \(item("Deselect All")?.target.map { String(describing: Swift.type(of: $0)) } ?? "none"), action \(String(describing: item("Deselect All")?.action)), autoenables \(edit?.autoenablesItems ?? false)")
+        await SmokeKit.wait(1) { item("Deselect All")?.isEnabled == true }
+        note("  Edit menu: \(edit?.items.map { "\($0.title) \($0.keyEquivalent) \($0.keyEquivalentModifierMask.rawValue) \($0.isEnabled)" } ?? [])")
+        check(item("Deselect All")?.isEnabled == true, "Edit › Deselect All is on")
+        await SmokeKit.key("A", code: 0, flags: [.command, .shift], in: window)
+        check(model.kerb.kerb.isEmpty, "⇧⌘A deselects all (\(model.kerb.kerb.count))")
+        await SmokeKit.key(String(UnicodeScalar(NSDownArrowFunctionKey)!), code: 125, in: window)
+        check(model.listKeys.picked == [first.url], "the down arrow picks the first row")
+        await SmokeKit.key(" ", code: 49, in: window)
+        check(model.kerb.kerb.items.map(\.path) == [first.path], "Space ticks it")
+        if all > 1 {
+            await SmokeKit.key(String(UnicodeScalar(NSDownArrowFunctionKey)!), code: 125, flags: .shift, in: window)
+            check(model.listKeys.picked.count == 2, "Shift-down picks two")
+            snap("select-all-keys")
+            await SmokeKit.key(" ", code: 49, in: window)
+            check(model.kerb.kerb.count == 2, "Space ticks both")
+            await SmokeKit.key(" ", code: 49, in: window)
+            check(model.kerb.kerb.isEmpty, "and unticks both")
+        }
+        if all > 2 {
+            await click("Put \(first.name) on the kerb", role: .checkBox)
+            await press(node("Put \(caches.items[2].name) on the kerb", role: .checkBox), flags: .shift)
+            check(model.kerb.kerb.count == 3, "a shift-click ticks the rows between (\(model.kerb.kerb.count))")
+            await press(node("On the kerb: \(first.name)", role: .checkBox), flags: .shift)
+            check(model.kerb.kerb.isEmpty, "and unticks them (\(model.kerb.kerb.count))")
+        }
+        // A text field keeps its own ⌘A.
+        if let composer {
+            window.makeFirstResponder(composer)
+            await SmokeKit.sleep(0.2)
+            await freshen()
+            await SmokeKit.key("a", code: 0, flags: .command, in: window)
+            await SmokeKit.key("A", code: 0, flags: [.command, .shift], in: window)
+            check(model.kerb.kerb.isEmpty, "⌘A in the chat's text box ticks nothing")
+            check(item("Deselect All")?.isEnabled == false, "Deselect All is off there")
+            composer.string = "Half a question"
+            await click("Put \(first.name) on the kerb", role: .checkBox)
+            check(window.firstResponder === composer, "ticking a row mid-sentence leaves the keyboard in the chat")
+            composer.string = ""
+            await click("On the kerb: \(first.name)", role: .checkBox)
+            check(window.firstResponder is BinListKeyView, "with nothing typed the list takes it")
+        }
+        // What's out for another reason isn't this bin's to take in.
+        let bins = model.bins
+        if all > 1, let extras = bins.first(where: { $0.id == "caches" }) {
+            model.kerb.putOut([caches.items[0]], in: extras)
+            model.kerb.loadSample(kerb: KerbStore(items: model.kerb.kerb.items.map {
+                KerbItem(path: $0.path, bytes: $0.bytes, binID: KerbStore.uninstallBinID, sourceID: KerbStore.uninstallLeftoverSource, added: Date(), origin: .scan)
+            }), hauls: [], restorable: model.kerb.restorable)
+            await SmokeKit.sleep(0.3)
+            check(selectAllBox?.value == "0" && selectAllBox?.name.contains("\(all - 1) item") == true, "an uninstall's thing isn't counted (\(selectAllBox?.name ?? "none"))")
+            await press(selectAllBox)
+            check(model.kerb.kerb.count == all && selectAllBox?.value == "1", "the rest go out, and that's all")
+            await press(selectAllBox)
+            check(model.kerb.kerb.items.map(\.binID) == [KerbStore.uninstallBinID], "deselecting leaves the uninstall's alone")
+            model.kerb.clear()
+            await SmokeKit.sleep(0.2)
+        }
+        model.kerb.clear()
+        await SmokeKit.sleep(0.2)
+        await press(selectAllBox)
+        check(model.kerb.kerb.count == all, "every cache is on the kerb (\(model.kerb.kerb.count))")
     }
 
     private func kerbBar() async {
@@ -517,12 +641,17 @@ final class UISmoke {
         check(hasText("DerivedData") && hasText("Simulator caches"), "both section headers show")
         snap("xcode-sections")
         let before = model.kerb.kerb.count
-        let puts = SmokeKit.findAll(window) { $0.name == "Put all out" && ($0.role == "AXButton" || $0.role == "AXLink") }
-        check(puts.count == 3, "a Put all out for the bin and one per section (\(puts.count))")
-        if puts.count == 3 {
-            await SmokeKit.click(SmokeKit.center(of: puts[2], in: window), in: window)
-            let simulator = xcode.sections.last?.items.count ?? 0
-            check(model.kerb.kerb.count == before + simulator, "the section's Put all out puts out just that section")
+        dump(window, "xcode")
+        check(boxes.count == 3, "a Select all for the bin and one per section (\(boxes.map(\.name)))")
+        if boxes.count == 3, let simulator = xcode.sections.last, let row = node("Put \(simulator.items[0].name) on the kerb", role: .checkBox) {
+            let box = boxes.first { $0.name.contains(simulator.source.name) }
+            let xs = boxCentres
+            check(xs.count == 3 && xs.allSatisfy { abs($0 - row.frame.midX) <= 0.5 }, "they're all above the rows' checkboxes (\(xs), \(row.frame.midX))")
+            await press(box)
+            check(model.kerb.kerb.count == before + simulator.items.count, "the section's Select all puts out just that section")
+            check(boxes.first { $0.name.contains(simulator.source.name) }?.value == "1", "it's ticked")
+            check(selectAllBox?.value == "2", "and the bin's is mixed (\(selectAllBox?.value ?? "none"))")
+            snap("xcode-section-selected")
         }
     }
 
@@ -651,6 +780,7 @@ final class UISmoke {
         await select("trash")
         let fake = AppPaths.home.appendingPathComponent(".Trash/smoke-old-thing.txt")
         check(model.selectedResult?.items.map(\.url.path) == [fake.path], "the Trash bin lists only the pretend item")
+        check(boxes.isEmpty && !model.canSelectAll(true), "the Trash has nothing to select")
         await click("Empty the Trash…", role: .button)
         let sheet = await SmokeKit.wait(3) { self.window.attachedSheet != nil } ? window.attachedSheet : nil
         check(sheet != nil, "emptying asks first")
@@ -735,12 +865,11 @@ final class UISmoke {
         check(hasText("last worked on"), "each project says when it was last worked on")
         check(hasText("brings them back"), "each folder says how it comes back")
         snap("projects-list")
-        // A project's own Put all out (the bin's is first).
-        let puts = SmokeKit.findAll(window) { $0.name == "Put all out" && ($0.role == "AXButton" || $0.role == "AXLink") }
-        check(puts.count == 3, "a Put all out for the bin and one per project (\(puts.count))")
-        if puts.count == 3, let first = groups.first {
-            await SmokeKit.click(SmokeKit.center(of: puts[1], in: window), in: window)
-            check(first.items.allSatisfy { model.kerb.isOut($0.url) }, "a project's Put all out puts its folders on the kerb")
+        check(boxes.count == 3, "a Select all for the bin and one per project (\(boxes.map(\.name)))")
+        if boxes.count == 3, let first = groups.first {
+            await press(boxes.first { $0.name.contains("in \(first.name)") })
+            check(first.items.allSatisfy { model.kerb.isOut($0.url) }, "a project's Select all puts its folders on the kerb")
+            check(selectAllBox?.value == "2", "and the bin's is mixed")
             check(model.kerb.kerb.items.allSatisfy { $0.binID == CleanupCategory.projectsID }, "in the Old projects bin")
         }
         snap("projects-put-out")
@@ -777,14 +906,20 @@ final class UISmoke {
         check(hasText("Its data:") && hasText("last changed"), "its data has its own heading, and the app says when it last changed")
         snap("moved-out-list")
         check(hasText(Voice.MovedOut.unplugged), "it says what he can't see")
-        let puts = SmokeKit.findAll(window) { $0.name == "Put the crumbs out" && ($0.role == "AXButton" || $0.role == "AXLink") }
-        check(puts.count == 2, "a Put the crumbs out for the bin and one for the app (\(puts.count))")
-        check(SmokeKit.findAll(window) { $0.name == "Put all out" }.isEmpty, "nothing here says Put all out")
-        if let header = puts.first {
-            await SmokeKit.click(SmokeKit.center(of: header, in: window), in: window)
-            check(group.rebuildable.allSatisfy { model.kerb.isOut($0.url) } && group.data.allSatisfy { !model.kerb.isOut($0.url) },
-                  "Put the crumbs out takes its crumbs and never its data")
+        check(boxes.count == 2 && boxes.allSatisfy { $0.name.hasPrefix("Select all crumbs") }, "a Select all crumbs for the bin and one for the app (\(boxes.map(\.name)))")
+        check(selectAllBox?.help.contains("Data is ticked one at a time") == true, "it says data isn't part of it")
+        // Data ticked by hand doesn't half-tick the crumbs.
+        if let data = group.data.first {
+            model.toggle(data, in: result.category)
+            await SmokeKit.sleep(0.2)
+            check(selectAllBox?.value == "0", "data ticked by hand leaves the crumbs' checkbox unticked")
+            model.toggle(data, in: result.category)
+            await SmokeKit.sleep(0.2)
         }
+        await press(selectAllBox)
+        check(group.rebuildable.allSatisfy { model.kerb.isOut($0.url) } && group.data.allSatisfy { !model.kerb.isOut($0.url) },
+              "Select all crumbs takes its crumbs and never its data")
+        check(selectAllBox?.value == "1", "and is ticked, data or no data")
         snap("moved-out-put-out")
         // It's installed again before bin day: nothing goes, and the kerb says why.
         let app = home.appendingPathComponent("Applications/Sketchette.app")
@@ -798,7 +933,7 @@ final class UISmoke {
         await model.scan(quietScan: true)
         check(model.selectedResult?.items.isEmpty == true, "and the next look round doesn't list them")
         check(node("Nothing listed", role: .staticText) != nil, "the empty state says so")
-        check(node("Put the crumbs out", role: .button) == nil, "no crumbs, no button")
+        check(boxes.isEmpty, "no crumbs, no checkbox")
         snap("moved-out-empty")
         try? FileManager.default.removeItem(at: app)
 
@@ -1146,7 +1281,10 @@ final class UISmoke {
 
     private func chatPane() async {
         step("the chat pane, with the scripted head office")
-        if !chat.paneOpen { chat.paneOpen = true; await SmokeKit.sleep(0.5) }
+        // Afresh: the list has had the keyboard since the pane first appeared.
+        if chat.paneOpen { chat.paneOpen = false; await SmokeKit.sleep(0.6) }
+        chat.paneOpen = true
+        await SmokeKit.sleep(0.5)
         check(chat.isAvailable, "head office is available (scripted)")
         let focused = await SmokeKit.wait(2) { self.window.firstResponder === self.composer }
         check(focused, "the composer has focus when the pane appears (\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), key \(window.isKeyWindow))")
@@ -2293,6 +2431,15 @@ final class UISmoke {
         window.displayIfNeeded()
         measurements["list 50k: tick one row (ms)"] = (CACurrentMediaTime() - t1) * 1000
         model.kerb.takeIn([items[10].url.path])
+        await SmokeKit.sleep(0.2)
+        let t2 = CACurrentMediaTime()
+        let tally = model.tally(items, in: bin)
+        measurements["list 50k: what Select all shows (ms)"] = (CACurrentMediaTime() - t2) * 1000
+        check(tally.count == 50_000 && tally.state == .none, "Select all covers what isn't listed too")
+        if phase != "perf" {
+            check(selectAllBox?.name.contains("\(50_000.formatted()) items") == true, "and says so (\(selectAllBox?.name ?? "none"))")
+            check(selectAllBox?.help.contains(SelectAllText.note(unlisted: 49_500, crumbs: false)) == true, "with how many aren't listed")
+        }
         model.results = saved
     }
 

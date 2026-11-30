@@ -128,6 +128,7 @@ struct ContentView: View {
         } message: {
             Text("These are deleted for good. They can't be put back.")
         }
+        .focusedSceneValue(\.binListHasKeyboard, model.listKeys.focused)
         .environment(\.animationsPaused, !model.streetVisible)
         .background(WindowReader { app.attachMainWindow($0) })
         .background(ActionBridge())
@@ -232,7 +233,7 @@ private struct SafetyTag: View {
 
 struct DetailView: View {
     /// Rows listed per bin or section, biggest first. A folder of 50,000 log files is not 50,000
-    /// decisions, and SwiftUI's list runs out of room long before that; "Put all out" still
+    /// decisions, and SwiftUI's list runs out of room long before that; "Select all" still
     /// covers everything.
     static let rowLimit = 500
 
@@ -302,11 +303,6 @@ struct DetailView: View {
                                 .controlSize(.small)
                                 .disabled(model.isBinning)
                                 .help("Delete everything listed here for good")
-                            } else {
-                                if !result.putAllItems.isEmpty {
-                                    PutAllButton(items: result.putAllItems, category: result.category, crumbsOnly: isMovedOut)
-                                        .controlSize(.small)
-                                }
                             }
                         }
                     }
@@ -315,65 +311,76 @@ struct DetailView: View {
 
                 Divider()
 
-                if result.items.isEmpty, isProjects, result.category.sources.isEmpty {
-                    // Nowhere to look: say so kindly and offer the one thing that helps.
-                    ContentUnavailableView {
-                        Label("No project folders", systemImage: "folder.badge.questionmark")
-                    } description: {
-                        Text(result.note ?? Voice.Projects.noFolders)
-                    } actions: {
-                        Button("Add a project folder…") { AppModel.shared?.addProjectFolder() }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("projects-no-folders")
-                } else if result.category.id == CleanupCategory.movedOutID {
-                    MovedOutList(result: result)
-                } else if result.items.isEmpty {
-                    // Centred in what's left of the column, below the header, at any width.
-                    ContentUnavailableView {
-                        Label("Nothing to bin", systemImage: "sparkles")
-                    } description: {
-                        Text(result.note ?? emptyLine)
-                    }
-                    .onChange(of: model.almanac.occasion, initial: true) { emptyLine = Voice.nothingToBin(model.almanac.occasion) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("bin-empty-state")
-                } else if isProjects {
-                    // One section per project: what it is, when it was last worked on, its folders.
-                    List {
-                        ForEach(result.projectGroups) { group in
-                            Section {
-                                ForEach(group.items.prefix(Self.rowLimit)) { item in
-                                    ItemRow(item: item, category: result.category)
-                                }
-                            } header: {
-                                ProjectHeader(group: group, category: result.category)
-                            }
+                ScrollViewReader { scroll in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !result.category.isTrash, !result.putAllItems.isEmpty {
+                            SelectAllRow(items: result.putAllItems, category: result.category,
+                                         unlisted: result.unlisted(limit: Self.rowLimit), crumbs: isMovedOut)
                         }
-                    }
-                    .listStyle(.inset(alternatesRowBackgrounds: true))
-                } else {
-                    let sections = result.sections
-                    List {
-                        if sections.count > 1 {
-                            ForEach(sections) { section in
-                                Section {
-                                    ForEach(section.items.prefix(Self.rowLimit)) { item in
+                        if result.items.isEmpty, isProjects, result.category.sources.isEmpty {
+                            // Nowhere to look: say so kindly and offer the one thing that helps.
+                            ContentUnavailableView {
+                                Label("No project folders", systemImage: "folder.badge.questionmark")
+                            } description: {
+                                Text(result.note ?? Voice.Projects.noFolders)
+                            } actions: {
+                                Button("Add a project folder…") { AppModel.shared?.addProjectFolder() }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("projects-no-folders")
+                        } else if result.category.id == CleanupCategory.movedOutID {
+                            MovedOutList(result: result)
+                        } else if result.items.isEmpty {
+                            // Centred in what's left of the column, below the header, at any width.
+                            ContentUnavailableView {
+                                Label("Nothing to bin", systemImage: "sparkles")
+                            } description: {
+                                Text(result.note ?? emptyLine)
+                            }
+                            .onChange(of: model.almanac.occasion, initial: true) { emptyLine = Voice.nothingToBin(model.almanac.occasion) }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("bin-empty-state")
+                        } else if isProjects {
+                            // One section per project: what it is, when it was last worked on, its folders.
+                            List {
+                                ForEach(result.projectGroups) { group in
+                                    Section {
+                                        ForEach(group.items.prefix(Self.rowLimit)) { item in
+                                            ItemRow(item: item, category: result.category)
+                                        }
+                                        MoreRow(items: group.items)
+                                    } header: {
+                                        ProjectHeader(group: group, category: result.category)
+                                    }
+                                }
+                            }
+                            .listStyle(.inset(alternatesRowBackgrounds: true))
+                        } else {
+                            let sections = result.sections
+                            List {
+                                if sections.count > 1 {
+                                    ForEach(sections) { section in
+                                        Section {
+                                            ForEach(section.items.prefix(Self.rowLimit)) { item in
+                                                ItemRow(item: item, category: result.category)
+                                            }
+                                            MoreRow(items: section.items)
+                                        } header: {
+                                            SourceHeader(section: section, category: result.category)
+                                        }
+                                    }
+                                } else {
+                                    ForEach(result.items.prefix(Self.rowLimit)) { item in
                                         ItemRow(item: item, category: result.category)
                                     }
-                                    MoreRow(items: section.items)
-                                } header: {
-                                    SourceHeader(section: section, category: result.category)
+                                    MoreRow(items: result.items)
                                 }
                             }
-                        } else {
-                            ForEach(result.items.prefix(Self.rowLimit)) { item in
-                                ItemRow(item: item, category: result.category)
-                            }
-                            MoreRow(items: result.items)
+                            .listStyle(.inset(alternatesRowBackgrounds: true))
                         }
                     }
-                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                    .background { if !result.category.isTrash { BinListKeyCatcher(model: model) } }
+                    .onChange(of: model.listKeys.cursor) { _, row in if let row { scroll.scrollTo(row) } }
                 }
                 if !result.held.isEmpty { HeldLine(held: result.held) }
                 if !result.unreadableSourceIDs.isEmpty, !result.items.isEmpty {
@@ -386,6 +393,7 @@ struct DetailView: View {
                         .padding(.vertical, 6)
                 }
             }
+            .onChange(of: result.id) { model.listKeys.reset() }
         } else if let id = model.selectedCategoryID, let bin = model.bins.first(where: { $0.id == id }),
                   model.isScanning || model.scanningBins.contains(id) {
             // Picked, but its first measuring isn't done yet.
@@ -455,7 +463,7 @@ private struct HeldLine: View {
     }
 }
 
-/// The line under a capped list: how much more there is, all of it covered by "Put all out".
+/// The line under a capped list: how much more there is, all of it covered by "Select all".
 private struct MoreRow: View {
     let items: [ScanItem]
 
@@ -463,35 +471,11 @@ private struct MoreRow: View {
         if items.count > DetailView.rowLimit {
             let rest = items.dropFirst(DetailView.rowLimit)
             let bytes = rest.reduce(Int64(0)) { $0 + $1.bytes }
-            Text("And \(rest.count.formatted()) smaller things, \(bytes.bytesString) in all. Put all out takes them too.")
+            Text(SelectAllText.more(count: rest.count, bytes: bytes))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 4)
         }
-    }
-}
-
-/// "Put all out" / "Take all back in" for a bin or one of its sections.
-struct PutAllButton: View {
-    @Environment(BinManModel.self) private var model
-    let items: [ScanItem]
-    let category: CleanupCategory
-    /// "Moved out": it doesn't cover everything listed, so it doesn't say "all".
-    var crumbsOnly = false
-
-    private static let crumbs = "Caches, logs, saved windows and HTTP storage only. Never an app's data."
-
-    var body: some View {
-        let allOut = items.allSatisfy { model.kerb.isOut($0.url) }
-        let title = crumbsOnly ? (allOut ? "Take the crumbs back in" : "Put the crumbs out") : (allOut ? "Take all back in" : "Put all out")
-        let help = allOut ? "Take these off the kerb" : "Put all of these on the kerb. Nothing moves until you collect."
-        Button(title) {
-            model.setAll(!allOut, items: items, in: category)
-        }
-        .disabled(model.isBinning)
-        .help(crumbsOnly ? "\(Self.crumbs) \(allOut ? "Takes them off the kerb." : "Nothing moves until you collect.")" : help)
-        .accessibilityLabel(title)
-        .accessibilityHint(crumbsOnly ? Self.crumbs : "")
     }
 }
 
@@ -504,6 +488,7 @@ private struct ProjectHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            SelectAllBox(items: group.items, category: category, name: group.name)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(group.name).fontWeight(.semibold)
@@ -525,9 +510,6 @@ private struct ProjectHeader: View {
                 .buttonStyle(.link)
                 .font(.caption)
                 .help("Never suggest anything inside this project again")
-            PutAllButton(items: group.items, category: category)
-                .buttonStyle(.link)
-                .font(.caption)
         }
     }
 }
@@ -545,18 +527,14 @@ private struct SourceHeader: View {
     let category: CleanupCategory
 
     var body: some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if !category.isTrash { SelectAllBox(items: section.items, category: category, name: section.source.name) }
             Text(section.source.name).fontWeight(.semibold)
             Text(section.totalBytes.sizeLabel).monospacedDigit().foregroundStyle(.secondary)
             Spacer()
             Button("Show in Finder") { NSWorkspace.shared.open(section.source.root) }
                 .buttonStyle(.link)
                 .font(.caption)
-            if !category.isTrash {
-                PutAllButton(items: section.items, category: category)
-                    .buttonStyle(.link)
-                    .font(.caption)
-            }
         }
     }
 }
@@ -574,7 +552,7 @@ struct ItemRow: View {
         let spoken = item.leftover.map { "\(item.name), \($0.kind.title)\($0.rebuildable ? "" : ", its data")" } ?? item.name
         HStack(spacing: 10) {
             if !category.isTrash {
-                Toggle(isOn: Binding(get: { isOut }, set: { _ in model.toggle(item, in: category) })) { EmptyView() }
+                Toggle(isOn: Binding(get: { isOut }, set: { _ in model.clicked(item, in: category, extending: NSEvent.isShiftClick) })) { EmptyView() }
                     .labelsHidden()
                     .toggleStyle(.checkbox)
                     .disabled(model.isBinning)
@@ -625,9 +603,12 @@ struct ItemRow: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
+        .background { if model.listKeys.picked.contains(item.url) { PickedRow() } }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { if !category.isTrash, !model.isBinning { model.toggle(item, in: category) } }
+        .onTapGesture {
+            if !category.isTrash, !model.isBinning { model.clicked(item, in: category, extending: NSEvent.isShiftClick) }
+        }
         .contextMenu {
             if !category.isTrash {
                 Button(isOut ? "Take back in off the kerb" : "Put on the kerb") {
@@ -649,5 +630,19 @@ struct ItemRow: View {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             }
         }
+    }
+}
+
+/// The row (or rows) the arrow keys are on: Space ticks them. Pale when the keyboard is elsewhere.
+private struct PickedRow: View {
+    @Environment(BinManModel.self) private var model
+
+    var body: some View {
+        let color = model.listKeys.focused ? Color.accentColor : Color.secondary
+        RoundedRectangle(cornerRadius: 5)
+            .fill(color.opacity(0.18))
+            .strokeBorder(color.opacity(0.7))
+            .padding(.horizontal, -6)
+            .padding(.vertical, -3)
     }
 }

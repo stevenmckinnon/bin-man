@@ -8,7 +8,7 @@ public enum ReplyAction: Hashable, Sendable {
     case selectBin(String)
     /// The toolbar's "Put out everything safe".
     case putOutSafe
-    /// "Put all out" for one safe bin.
+    /// Everything in one safe bin ("Select all").
     case putOutBin(String)
     /// Opens the kerb review.
     case reviewKerb

@@ -199,7 +199,8 @@ public struct KerbStore: Sendable {
     public let fileURL: URL?
     /// In the order they were put out.
     public private(set) var items: [KerbItem] = []
-    private var paths: Set<String> = []
+    /// Every path that's out, and whose bin it's in.
+    private var paths: [String: String] = [:]
     /// How many items sit under each folder, so "is its folder out?" and "is anything inside it
     /// out?" are lookups, not a walk of the whole kerb (put-all-out on 50,000 rows was minutes).
     private var below: [String: Int] = [:]
@@ -235,8 +236,10 @@ public struct KerbStore: Sendable {
     public var count: Int { items.count }
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 
-    public func contains(_ url: URL) -> Bool { paths.contains(url.path) }
-    public func contains(path: String) -> Bool { paths.contains(path) }
+    public func contains(_ url: URL) -> Bool { contains(path: url.path) }
+    public func contains(path: String) -> Bool { paths[path] != nil }
+    /// Whose it is, if it's out.
+    public func binID(ofPath path: String) -> String? { paths[path] }
 
     public func items(inBin binID: String) -> [KerbItem] { items.filter { $0.binID == binID } }
 
@@ -256,14 +259,14 @@ public struct KerbStore: Sendable {
     @discardableResult
     public mutating func add(_ item: ScanItem, bin: CleanupCategory, origin: KerbItem.Origin = .scan,
                              policy: PathPolicy, now: Date = Date()) -> KerbAddOutcome {
-        let path = item.url.path
-        if paths.contains(path) { return .alreadyOut }
+        let path = item.path
+        if contains(path: path) { return .alreadyOut }
         if bin.isTrash { return .refused("It's already in the Trash. Empty the Trash to get rid of it.") }
         guard let source = bin.source(id: item.sourceID) else { return .refused("It doesn't belong to that bin.") }
         if case .denied(let why) = source.mayBin(item.url, policy: policy) { return .refused(why) }
         // Allowed isn't enough: it has to be something this user can actually move.
         if let hold = policy.hold(item.url) { return .refused(hold.explanation) }
-        if Self.ancestors(of: path).contains(where: paths.contains) {
+        if Self.ancestors(of: path).contains(where: contains(path:)) {
             return .refused("Its folder is already on the kerb.")
         }
         if (below[path] ?? 0) > 0 {
@@ -357,16 +360,18 @@ public struct KerbStore: Sendable {
 
     @discardableResult
     public mutating func remove(path: String) -> KerbItem? {
-        guard paths.remove(path) != nil, let index = items.firstIndex(where: { $0.path == path }) else { return nil }
+        guard paths.removeValue(forKey: path) != nil, let index = items.firstIndex(where: { $0.path == path }) else { return nil }
         uncount(path)
         return items.remove(at: index)
     }
 
     public mutating func remove<S: Sequence>(paths toRemove: S) where S.Element == String {
-        let gone = Set(toRemove).intersection(paths)
+        let gone = Set(toRemove).filter { paths[$0] != nil }
         guard !gone.isEmpty else { return }
-        paths.subtract(gone)
-        for path in gone { uncount(path) }
+        for path in gone {
+            paths[path] = nil
+            uncount(path)
+        }
         items.removeAll { gone.contains($0.path) }
     }
 
@@ -376,7 +381,7 @@ public struct KerbStore: Sendable {
 
     public mutating func clear() {
         items = []
-        paths = []
+        paths = [:]
         below = [:]
     }
 
@@ -465,7 +470,7 @@ public struct KerbStore: Sendable {
     public mutating func putOutUninstall(app approved: ApprovedApp, name: String, appBytes: Int64, leftovers: [Leftover],
                                          owners: [String], leftBehind: [Leftover] = [], apps: AppBundlePolicy, policy: PathPolicy,
                                          group: String = UUID().uuidString, now: Date = Date()) -> (outcome: KerbAddOutcome, group: String?) {
-        if paths.contains(approved.path) { return (.alreadyOut, nil) }
+        if contains(path: approved.path) { return (.alreadyOut, nil) }
         switch apps.revalidate(approved) {
         case .failure(let refusal): return (.refused(refusal.reason), nil)
         case .success: break
@@ -504,7 +509,7 @@ public struct KerbStore: Sendable {
                                           owners: [String], policy: PathPolicy, leftoversOnly: Bool?, appPath: String?, now: Date) {
         for leftover in leftovers {
             let url = URL(fileURLWithPath: leftover.path)
-            guard !paths.contains(leftover.path), !Self.ancestors(of: leftover.path).contains(where: paths.contains),
+            guard !contains(path: leftover.path), !Self.ancestors(of: leftover.path).contains(where: contains(path:)),
                   !KerbStore.isSymlink(leftover.path), leftover.hold == nil, policy.hold(url) == nil,
                   LeftoverPolicy.mayBin(url, owners: owners, policy: policy).isAllowed else { continue }
             if (below[leftover.path] ?? 0) > 0 {
@@ -551,7 +556,8 @@ public struct KerbStore: Sendable {
     }
 
     private mutating func insert(_ item: KerbItem) {
-        guard paths.insert(item.path).inserted else { return }
+        guard paths[item.path] == nil else { return }
+        paths[item.path] = item.binID
         for folder in Self.ancestors(of: item.path) { below[folder, default: 0] += 1 }
         items.append(item)
     }

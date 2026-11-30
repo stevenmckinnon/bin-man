@@ -103,6 +103,31 @@ final class KerbModel {
         return outcome
     }
 
+    /// A great many at once, a moment's worth at a time, so the window stays live: every item still
+    /// meets every check (about 50 µs each). Stops if the lorry comes, if anything's taken back
+    /// in meanwhile, or if `carryOn` says so. Saved at the end.
+    func putOutBit(by bit: Int, _ items: [ScanItem], in bin: CleanupCategory,
+                   carryOn: @MainActor () -> Bool) async -> (added: Int, refusal: String?) {
+        var added = 0
+        var refusal: String?
+        var left = kerb.count
+        for start in stride(from: 0, to: items.count, by: bit) {
+            guard !isCollecting, kerb.count >= left, carryOn() else { break }
+            let policy = policy
+            for item in items[start..<min(start + bit, items.count)] {
+                switch kerb.add(item, bin: bin, policy: policy) {
+                case .added: added += 1
+                case .alreadyOut: break
+                case .refused(let why): refusal = refusal ?? why
+                }
+            }
+            left = kerb.count
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        if added > 0 { save() }
+        return (added, refusal)
+    }
+
     func takeInGroup(_ group: String) {
         guard !isCollecting else { return }
         kerb.removeGroup(group)
