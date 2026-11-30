@@ -90,6 +90,17 @@ import Testing
         #expect(MarkdownInline.parse("``a ` b``") == [InlineRun("a ` b", code: true)])
     }
 
+    @Test func onlyWebAndEmailLinksOpen() {
+        for link in ["https://x.com/a", "HTTP://x.com", "mailto:a@b.c"] { #expect(InlineRun.openable(link) != nil, "\(link)") }
+        for link in ["", "file:///Users/me/evil.app", "smb://host/share", "FILE:///x", "binman-reveal:/x", "shortcuts://run", "javascript:alert(1)",
+                     "x-apple.systempreferences:x", "/Users/me", "evil.app", "https:", "http:///x"] {
+            #expect(InlineRun.openable(link) == nil, "\(link)")
+        }
+        let run = MarkdownInline.parse("[look](file:///Applications/Evil.app)").first
+        #expect(run?.text == "look" && run?.openableURL == nil)
+        #expect(MarkdownInline.parse("[look](https://x.com)").first?.openableURL?.host == "x.com")
+    }
+
     @Test func linksAndBareURLs() {
         #expect(MarkdownInline.parse("see [the **docs**](https://x.com/a) now") == [
             InlineRun("see "), InlineRun("the ", link: "https://x.com/a"), InlineRun("docs", bold: true, link: "https://x.com/a"), InlineRun(" now"),

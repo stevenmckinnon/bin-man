@@ -12,7 +12,7 @@
 #
 #   --release            what scripts/release.sh builds: universal (arm64 + x86_64), with the update
 #                        feed and public key in Info.plist (when Resources/sparkle-public-key.txt
-#                        exists). Signing is release.sh's job, so combine with --no-sign.
+#                        exists), and no developer flags but --mcp. Signing is release.sh's job, so combine with --no-sign.
 #   --universal          arm64 + x86_64 without the rest of --release.
 #   --update-test-feed URL
 #                        only for scripts/update-test.sh: feed and key as a release, plus URL (a
@@ -59,12 +59,21 @@ PUBLIC_KEY_FILE="Resources/sparkle-public-key.txt"
 
 ARCHS=()
 [[ $UNIVERSAL == 1 ]] && ARCHS=(--arch arm64 --arch x86_64)
+# A released copy takes no developer flags (Sources/BinManCore/ReleaseFlags.swift).
+[[ $RELEASE == 1 ]] && ARCHS+=(-Xswiftc -DBINMAN_RELEASED)
 # Builds the app and BinManUpdates (Sparkle's wrapper), which the app loads only when updates apply.
 swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} 2>&1 | grep -v "x86_64 architecture is deprecated" || true
 BINDIR="$(swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)"
 BIN="$BINDIR/BinMan"
 [[ -x "$BIN" && -f "$BINDIR/libBinManUpdates.dylib" && -d "$BINDIR/Sparkle.framework" ]] \
   || { echo "build failed: missing BinMan, libBinManUpdates.dylib or Sparkle.framework in $BINDIR" >&2; exit 1; }
+
+# What draws the icon: this build, or for a release (which won't) a development one.
+DRAW="$BIN"
+if [[ $RELEASE == 1 ]]; then
+  swift build >/dev/null
+  DRAW="$(swift build --show-bin-path)/BinMan"
+fi
 
 APP="build/Bin Man.app"
 rm -rf "$APP"
@@ -88,9 +97,9 @@ cp README.md PRIVACY.md "$APP/Contents/Resources/"
 # Render the crab into an .icns
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
-"$BIN" --render-icon build/icon-1024.png
+"$DRAW" --render-icon build/icon-1024.png
 # The 16 and 32 pt slots get a tighter drawing, so he still reads at Finder-list size.
-"$BIN" --render-icon build/icon-small.png --small
+"$DRAW" --render-icon build/icon-small.png --small
 for size in 16 32 128 256 512; do
   src=build/icon-1024.png
   [[ $size -le 32 ]] && src=build/icon-small.png

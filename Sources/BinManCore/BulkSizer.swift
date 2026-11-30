@@ -18,6 +18,9 @@ enum BulkSizer {
         var privatePlaces: Int = 0
         /// Other places not opened (macOS wouldn't, another disk, the cloud), not in the numbers.
         var notLooked: Int = 0
+
+        /// Why the whole isn't binned, from what was seen inside (and what couldn't be).
+        var hold: HoldReason? { privatePlaces > 0 ? .holdsPrivate : notLooked > 0 ? .cantTell : nil }
     }
 
     /// Bytes on disk under `path` (or of `path`, if it's a file). Hard-linked files count once.
@@ -48,13 +51,16 @@ enum BulkSizer {
                            privatePlaces: p.privatePlaces, notLooked: p.notLookedTotal)
     }
 
-    /// Whether anything private is inside, stopping at the first. A folder like that is never binned.
-    static func holdsPrivate(_ path: String, policy: PathPolicy) -> Bool {
+    /// Whether anything private is inside, stopping at the first, or could be somewhere that couldn't
+    /// be looked in. A folder like that is never binned: not knowing counts against it.
+    static func hold(inside path: String, policy: PathPolicy) -> HoldReason? {
         var st = stat()
-        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return false }
+        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
         var options = SurveyOptions.sizeOnly(for: policy, threads: 4)
         options.stopsAtPrivate = true
-        return DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: options).runToEnd().privatePlaces > 0
+        let p = DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: options).runToEnd()
+        if p.privatePlaces > 0 { return .holdsPrivate }
+        return p.state == .finished && p.notLookedTotal == 0 ? nil : .cantTell
     }
 }
 
@@ -65,10 +71,10 @@ public enum ItemSize {
         BulkSizer.allocatedSize(atPath: url.path, policy: policy, cancel: cancel)
     }
 
-    /// The same, and whether something private is inside (which is never counted, and means the
-    /// whole isn't binned).
-    public static func look(_ url: URL, policy: PathPolicy, isApp: Bool = false) -> (bytes: Int64, holdsPrivate: Bool) {
+    /// The same, and why the whole isn't binned: something private is inside (which is never
+    /// counted), or part of it couldn't be looked in.
+    public static func look(_ url: URL, policy: PathPolicy, isApp: Bool = false) -> (bytes: Int64, hold: HoldReason?) {
         let m = BulkSizer.measure(atPath: url.path, policy: policy, cancel: CancellationFlag(), isApp: isApp)
-        return (m.bytes, m.privatePlaces > 0)
+        return (m.bytes, m.hold)
     }
 }

@@ -9,6 +9,14 @@ import ServiceManagement
 enum Launcher {
     static func main() {
         let args = CommandLine.arguments
+        // Before anything reads a flag. Refused, not ignored: a released copy that quietly dropped
+        // `--data-dir` would carry on into the real records.
+        #if BINMAN_RELEASED
+        if let flag = ReleaseFlags.refused(args) {
+            FileHandle.standardError.write(Data("BinMan: \(flag) isn't available in a released copy\n".utf8))
+            exit(64)
+        }
+        #endif
         // First of all, before any store can open a file: `--data-dir` (and `--home`) point every
         // record and preference at a throwaway folder. See `AppPaths`.
         do {

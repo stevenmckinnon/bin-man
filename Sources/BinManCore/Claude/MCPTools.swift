@@ -272,7 +272,7 @@ public struct MCPTools: Sendable {
         }
         if let scan = env.lastScan {
             let bins: [JSONValue] = scan.bins.map { bin in
-                let items = bin.items.filter { keep.entry(coveringResolved: $0.path) == nil }
+                let items = bin.items.filter { keep.entry(touchingResolved: $0.path) == nil }
                 var fields: [String: JSONValue] = [
                     "id": .string(bin.id), "name": .string(bin.name), "safety": .string(bin.safety.rawValue),
                     "size": .string(ToolFormat.size(items.reduce(0) { $0 + $1.bytes })),
@@ -410,10 +410,9 @@ public struct MCPTools: Sendable {
         if policy.keptEntry(for: URL(fileURLWithPath: path)) != nil { out["kept"] = true }
         out.merge(format.excludes(m)) { a, _ in a }
         switch policy.mayBin(URL(fileURLWithPath: path)) {
-        case .allowed where m.privatePlaces > 0:
-            out["proposable"] = false
-            out["not_proposable_because"] = .string(HoldReason.holdsPrivate.explanation)
-        case .allowed: out["proposable"] = true
+        case .allowed:
+            out["proposable"] = .bool(m.hold == nil)
+            if let hold = m.hold { out["not_proposable_because"] = .string(hold.explanation) }
         case .denied(let why): out["proposable"] = false; out["not_proposable_because"] = .string(why)
         }
         if entry.isDataless { out["in_cloud"] = true }
@@ -574,21 +573,34 @@ public struct MCPTools: Sendable {
         }
         let apps = AppBundlePolicy(roots: env.uninstallRoots, keep: env.keepList, signing: env.signing)
         // A name: the first app in an Applications folder whose file or Info.plist name matches.
-        var url = URL(fileURLWithPath: format.expand(raw))
+        var path = format.expand(raw)
         if !raw.hasPrefix("/") && !raw.hasPrefix("~") {
             let wanted = AppLeftovers.squash(raw.hasSuffix(".app") ? String(raw.dropLast(4)) : raw)
             let installed = AppLeftovers.installed(appFolders: env.uninstallRoots + Self.vendorFolders(in: env.uninstallRoots), commandFolders: [])
             guard let hit = installed.apps.first(where: { $0.names.map(AppLeftovers.squash).contains(wanted) }) else {
                 return Self.refusal("No app called \(raw) in the Applications folders.", headline: "Couldn't find \(raw)")
             }
-            url = URL(fileURLWithPath: hit.path)
+            path = hit.path
         }
+        func notAllowed(_ refusal: UninstallRefusal) -> Outcome {
+            // Where a link or an alias leads isn't head office's business: it could be anywhere.
+            let why: UninstallRefusal = switch refusal {
+            case .link: .link(nil)
+            case .alias: .alias(nil)
+            default: refusal
+            }
+            let name = (path as NSString).lastPathComponent
+            return Self.success(["app": .string(name), "would_uninstall": false, "why_not": .string(why.reason),
+                                 "headline": .string("Looked at uninstalling \((name as NSString).deletingPathExtension) · not allowed")])
+        }
+        // Anywhere but an Applications folder is turned down by its spelling, before anything looks:
+        // the answer must be the same whether it's there or not. Nor through a folder that's a link.
+        guard apps.isPlaceForApps(path) else { return notAllowed(path.hasPrefix("/System/") ? .apple : .notInApplications) }
+        let parent = (path as NSString).deletingLastPathComponent
+        guard let real = ProjectFinder.canonicalPath(parent), PathPolicy.samePath(real, parent) else { return notAllowed(.notInApplications) }
         let info: AppBundleInfo
-        switch apps.check(url) {
-        case .failure(let refusal):
-            return Self.success(["app": .string(url.lastPathComponent), "would_uninstall": false,
-                                 "why_not": .string(refusal.reason),
-                                 "headline": .string("Looked at uninstalling \(url.deletingPathExtension().lastPathComponent) · not allowed")])
+        switch apps.check(URL(fileURLWithPath: path)) {
+        case .failure(let refusal): return notAllowed(refusal)
         case .success(let read): info = read
         }
         let planner = UninstallPlanner(policy: env.policy, appFolders: env.uninstallRoots + Self.vendorFolders(in: env.uninstallRoots),
@@ -747,7 +759,7 @@ public struct MCPTools: Sendable {
         for i in checked.indices where checked[i].rejection == nil {
             let m = BulkSizer.measure(atPath: checked[i].resolved, policy: policy, threads: 4,
                                       cancel: deadline.flag)
-            if m.privatePlaces > 0 { checked[i].rejection = HoldReason.holdsPrivate.explanation } else { sizes[checked[i].resolved] = m }
+            if let hold = m.hold { checked[i].rejection = hold.explanation } else { sizes[checked[i].resolved] = m }
         }
         var acceptedBytes: Int64 = 0, acceptedCount = 0
         let items: [JSONValue] = checked.map { item in

@@ -47,9 +47,11 @@ import Testing
         if let fixture {
             env["FAKE_FIXTURE"] = try #require(Bundle.module.url(forResource: fixture, withExtension: "ndjson", subdirectory: "Fixtures")).path
         }
-        return ClaudeSession(configuration: .init(
+        var config = ClaudeSession.Configuration(
             systemPrompt: "test", mcpCommand: "/nonexistent/BinMan", workingDirectory: dir.path("work"),
-            cli: ClaudeCLI(executable: script), environment: env))
+            cli: ClaudeCLI(executable: script), environment: env)
+        config.trust = .any
+        return ClaudeSession(configuration: config)
     }
 
     func collect(_ stream: AsyncThrowingStream<ChatEvent, Error>) async -> (events: [ChatEvent], failure: Error?) {
@@ -165,6 +167,26 @@ import Testing
         let result = await collect(try session(mode: "fixture", fixture: "stream-not-signed-in").send("hi"))
         #expect(result.failure as? ChatFailure == .notSignedIn)
         #expect(!result.events.contains { if case .textDelta = $0 { true } else { false } })
+    }
+
+    /// The same fake, as the app would meet it: not Anthropic's, so none of it runs.
+    @Test(.timeLimit(.minutes(1))) func aClaudeThatIsntAnthropicsNeverRuns() async throws {
+        let fake = ["FAKE_DIR": dir.url.path, "FAKE_MODE": "crash"]
+        // Signed by somebody else entirely, with the right name.
+        let other = dir.path("other/claude")
+        try dir.dir("other")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/touch"), to: other)
+        for command in [script, other] {
+            let session = ClaudeSession(configuration: .init(systemPrompt: "t", mcpCommand: "/x", workingDirectory: dir.path("work"),
+                                                             cli: ClaudeCLI(executable: command), environment: fake))
+            let result = await collect(session.send("hi"))
+            #expect(result.failure as? ChatFailure == .notTrusted(command.path))
+            #expect(result.events.isEmpty)
+            #expect(!session.isRunning)
+        }
+        #expect(!dir.exists("args") && !dir.exists("stdin"))
+        #expect(ClaudeCLI(executable: script).version() == nil)
+        #expect(!dir.exists("args"))
     }
 
     @Test(.timeLimit(.minutes(1))) func aMissingExecutableIsAnErrorNotAHang() async throws {

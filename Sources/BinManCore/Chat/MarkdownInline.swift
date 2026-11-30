@@ -22,6 +22,19 @@ public struct InlineRun: Equatable, Sendable {
 
     var sameStyle: (Bool, Bool, Bool, Bool, String?) { (bold, italic, strike, code, link) }
 
+    /// Where a link may lead when it's clicked: the web, or a new email. Anything else (`file:`,
+    /// `smb:`, an app's own scheme) is only ever text: what Claude writes can be steered by file names.
+    public var openableURL: URL? { link.flatMap(Self.openable) }
+
+    public static func openable(_ link: String) -> URL? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case "http", "https": return url.host?.isEmpty == false ? url : nil
+        case "mailto": return url
+        default: return nil
+        }
+    }
+
     /// Inline code that names a place on disk (`~/Library/Caches`, `/Users/…`), for "Show in Finder".
     public var path: String? {
         guard code else { return nil }

@@ -266,6 +266,10 @@ public struct UninstallPlanner: Sendable {
                 leftAlone.append(LeftAlone(path: path, kind: kind, why: PathPolicy.keptReason, shared: false))
                 return
             }
+            if let entry = policy.keep.entry(insideResolved: path) {
+                leftAlone.append(LeftAlone(path: path, kind: kind, why: PathPolicy.holdsKept(entry), shared: false))
+                return
+            }
             if !sameAppElsewhere.isEmpty, confidence == .confident {
                 leftAlone.append(LeftAlone(path: path, kind: kind,
                                            why: "Shared with \(sameAppElsewhere.map(Self.name).joined(separator: ", ")) (another copy of this app).",
@@ -363,12 +367,13 @@ public struct UninstallPlanner: Sendable {
             var offered: [Leftover] = []
             for var item in items {
                 let look = ItemSize.look(URL(fileURLWithPath: item.path), policy: policy)
-                if look.holdsPrivate {
+                if look.hold == .holdsPrivate {
                     leftAlone.append(LeftAlone(path: item.path, kind: item.kind,
                                                why: "There's something private inside, like a Photos library or a keychain. Bin Man leaves it alone.", shared: false))
                     continue
                 }
                 item.bytes = look.bytes
+                item.hold = item.hold ?? look.hold
                 offered.append(item)
             }
             items = offered
@@ -442,7 +447,9 @@ public enum LeftoverPolicy {
         if let why = PathPolicy.holdsSensitive(relative) { return .denied("It holds \(why). Bin Man keeps out.") }
         let normal = policy.mayBin(url)
         if normal.isAllowed { return normal }
+        // The exception below never takes what's kept, or a container with something kept inside.
         if policy.keep.entry(coveringResolved: resolved.path) != nil { return normal }
+        if let entry = policy.keep.entry(insideResolved: resolved.path) { return .denied(PathPolicy.holdsKept(entry)) }
         let parts = relative.split(separator: "/").map { $0.lowercased() }
         guard parts.count == 3, parts[0] == "library" else { return normal }
         let name = parts[2]

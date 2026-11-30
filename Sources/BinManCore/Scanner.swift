@@ -277,15 +277,15 @@ public struct DiskScanner: Sendable {
             }
             let m = BulkSizer.measure(atPath: url.path, policy: policy, threads: threads, cancel: cancel)
             guard m.complete else { return [] }
-            // Something private inside: the whole of it is left alone, and shown as that.
+            // Something private inside, or somewhere he couldn't look: the whole of it is left alone, and shown as that.
             return [ScanItem(url: url, bytes: m.bytes, modified: modified, sourceID: sourceID, project: project, leftover: leftover,
-                             hold: hold ?? (m.privatePlaces > 0 ? .holdsPrivate : nil))]
+                             hold: hold ?? m.hold)]
 
         case .model(let url, let sourceID, let minBytes, let hold):
             let m = BulkSizer.measure(atPath: url.path, policy: policy, threads: 4, cancel: cancel)
             guard m.complete, m.bytes >= minBytes else { return [] }
             return [ScanItem(url: url, bytes: m.bytes, modified: ModelCaches.lastModified(url.path), sourceID: sourceID,
-                             hold: hold ?? (m.privatePlaces > 0 ? .holdsPrivate : nil))]
+                             hold: hold ?? m.hold)]
 
         case .findLarge(let root, let source, let minBytes, let days):
             let cutoff = now().addingTimeInterval(-Double(days) * 86_400)

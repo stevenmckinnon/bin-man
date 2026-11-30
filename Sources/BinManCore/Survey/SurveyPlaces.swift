@@ -181,6 +181,9 @@ public enum SurveyPutOut {
         if let why = SurveyPlace.handsOff(relative) { return .refused(why) }
         if bin?.id == CleanupCategory.movedOutID { return .refused(movedOut) }
         if row.privateInside > 0 || PathPolicy.holdsSensitive(relative) != nil { return .refused(privateInside) }
+        if let kept = policy.keep.entry(insideResolved: row.path) {
+            return .refused("\(kept.name) is inside it, and you asked me to keep that.")
+        }
         // The kerb's own answer, on a copy that's thrown away.
         var copy = kerb
         switch copy.drop(URL(fileURLWithPath: row.path), bytes: row.bytes, bins: bins, policy: policy).outcome {
@@ -190,11 +193,6 @@ public enum SurveyPutOut {
         }
         if row.notLookedInside > 0 { return .refused(notLookedInside) }
         if row.cloudInside > 0 { return .refused(cloudInside) }
-        // The keep list is asked about the thing and its folders; here, about what's inside it too.
-        let prefix = row.path.lowercased() + "/"
-        if let kept = policy.keep.entries.first(where: { $0.path.lowercased().hasPrefix(prefix) }) {
-            return .refused("\(kept.name) is inside it, and you asked me to keep that.")
-        }
         return .allowed
     }
 

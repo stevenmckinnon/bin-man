@@ -2,6 +2,15 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.14.3 (not released)
+
+- Fixed: **a folder holding something on the keep list could be put out and collected**, by a tick, a drop, a chat card or an uninstall, because only the thing itself and the folders above it were checked. Now the whole folder is refused; one that's already out comes off the kerb when something in it is kept. Emptying the Trash uses the keep list too.
+- Fixed: a folder with a part Bin Man couldn't look in (no permission, another disk, kept in the cloud) counted as having nothing private inside. Now it's left alone, with a line saying so, and looked at again right before it's collected or deleted from the Trash.
+- Fixed: head office's uninstall preview would say whether any path exists, and where a link or alias leads, private places included. It only answers about apps in the Applications folders now, and never says where a link leads.
+- Fixed: links on chat cards and in chat tables weren't limited to web and email addresses. Anything else is plain text now.
+- Changed: released copies refuse every developer flag except `--mcp`, so another program can't start Bin Man with them and use the folder access he's been given. Development builds still take them; `--home` no longer accepts `~/Library` or anywhere private.
+- Changed: **head office only starts a `claude` signed by Anthropic**, checked on the process itself before any of it runs, and passes it a short list of environment variables and the system's own PATH. A `claude` that isn't (some npm installs) is turned down, and the chat says so. Amazon Bedrock and Google Vertex settings from the environment are no longer passed on.
+
 ## 0.14.2 (2026-11-30)
 
 - New: **Select all**, a checkbox at the top of every bin's list that stays put while the list scrolls: ticked, unticked, or a dash when some are ticked ("Select all · 5 of 22 selected · 900 MB"). It replaces "Put all out" and covers exactly the same things, including anything past the end of a long list, and says how many those are. Sections, projects and removed apps have their own in place of the text link. In Moved out it's "Select all crumbs": an app's data is still ticked one thing at a time. The Trash has none.

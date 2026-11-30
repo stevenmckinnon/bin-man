@@ -143,10 +143,7 @@ public enum MovedOutRules {
         guard let relative = policy.relativeToHome(resolved.path) else { return .denied("It's outside your home folder.") }
         guard let found = locate(relative: relative) else { return .denied("It isn't something a removed app left.") }
         // Something inside it was kept: taking the whole would take that too.
-        let inside = resolved.path.lowercased() + "/"
-        if policy.keep.entries.contains(where: { $0.path.lowercased().hasPrefix(inside) }) {
-            return .denied("It holds something you asked Bin Man to keep.")
-        }
+        if let entry = policy.keep.entry(insideResolved: resolved.path) { return .denied(PathPolicy.holdsKept(entry)) }
         return LeftoverPolicy.mayBin(url, owners: found.place == .containers ? [found.id] : [], policy: policy)
     }
 

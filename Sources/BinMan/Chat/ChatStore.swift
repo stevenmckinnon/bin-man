@@ -135,6 +135,8 @@ final class ChatStore {
     private(set) var isRunning = false
     /// Whether a `claude` command was found (checked at launch, on every send and on "Check again").
     private(set) var isAvailable: Bool
+    /// A `claude` that's there but isn't Anthropic's, when that's all there is.
+    private(set) var turnedDownCLI: String?
     /// The last finished turn's usage, for a quiet footer or a debug line.
     private(set) var lastUsage: ChatUsage?
     /// The chat pane is showing. Remembered between launches.
@@ -173,7 +175,9 @@ final class ChatStore {
             self.transport = transport
             isAvailable = true
         } else {
-            isAvailable = live && ClaudeCLI.locate() != nil
+            let look = live ? ClaudeCLI.look() : (found: nil, turnedDown: nil)
+            isAvailable = look.found != nil
+            turnedDownCLI = look.turnedDown
             self.transport = live ? HeadOfficeLauncher.mcpExecutable().map { HeadOfficeTransport.live(mcpCommand: $0) } : nil
         }
     }
@@ -239,7 +243,9 @@ final class ChatStore {
     /// "Check again" on the not-set-up panel, and before every run.
     func checkAvailability() {
         guard persist else { return }
-        isAvailable = ClaudeCLI.locate() != nil
+        let look = ClaudeCLI.look()
+        isAvailable = look.found != nil
+        turnedDownCLI = look.turnedDown
     }
 
     /// For app quit: nothing of ours outlives the app.

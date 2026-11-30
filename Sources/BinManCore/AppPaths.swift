@@ -26,6 +26,7 @@ public enum AppPaths {
         case homeWithoutDataDirectory
         case homeNotInsideRealHome(String)
         case homeMissing(String)
+        case homePrivate(String)
         case couldNotCreate(String)
 
         public var description: String {
@@ -34,6 +35,7 @@ public enum AppPaths {
             case .realDataDirectory: "--data-dir can't be Bin Man's real data folder; it exists to keep tests away from it."
             case .homeWithoutDataDirectory: "--home needs --data-dir too, so the real kerb is never checked against a pretend home."
             case .homeNotInsideRealHome(let p): "--home must be a folder inside your real home (got \(p))."
+            case .homePrivate(let p): "--home can't be in ~/Library or anywhere private, or hold somewhere private (got \(p))."
             case .homeMissing(let p): "--home folder doesn't exist: \(p)"
             case .couldNotCreate(let p): "Couldn't create the data folder \(p)."
             }
@@ -158,9 +160,20 @@ public enum AppPaths {
             guard let resolved = PathPolicy.realPath(h) else { throw IsolationError.homeMissing(h) }
             let realHomePath = PathPolicy.realPath(realHome.path) ?? realHome.path
             guard resolved.hasPrefix(realHomePath + "/") else { throw IsolationError.homeNotInsideRealHome(resolved) }
+            guard mayStandIn(resolved, realHome: realHomePath) else { throw IsolationError.homePrivate(resolved) }
             homeURL = URL(fileURLWithPath: resolved, isDirectory: true)
         }
         return Isolation(dataDirectory: URL(fileURLWithPath: resolvedData, isDirectory: true), home: homeURL)
+    }
+
+    /// `PathPolicy`'s private places are paths below home, so a stand-in home that is, is inside or
+    /// holds one of the real home's would move them out of its sight. Both paths resolved.
+    static func mayStandIn(_ path: String, realHome: String) -> Bool {
+        let real = PathPolicy(home: URL(fileURLWithPath: realHome), moveFacts: AlwaysMovable())
+        guard let relative = real.relativeToHome(path), !relative.isEmpty else { return false }
+        let lower = relative.lowercased()
+        return lower != "library" && !lower.hasPrefix("library/")
+            && real.sensitiveReason(relative) == nil && PathPolicy.holdsSensitive(relative) == nil
     }
 
     /// Points everything at `isolation`. Must come before anything reads a path.

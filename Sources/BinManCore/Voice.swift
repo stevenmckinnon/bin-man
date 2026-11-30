@@ -1279,6 +1279,8 @@ public enum Voice {
         switch failure {
         case .notInstalled:
             return "I can't raise head office: Claude Code isn't installed. Install it, run `claude` once in Terminal to sign in, then ask me again."
+        case .notTrusted:
+            return "There's a `claude` here, but it isn't signed by Anthropic, so I won't start it. Install Claude Code from claude.com/claude-code, then ask me again."
         case .notSignedIn:
             return say(["Head office doesn't know who I am. Run `claude` in Terminal and sign in, then ask me again.",
                         "Depot won't let me in without a pass. Run `claude` in Terminal to sign in, then ask again."])

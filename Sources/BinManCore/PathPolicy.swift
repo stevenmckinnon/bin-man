@@ -192,7 +192,7 @@ public struct PathPolicy: Sendable {
     }
 
     /// May this be proposed for the bin, or binned? Everything `mayList` demands, it mustn't be on
-    /// the keep list, and it must be something specific: not home, not a top-level folder in home,
+    /// the keep list or hold anything that is, and it must be something specific: not home, not a top-level folder in home,
     /// not a whole folder of ~/Library.
     ///
     /// (Kept things can still be listed: keeping ~/Downloads/Taxes shouldn't make all of Downloads
@@ -222,6 +222,8 @@ public struct PathPolicy: Sendable {
         default:
             break
         }
+        // Taking a folder takes what's kept in it.
+        if let entry = keep.entry(insideResolved: resolved.path) { return .denied(Self.holdsKept(entry)) }
         let lower = parts.map { $0.lowercased() }
         if let why = ModelCaches.refusal(parts: lower) { return .denied(why) }
         // Group containers are shared app data (password managers, chat apps); none of it is rubbish to us.
@@ -244,6 +246,7 @@ public struct PathPolicy: Sendable {
     }
 
     static let keptReason = "You asked Bin Man to keep this."
+    static func holdsKept(_ entry: KeepList.Entry) -> String { "It holds \(entry.name), which you asked Bin Man to keep." }
 
     /// The keep-list entry covering this path, if any. Resolves the path.
     public func keptEntry(for url: URL) -> KeepList.Entry? {

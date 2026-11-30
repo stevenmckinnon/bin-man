@@ -558,6 +558,14 @@ else
     [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || fail "$(basename "$image") isn't universal ($archs)"
   done
   [[ "$(otool -L "$APP/Contents/MacOS/BinMan")" != *Sparkle* ]] || fail "the app binary links Sparkle (it must only load it at run time)"
+  # It takes no developer flags, whatever else it's given, and still answers as head office's tool server.
+  for flags in "--data-dir $WORK/never" "--mcp --data-dir $WORK/never" "--login-item-status" "--render-icon $WORK/never.png"; do
+    rc=0; out="$("$APP/Contents/MacOS/BinMan" $flags 2>&1 < /dev/null)" || rc=$?
+    [[ $rc == 64 && "$out" == *"isn't available in a released copy"* ]] || fail "the release build accepts developer flags ($flags)"
+  done
+  [[ ! -e "$WORK/never" && ! -e "$WORK/never.png" ]] || fail "a refused flag left something behind"
+  out="$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$APP/Contents/MacOS/BinMan" --mcp 2>/dev/null)" || true
+  [[ "$out" == *'"serverInfo"'* ]] || fail "the release build doesn't answer --mcp"
   if strings -a "$APP/Contents/MacOS/BinMan" "$APP/Contents/Frameworks/libBinManUpdates.dylib" | grep -F -e "$HOME/" -e "$PWD" >/dev/null; then
     fail "the binaries contain paths from this Mac ($HOME)"
   fi

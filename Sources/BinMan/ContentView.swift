@@ -422,6 +422,7 @@ private struct HeldLine: View {
         let system = held.filter { $0.hold == .system }
         let guarded = held.filter { $0.hold == .needsFullDiskAccess }
         let privates = held.filter { $0.hold == .holdsPrivate }
+        let unsure = held.filter { $0.hold == .cantTell }
         VStack(alignment: .leading, spacing: 4) {
             if !system.isEmpty {
                 HStack(spacing: 6) {
@@ -454,6 +455,17 @@ private struct HeldLine: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("held-private")
+            }
+            if !unsure.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock").foregroundStyle(.secondary)
+                    Text("Bin Man couldn't look in all of \(unsure.count == 1 ? "1 thing here, so it's" : "\(unsure.count) things here, so they're") left alone.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(unsure.map(\.url)) }
+                        .buttonStyle(.link)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("held-unsure")
             }
         }
         .font(.caption)

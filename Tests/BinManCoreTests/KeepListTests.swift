@@ -57,6 +57,72 @@ import Testing
         #expect(policy.mayList(home.path("Library/Caches/Kept")).isAllowed)
     }
 
+    @Test func aFolderHoldingSomethingKeptCantGo() throws {
+        try home.file("Documents/Proj/thesis/ch1.txt")
+        try home.file("Documents/Proj-old/x")
+        var keep = KeepList()
+        keep.add(home.path("Documents/Proj/thesis"))
+        let policy = PathPolicy(home: home.url, keep: keep)
+        #expect(policy.mayBin(home.path("Documents/Proj")).reason?.contains("holds thesis") == true)
+        #expect(policy.mayBin(home.path("documents/PROJ")).reason != nil)
+        #expect(policy.mayBin(home.path("Documents/Proj-old")).isAllowed)
+        #expect(policy.mayList(home.path("Documents/Proj")).isAllowed)
+        // No longer kept: it can go again.
+        let removed = keep.remove(path: home.path("Documents/Proj/thesis").path)
+        #expect(removed)
+        #expect(PathPolicy(home: home.url, keep: keep).mayBin(home.path("Documents/Proj")).isAllowed)
+        // And a list as loaded from disk says the same as one added to.
+        let loaded = KeepList(entries: [.init(path: home.path("Documents/Proj/thesis").path, added: wholeSecond)])
+        #expect(!PathPolicy(home: home.url, keep: loaded).mayBin(home.path("Documents/Proj")).isAllowed)
+        #expect(loaded.entry(insideResolved: home.path("Documents/Proj/thesis").path) == nil)
+    }
+
+    @Test func noRouteTakesAFolderHoldingSomethingKept() throws {
+        try home.file("Documents/Proj/thesis/ch1.txt")
+        try home.file("Library/Containers/com.acme.App/Data/notes.txt")
+        try home.file(".Trash/Old/kept.txt")
+        let open = PathPolicy(home: home.url, moveFacts: AlwaysMovable())
+        var keep = KeepList()
+        for path in ["Documents/Proj/thesis", "Library/Containers/com.acme.App/Data/notes.txt", ".Trash/Old/kept.txt"] { keep.add(home.path(path)) }
+        let keeping = PathPolicy(home: home.url, keep: keep, moveFacts: AlwaysMovable())
+        let bins = CleanupCategory.kerbBins(home: home.url)
+        let proj = home.path("Documents/Proj")
+
+        // Dragged on, or on head office's card.
+        for origin in [KerbItem.Origin.dropped, .proposal(title: "Tidy")] {
+            var kerb = KerbStore(items: [])
+            #expect(kerb.drop(proj, bytes: 1, bins: bins, policy: keeping, origin: origin).outcome != .added)
+            #expect(kerb.isEmpty)
+        }
+        // Already out when something in it was kept: off the kerb, and not collected either.
+        var kerb = KerbStore(items: [])
+        #expect(kerb.drop(proj, bytes: 1, bins: bins, policy: open).outcome == .added)
+        let item = kerb.items[0]
+        let trasher = NeverTrasher()
+        let itsBin = bins.first { $0.id == item.binID }
+        let bin = try #require(itsBin)
+        let target = Collector.Target(item: ScanItem(url: item.url, bytes: 1, modified: nil, sourceID: item.sourceID), bin: bin)
+        #expect(Collector(policy: keeping, trasher: trasher).moveToTrash([target]).allSatisfy { !$0.outcome.succeeded })
+        #expect(trasher.calls == 0)
+        #expect(kerb.validate(bins: bins, policy: keeping).count == 1)
+        // A sandboxed app's container, when it's uninstalled.
+        let container = home.path("Library/Containers/com.acme.App")
+        #expect(LeftoverPolicy.mayBin(container, owners: ["com.acme.App"], policy: open).isAllowed)
+        #expect(!LeftoverPolicy.mayBin(container, owners: ["com.acme.App"], policy: keeping).isAllowed)
+        // Emptying the Trash.
+        let trashBin = CleanupCategory.catalog(home: home.url).first { $0.isTrash }
+        let trash = try #require(trashBin)
+        let old = Collector.Target(item: ScanItem(url: home.path(".Trash/Old"), bytes: 1, modified: nil, sourceID: trash.sources[0].id), bin: trash)
+        #expect(Collector(policy: keeping, trasher: trasher, remover: trasher).deleteFromTrash([old]).allSatisfy { !$0.outcome.succeeded })
+        #expect(trasher.calls == 0)
+    }
+
+    private final class NeverTrasher: Trasher, PermanentRemover, @unchecked Sendable {
+        var calls = 0
+        func trash(_ url: URL) throws -> URL? { calls += 1; return nil }
+        func remove(_ url: URL) throws { calls += 1 }
+    }
+
     @Test func persistsAndReloads() throws {
         let dir = try TempDir()
         var store = KeepListStore(directory: dir.url)
@@ -108,6 +174,11 @@ import Testing
         let entry = try #require(added)
         #expect(result.leavingOut(keep).items.map(\.name) == ["Kept2"])
         #expect(result.leavingOut(KeepList()).items.count == 3)
+        var inner = KeepList()
+        inner.add(home.path("Library/Caches/Kept/x"))
+        #expect(result.leavingOut(inner).items.map(\.name) == ["Kept2"])
+        #expect(inner.entries[0].touches(home.path("Library/Caches/Kept")))
+        #expect(!inner.entries[0].touches(home.path("Library/Caches/Kept2")))
         #expect(entry.covers(home.path("Library/Caches/Kept/x")))
         #expect(!entry.covers(home.path("Library/Caches/Kept2")))
     }

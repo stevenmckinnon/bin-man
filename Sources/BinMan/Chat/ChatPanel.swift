@@ -195,6 +195,13 @@ struct NotAvailableView: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let path = chat.turnedDownCLI {
+                    Label("There's a claude command at \((path as NSString).abbreviatingWithTildeInPath), but it isn't signed by Anthropic, so Bin Man won't start it. Claude Code from npm may not be; the installer below is.",
+                          systemImage: "exclamationmark.shield")
+                        .font(ChatTheme.Typo.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("claude-not-signed")
+                }
                 VStack(alignment: .leading, spacing: ChatTheme.Space.l) {
                     step(1, "Install Claude Code. In Terminal:", command: Self.installCommand)
                     step(2, "Run it once and sign in with your Claude account:", command: "claude")
@@ -207,7 +214,7 @@ struct NotAvailableView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     if checked, !chat.isAvailable {
-                        Text("Still can't find it.")
+                        Text(chat.turnedDownCLI == nil ? "Still can't find it." : "Still not one I can start.")
                             .font(ChatTheme.Typo.meta)
                             .foregroundStyle(.secondary)
                     }

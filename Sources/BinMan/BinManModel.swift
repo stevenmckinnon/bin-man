@@ -686,8 +686,8 @@ final class BinManModel {
         }.value
         var added = 0
         for (url, look) in sized {
-            if look.holdsPrivate {
-                refusals.append((url.lastPathComponent, HoldReason.holdsPrivate.explanation))
+            if let hold = look.hold {
+                refusals.append((url.lastPathComponent, hold.explanation))
                 continue
             }
             switch kerb.drop(url, bytes: look.bytes) {
@@ -787,7 +787,9 @@ final class BinManModel {
         isEmptyingTrash = true
         speech = Voice.emptyingSkip
         let targets = trash.items.map { Collector.Target(item: $0, bin: trash.category) }
-        let reports = await Task.detached(priority: .userInitiated) { Collector().deleteFromTrash(targets) }.value
+        // With the keep list: nothing kept, nor a folder holding it, is deleted for good.
+        let policy = kerb.policy
+        let reports = await Task.detached(priority: .userInitiated) { Collector(policy: policy).deleteFromTrash(targets) }.value
         isEmptyingTrash = false
         let freed = reports.filter(\.outcome.succeeded).reduce(0) { $0 + $1.item.bytes }
         let failures = reports.filter { !$0.outcome.succeeded }.count
@@ -822,9 +824,9 @@ final class BinManModel {
         guard let entry = kerb.keep(item.url) else { return }
         lastKeptItems = []
         for index in results.indices {
-            let kept = results[index].items.filter { entry.covers($0.url) }
+            let kept = results[index].items.filter { entry.touches($0.url) }
             guard !kept.isEmpty else { continue }
-            let rest = results[index].items.filter { !entry.covers($0.url) }
+            let rest = results[index].items.filter { !entry.touches($0.url) }
             lastKeptItems += kept.map { (results[index].id, $0) }
             results[index].items = rest
         }
@@ -846,7 +848,7 @@ final class BinManModel {
         guard let entry = kerb.keep(url) else { return }
         kerb.forgetUndo()
         for index in results.indices {
-            results[index].items.removeAll { entry.covers($0.url) }
+            results[index].items.removeAll { entry.touches($0.url) }
         }
         scheduleSave()
     }
@@ -858,7 +860,7 @@ final class BinManModel {
         guard let entry = kerb.keep(url) else { return }
         kerb.forgetUndo()
         for index in results.indices {
-            results[index].items.removeAll { entry.covers($0.url) }
+            results[index].items.removeAll { entry.touches($0.url) }
         }
         speech = Voice.kept(url.lastPathComponent)
         scheduleSave()
@@ -870,7 +872,7 @@ final class BinManModel {
         touch()
         let url = URL(fileURLWithPath: path)
         guard let entry = kerb.keep(url) else { return }
-        for index in results.indices { results[index].items.removeAll { entry.covers($0.url) } }
+        for index in results.indices { results[index].items.removeAll { entry.touches($0.url) } }
         speech = Voice.Projects.keptProject(url.lastPathComponent)
         scheduleSave()
     }
@@ -882,8 +884,8 @@ final class BinManModel {
         let entries = group.all.compactMap { kerb.keep($0.url) }
         kerb.forgetUndo()
         for index in results.indices {
-            results[index].items.removeAll { item in entries.contains { $0.covers(item.url) } }
-            results[index].held.removeAll { item in entries.contains { $0.covers(item.url) } }
+            results[index].items.removeAll { item in entries.contains { $0.touches(item.url) } }
+            results[index].held.removeAll { item in entries.contains { $0.touches(item.url) } }
         }
         speech = Voice.MovedOut.kept(group.name)
         scheduleSave()
