@@ -86,7 +86,7 @@ public struct KeepList: Sendable, Equatable {
             if keys.contains(String(candidate)) {
                 return entries.first { $0.path.lowercased() == candidate }
             }
-            guard let slash = candidate.lastIndex(of: "/"), slash != candidate.startIndex else { break }
+            guard let slash = candidate.utf8.lastIndex(of: UInt8(ascii: "/")), slash != candidate.startIndex else { break }
             candidate = candidate[..<slash]
         }
         return nil
@@ -96,7 +96,7 @@ public struct KeepList: Sendable, Equatable {
     public func entry(insideResolved path: String) -> Entry? {
         let lower = path.lowercased()
         guard above.contains(lower) else { return nil }
-        return entries.first { $0.path.lowercased().hasPrefix(lower + "/") }
+        return entries.first { PathText.isInside($0.path.lowercased(), lower) }
     }
 
     /// The entry that rules out taking this already-resolved path: it, a folder above it, or
@@ -115,12 +115,12 @@ extension KeepList.Entry {
     /// Is this path the entry or inside it? Compares as given: pass a resolved path (scan results are).
     public func covers(_ url: URL) -> Bool {
         let candidate = url.path.lowercased(), mine = path.lowercased()
-        return candidate == mine || candidate.hasPrefix(mine.hasSuffix("/") ? mine : mine + "/")
+        return candidate == mine || PathText.isInside(candidate, mine)
     }
 
     /// Is this path the entry, inside it, or a folder holding it? Any of those can't go.
     public func touches(_ url: URL) -> Bool {
-        covers(url) || path.lowercased().hasPrefix(url.path.lowercased() + "/")
+        covers(url) || PathText.isInside(path.lowercased(), url.path.lowercased())
     }
 }
 

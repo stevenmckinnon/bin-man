@@ -548,7 +548,7 @@ extension UninstallPlan {
         #expect(kerb.validate(bins: bins, policy: mac.policy, apps: mac.appPolicy()).isEmpty)
         // Without the app permission, an app on the kerb can't even stay there.
         var copy = kerb
-        #expect(copy.validate(bins: bins, policy: mac.policy).count == 1)
+        #expect(copy.validate(bins: bins, policy: mac.policy).count == 4) // nor what goes with it
 
         var history = HaulHistory(directory: nil)
         let summary = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
@@ -600,7 +600,31 @@ extension UninstallPlan {
         #expect(FileManager.default.fileExists(atPath: plan.app.path))
         // And validation takes it off with that reason.
         let drops = kerb.validate(bins: bins, policy: mac.policy, apps: mac.appPolicy())
-        #expect(drops.map(\.reason) == [.refused(UninstallRefusal.changed.reason)])
+        #expect(drops.first?.reason == .refused(UninstallRefusal.changed.reason))
+        // What went with it comes off too: the app's still installed.
+        #expect(drops.count == 4 && kerb.isEmpty)
+        #expect(mac.home.exists("Library/Caches/com.figma.Desktop"))
+    }
+
+    @Test func leftoversDontGoWithoutTheirApp() throws {
+        // Kept since: all of it comes off.
+        let plan = try setUp()
+        var kept = KerbStore(directory: nil)
+        _ = putOut(plan, kerb: &kept)
+        var keep = KeepList()
+        keep.add(plan.app.url)
+        let drops = kept.validate(bins: bins, policy: mac.policy, apps: mac.appPolicy(keep: keep))
+        #expect(drops.first?.reason == .kept && kept.isEmpty)
+        // Taken back in on its own: they wait while it's there, and go once it isn't.
+        var kerb = KerbStore(directory: nil)
+        _ = putOut(plan, kerb: &kerb)
+        kerb.remove(path: plan.app.path)
+        var history = HaulHistory(directory: nil)
+        let first = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(first.collected.isEmpty && first.failed.count == 3 && kerb.count == 3)
+        #expect(first.failed.allSatisfy { $0.problem.code == .waiting })
+        try FileManager.default.removeItem(atPath: plan.app.path)
+        #expect(lorry().collect(kerb: &kerb, history: &history, trigger: .manual).collected.count == 3)
     }
 
     @Test func anAppRemovedBehindOurBackDropsOff() throws {

@@ -731,7 +731,7 @@ public struct MCPTools: Sendable {
                     item.rejection = why
                 case .allowed(let url):
                     item.resolved = url.path
-                    if url.path == trash || url.path.hasPrefix(trash + "/") {
+                    if url.path == trash || PathText.isInside(url.path, trash) {
                         item.rejection = "It's already in the Trash. Emptying the Trash is the user's own job."
                     } else if let hold = policy.hold(url) {
                         item.rejection = hold.explanation
@@ -746,7 +746,7 @@ public struct MCPTools: Sendable {
         var seen = Set<String>()
         for i in checked.indices where checked[i].rejection == nil {
             let path = checked[i].resolved
-            if let parent = acceptedPaths.first(where: { path.lowercased().hasPrefix($0.lowercased() + "/") }) {
+            if let parent = acceptedPaths.first(where: { PathText.isInside(path.lowercased(), $0.lowercased()) }) {
                 checked[i].rejection = "Already covered by \(format.display(parent)) on this card."
             } else if !seen.insert(path.lowercased()).inserted {
                 checked[i].rejection = "Listed twice."

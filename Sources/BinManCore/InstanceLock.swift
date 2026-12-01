@@ -34,8 +34,15 @@ public final class InstanceLock: @unchecked Sendable {
             return .unavailable(error.localizedDescription)
         }
         let url = directory.appendingPathComponent(fileName)
-        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o644)
         guard fd >= 0 else { return .unavailable(String(cString: strerror(errno))) }
+        // It's about to be emptied and written: only ever our own plain file, never what a link
+        // (either kind) left in its place leads to.
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1, st.st_uid == getuid() else {
+            close(fd)
+            return .unavailable("\(fileName) isn't Bin Man's own file")
+        }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             let failure = errno
             let pid = readPID(fd)

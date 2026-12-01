@@ -45,7 +45,7 @@ public final class DiskSurvey: @unchecked Sendable {
         let options = options ?? .weighIn(for: policy)
         self.options = options
         guarded = options.guarded
-        privatePlaces = PrivatePlaces.shared
+        privatePlaces = policy.privatePlaces
         rootRelative = (policy.relativeToHome(resolved) ?? "").lowercased()
         tree = Tree(floor: options.floor)
     }
@@ -726,14 +726,15 @@ struct PrivatePlaces {
     private let exact: [String: String]
     private let above: Set<String>
 
-    init() {
+    /// `also`: below home, lowercased.
+    init(also: [(path: String, why: String)] = []) {
         var exact: [String: String] = [:]
         var above: Set<String> = [""]
-        for entry in PathPolicy.sensitive {
+        for entry in PathPolicy.sensitive + also {
             let path = entry.path.lowercased()
             if exact[path] == nil { exact[path] = entry.why }
             var parent = path
-            while let slash = parent.lastIndex(of: "/") {
+            while let slash = parent.utf8.lastIndex(of: UInt8(ascii: "/")) {
                 parent = String(parent[..<slash])
                 above.insert(parent)
             }

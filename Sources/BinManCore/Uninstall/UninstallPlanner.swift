@@ -258,7 +258,7 @@ public struct UninstallPlanner: Sendable {
                 leftAlone.append(LeftAlone(path: path, kind: kind, why: "That's \(why). Bin Man leaves it alone.", shared: false))
                 return
             }
-            if let why = PathPolicy.holdsSensitive(relative) {
+            if let why = policy.holdsPrivate(relative) {
                 leftAlone.append(LeftAlone(path: path, kind: kind, why: "It holds \(why). Bin Man leaves it alone.", shared: false))
                 return
             }
@@ -444,13 +444,13 @@ public enum LeftoverPolicy {
         let listing = policy.mayList(url)
         guard case .allowed(let resolved) = listing else { return listing }
         guard let relative = policy.relativeToHome(resolved.path) else { return .denied("It's outside your home folder.") }
-        if let why = PathPolicy.holdsSensitive(relative) { return .denied("It holds \(why). Bin Man keeps out.") }
+        if let why = policy.holdsPrivate(relative) { return .denied("It holds \(why). Bin Man keeps out.") }
         let normal = policy.mayBin(url)
         if normal.isAllowed { return normal }
         // The exception below never takes what's kept, or a container with something kept inside.
         if policy.keep.entry(coveringResolved: resolved.path) != nil { return normal }
         if let entry = policy.keep.entry(insideResolved: resolved.path) { return .denied(PathPolicy.holdsKept(entry)) }
-        let parts = relative.split(separator: "/").map { $0.lowercased() }
+        let parts = PathText.parts(relative).map { $0.lowercased() }
         guard parts.count == 3, parts[0] == "library" else { return normal }
         let name = parts[2]
         let lowerOwners = owners.map { $0.lowercased() }

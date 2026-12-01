@@ -117,6 +117,29 @@ import Testing
         #expect(trasher.calls == 0)
     }
 
+    @Test func namesThatStartOddlyAreStillInsideTheirFolder() throws {
+        for odd in ["\u{301}x", "\u{200D}x", "\u{FE0F}x", "\u{20E3}"] {
+            let kept = try home.file("Documents/Kept/\(odd)/deep.txt"), below = try home.file("Documents/Proj/\(odd)")
+            var keep = KeepList()
+            keep.add(home.path("Documents/Kept"))
+            keep.add(below)
+            let policy = PathPolicy(home: home.url, keep: keep, moveFacts: AlwaysMovable())
+            let inside = PathPolicy.realPath(kept.path) ?? kept.path
+            #expect(keep.entry(coveringResolved: inside) != nil)
+            #expect(keep.entry(coveringResolved: (inside as NSString).deletingLastPathComponent) != nil)
+            #expect(!policy.mayBin(kept).isAllowed && !policy.mayBin(kept.deletingLastPathComponent()).isAllowed)
+            #expect(!policy.mayBin(home.path("Documents/Proj")).isAllowed)
+            #expect(keep.entries[0].covers(kept) && keep.entries[1].touches(home.path("Documents/Proj")))
+            #expect(KerbStore.isInsideApp("/Applications/A.app/\(odd)"))
+            #expect(!policy.mayList(try home.file(".ssh/\(odd)")).isAllowed)
+            #expect(!policy.mayList(try home.file("Pictures/F.photoslibrary/\(odd)")).isAllowed)
+        }
+        #expect(PathText.ancestors(of: "/a/b/c") == ["/a/b", "/a"] && PathText.ancestors(of: "/a") == [] && PathText.ancestors(of: "a") == [])
+        #expect(PathText.parts("/a//b/") == ["a", "b"])
+        #expect(PathText.isInside("/a/b", "/a") && PathText.isInside("/a/b", "/a/") && !PathText.isInside("/a", "/a") && !PathText.isInside("/ab", "/a"))
+        #expect(PathText.isInside("/caf\u{E9}/x", "/cafe\u{301}") && !PathText.isInside("/a", "/a/b"))
+    }
+
     private final class NeverTrasher: Trasher, PermanentRemover, @unchecked Sendable {
         var calls = 0
         func trash(_ url: URL) throws -> URL? { calls += 1; return nil }

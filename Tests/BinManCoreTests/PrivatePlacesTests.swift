@@ -93,7 +93,7 @@ import Testing
     // MARK: Adding up
 
     @Test func sizingAParentLeavesPrivatePlacesOutAndSaysHowMany() throws {
-        for (folder, privates) in [("Documents/Holiday", 2), ("Library/Application Support/Google", 1), ("Documents", 6)] {
+        for (folder, privates) in [("Documents/Holiday", 2), ("Library/Application Support/Google", PathPolicy.sensitive.filter { $0.path.hasPrefix("Library/Application Support/Google/") }.count), ("Documents", 6)] {
             let opened = opensNothingPrivate(folder) {
                 let m = BulkSizer.measure(atPath: home.path(folder).path, policy: policy, cancel: CancellationFlag())
                 #expect(m.privatePlaces == privates, "\(folder)")
@@ -336,6 +336,41 @@ import Testing
         chmod(home.path("Library/Caches/com.example.shut/inner").path, 0o755)
         try FileManager.default.removeItem(at: home.path("Library/Caches/com.example.shut/inner/Family.photoslibrary"))
         #expect(BulkSizer.hold(inside: home.path("Library/Caches/com.example.shut").path, policy: policy) == nil)
+    }
+
+    @Test func aPrivatePlaceThatsALinkIsPrivateWhereItLeads() throws {
+        let home = try TempDir()
+        try home.file("dotfiles/ssh/id_ed25519", bytes: 5_000)
+        try home.file("dotfiles/vimrc", bytes: 5_000)
+        try home.file("dotfiles/config/gh/hosts.yml")
+        try home.link(".ssh", to: home.path("dotfiles/ssh"))
+        try home.link(".config", to: home.path("dotfiles/config"))
+        let policy = PathPolicy(home: home.url, moveFacts: AlwaysMovable())
+        for path in [".ssh", ".ssh/id_ed25519", "dotfiles/ssh", "dotfiles/ssh/id_ed25519", "DotFiles/SSH", ".config/gh", "dotfiles/config/gh/hosts.yml"] {
+            #expect(!policy.mayList(home.path(path)).isAllowed && !policy.mayBin(home.path(path)).isAllowed, "\(path)")
+        }
+        #expect(policy.mayList(home.path("dotfiles")).isAllowed && policy.mayBin(home.path("dotfiles/vimrc")).isAllowed)
+        // The folder around them holds them: not binned, not counted, not proposed.
+        #expect(BulkSizer.hold(inside: home.path("dotfiles").path, policy: policy) == .holdsPrivate)
+        let m = BulkSizer.measure(atPath: home.path("dotfiles").path, policy: policy, cancel: CancellationFlag())
+        #expect(m.privatePlaces == 2 && m.files == 1)
+        let tools = MCPTools(environment: ToolEnvironment(home: home.url, supportDirectory: nil, appFolders: []))
+        let listed = tools.call("list_folder", arguments: ["path": "~/dotfiles"])
+        #expect(listed?.result["items"]?.array?.filter { $0["off_limits"] == true }.compactMap { $0["name"]?.string } == ["ssh"])
+        #expect(tools.call("list_folder", arguments: ["path": "~/.ssh"])?.isError == true)
+        // Without links, nothing extra.
+        #expect(PathPolicy(home: try TempDir().url).linkedPrivate.isEmpty)
+    }
+
+    @Test func everyBrowsersProfileIsPrivate() throws {
+        let home = try TempDir()
+        let policy = PathPolicy(home: home.url, moveFacts: AlwaysMovable())
+        for folder in ["Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "zen", "Orion", "TorBrowser-Data", "Dia", "LibreWolf", "Dashlane", "NordPass"] {
+            let file = try home.file("Library/Application Support/\(folder)/Default/IndexedDB/x")
+            #expect(!policy.mayList(file).isAllowed && !policy.mayBin(file.deletingLastPathComponent()).isAllowed, "\(folder)")
+        }
+        // Their caches are as binnable as ever.
+        #expect(policy.mayBin(try home.file("Library/Caches/Chromium/x").deletingLastPathComponent()).isAllowed)
     }
 
     @Test func proposalsTurnThemDown() throws {

@@ -6,6 +6,10 @@ All notable changes to Bin Man. Versions follow `VERSION`. Release builds use th
 
 - Fixed: released copies could still be given a developer flag as the program's own name, which whoever starts a program chooses.
 - Fixed: on macOS 14.4 and later, the kernel now refuses to run a `claude` that isn't Anthropic's. Before, another program running as you could let one run for a moment before Bin Man ended it, and a script using Anthropic's own program could add arguments of its own. Older macOS keeps the earlier check, with the arguments looked at too.
+- Fixed: an uninstall's leftovers could be collected although the app stayed, when it had been updated, replaced, kept or taken back in. Now they stay with it.
+- Fixed: the keep list, and some private places, missed things whose name starts with a combining mark or a joiner.
+- Fixed: a private place that's a link (`~/.ssh` kept with dotfiles) wasn't private where it leads. And more browsers and password managers are on the private list: Chrome's other channels, Chromium, Zen, Orion, Tor, Dia and others.
+- Fixed: the file that stops two copies running could be swapped for a link, and what it led to was emptied.
 - The security notes said more about that check than was true. They don't now.
 
 ## 0.14.3 (2026-12-01)

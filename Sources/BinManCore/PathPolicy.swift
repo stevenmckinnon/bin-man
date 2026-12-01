@@ -27,12 +27,20 @@ public struct PathPolicy: Sendable {
     public var keep: KeepList
     /// Whether this user can actually move things (ownership, flags, macOS's container guard).
     public var moveFacts: any MoveFacts
+    /// Private places that are links to somewhere else in home (`~/.ssh` kept with someone's dotfiles):
+    /// where they lead, below home and lowercased, is as private as they are.
+    let linkedPrivate: [(path: String, why: String)]
+    /// What a walk asks: the fixed places, and those.
+    let privatePlaces: PrivatePlaces
 
     public init(home: URL = AppPaths.home, keep: KeepList = KeepList(), moveFacts: (any MoveFacts)? = nil) {
         let resolved = Self.realPath(home.path) ?? home.standardizedFileURL.path
         self.homePath = resolved
         self.home = URL(fileURLWithPath: resolved, isDirectory: true)
         self.keep = keep
+        let linked = Self.linked(in: resolved)
+        linkedPrivate = linked
+        privatePlaces = linked.isEmpty ? .shared : PrivatePlaces(also: linked)
         self.moveFacts = moveFacts ?? MoveFactsOverride.current ?? SystemMoveFacts()
     }
 
@@ -41,6 +49,26 @@ public struct PathPolicy: Sendable {
     /// system. Every place that offers, puts out or collects asks both.
     public func hold(_ url: URL) -> HoldReason? {
         moveFacts.hold(for: Self.realPath(url.path) ?? url.standardizedFileURL.path)
+    }
+
+    /// Only names are looked at (`lstat`, and `realpath` for what's reached through a link).
+    private static func linked(in home: String) -> [(path: String, why: String)] {
+        var isLink: [String: Bool] = [:]
+        func link(_ path: String) -> Bool {
+            if let known = isLink[path] { return known }
+            var st = stat()
+            let answer = lstat(path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK
+            isLink[path] = answer
+            return answer
+        }
+        var out: [(path: String, why: String)] = []
+        for entry in sensitive {
+            var path = home
+            guard PathText.parts(entry.path).contains(where: { path += "/" + $0; return link(path) }),
+                  let real = realPath(home + "/" + entry.path), PathText.isInside(real, home) else { continue }
+            out.append((String(real.dropFirst(home.count + 1)).lowercased(), entry.why))
+        }
+        return out
     }
 
     // MARK: Rules
@@ -81,7 +109,43 @@ public struct PathPolicy: Sendable {
         ("Library/Application Support/Arc", "a browser profile"),
         ("Library/Application Support/Vivaldi", "a browser profile"),
         ("Library/Application Support/com.operasoftware.Opera", "a browser profile"),
+        ("Library/Application Support/Google/Chrome Beta", "a browser profile"),
+        ("Library/Application Support/Google/Chrome Dev", "a browser profile"),
+        ("Library/Application Support/Google/Chrome Canary", "a browser profile"),
+        ("Library/Application Support/Google/Chrome for Testing", "a browser profile"),
+        ("Library/Application Support/Chromium", "a browser profile"),
+        ("Library/Application Support/Microsoft Edge Beta", "a browser profile"),
+        ("Library/Application Support/Microsoft Edge Dev", "a browser profile"),
+        ("Library/Application Support/Microsoft Edge Canary", "a browser profile"),
+        ("Library/Application Support/com.operasoftware.OperaGX", "a browser profile"),
+        ("Library/Application Support/com.operasoftware.OperaNext", "a browser profile"),
+        ("Library/Application Support/com.operasoftware.OperaDeveloper", "a browser profile"),
+        ("Library/Application Support/Vivaldi Snapshot", "a browser profile"),
+        ("Library/Application Support/Dia", "a browser profile"),
+        ("Library/Application Support/company.thebrowser.Browser", "a browser profile"),
+        ("Library/Application Support/company.thebrowser.dia", "a browser profile"),
+        ("Library/Application Support/Comet", "a browser profile"),
+        ("Library/Application Support/Aside", "a browser profile"),
+        ("Library/Application Support/zen", "a browser profile"),
+        ("Library/Application Support/Orion", "a browser profile"),
+        ("Library/Application Support/Orion RC", "a browser profile"),
+        ("Library/Application Support/TorBrowser-Data", "a browser profile"),
+        ("Library/Application Support/Mullvad Browser", "a browser profile"),
+        ("Library/Application Support/LibreWolf", "a browser profile"),
+        ("Library/Application Support/Waterfox", "a browser profile"),
+        ("Library/Application Support/Floorp", "a browser profile"),
+        ("Library/Application Support/Yandex", "a browser profile"),
+        ("Library/Application Support/SigmaOS", "a browser profile"),
+        ("Library/Application Support/Thorium", "a browser profile"),
+        ("Library/Containers/com.apple.Safari", "Safari's data"),
+        ("Library/Containers/com.duckduckgo.macos.browser", "a browser profile"),
         // Password managers.
+        ("Library/Application Support/Dashlane", "a password manager"),
+        ("Library/Application Support/LastPass", "a password manager"),
+        ("Library/Application Support/Enpass", "a password manager"),
+        ("Library/Application Support/NordPass", "a password manager"),
+        ("Library/Application Support/Proton Pass", "a password manager"),
+        ("Library/Containers/in.sinew.Enpass-Desktop", "a password manager"),
         ("Library/Application Support/1Password", "a password manager"),
         ("Library/Application Support/Bitwarden", "a password manager"),
         ("Library/Application Support/KeePassXC", "a password manager"),
@@ -208,10 +272,10 @@ public struct PathPolicy: Sendable {
         guard let relative = relativeToHome(resolved.path) else { return .denied("It's outside your home folder.") }
         // Taking a folder takes what's in it: `Library/Application Support/Google` holds Chrome's profile.
         // (What's private by its name, like a Photos library, is found when the folder's measured.)
-        if !relative.isEmpty, let why = Self.holdsSensitive(relative), relative.contains("/") {
+        if !relative.isEmpty, let why = holdsPrivate(relative), relative.contains("/") {
             return .denied("It holds \(why). Bin Man keeps out.")
         }
-        let parts = relative.split(separator: "/").map(String.init)
+        let parts = PathText.parts(relative)
         switch parts.count {
         case 0:
             return .denied("That's your whole home folder.")
@@ -265,11 +329,10 @@ public struct PathPolicy: Sendable {
 
     func sensitiveReason(_ relative: String) -> String? {
         let lower = relative.lowercased()
-        for entry in Self.sensitive {
-            let key = entry.path.lowercased()
-            if lower == key || lower.hasPrefix(key + "/") { return entry.why }
-        }
-        for component in lower.split(separator: "/") {
+        // It, or a folder above it, is one of them (asked of every row, so a lookup each).
+        if let why = privatePlaces.why(relative: lower) { return why }
+        for folder in PathText.ancestors(of: lower) { if let why = privatePlaces.why(relative: folder) { return why } }
+        for component in PathText.parts(lower) {
             if let dot = component.lastIndex(of: "."),
                let why = Self.sensitiveExtensions[String(component[component.index(after: dot)...])] {
                 return why
@@ -286,6 +349,14 @@ public struct PathPolicy: Sendable {
         guard !lower.isEmpty else { return "your whole home folder" }
         for entry in sensitive where entry.path.lowercased().hasPrefix(lower + "/") { return entry.why }
         return nil
+    }
+
+    /// The same, and where a private place that's a link leads.
+    func holdsPrivate(_ relative: String) -> String? {
+        let lower = relative.lowercased()
+        guard privatePlaces.couldContain(lower) else { return nil }
+        if let why = Self.holdsSensitive(relative) { return why }
+        return linkedPrivate.first { PathText.isInside($0.path, lower) }?.why
     }
 
     /// Whether two paths name the same place, allowing for case (APFS is usually case-insensitive)
