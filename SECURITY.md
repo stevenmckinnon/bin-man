@@ -32,7 +32,7 @@ Emptying the Trash (in Finder, or the separately confirmed "Empty Trash" on Bin 
 
 - One place in the code decides what may be listed, proposed or binned (`PathPolicy`): your home folder only, never a long list of private places, never your keep list, never through a link.
 - Every item is checked again right before it's moved, and anything whose path now leads somewhere else is refused.
-- Head office runs your own `claude` command, only if it's signed by Anthropic (checked on the process itself before any of it runs), with its built-in tools switched off and only Bin Man's read-only tools; it can only propose.
+- Head office runs your own `claude` command, only if it's signed by Anthropic (on macOS 14.4 and later the kernel refuses anything else; before that it's checked as it starts, which is weaker), with its built-in tools switched off and only Bin Man's read-only tools; it can only propose.
 - Releases are signed with a Developer ID and notarized by Apple. Updates are EdDSA-signed, and the app refuses any update whose signature doesn't match the key built into it.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists every piece of code that can move or delete a file.

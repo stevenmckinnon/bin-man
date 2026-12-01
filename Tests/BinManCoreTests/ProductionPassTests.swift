@@ -280,10 +280,15 @@ import Testing
         for ok in [["BinMan"], ["BinMan", "--mcp"], ["BinMan", "-ApplePersistenceIgnoreState", "YES"], ["BinMan", "-psn_0_1"]] {
             #expect(ReleaseFlags.refused(ok) == nil, "\(ok)")
         }
+        #expect(ReleaseFlags.refused(["--mcp"]) == "--mcp")
+        #expect(ReleaseFlags.refused([]) == nil)
         for flag in ["--data-dir", "--home", "--chat-probe", "--ui-smoke", "--memory-probe", "--login-item-status", "--render-icon", "--scan-probe",
                      "--fake-chat", "--MCP", "--mcp=1", "--", "--something-added-later"] {
             #expect(ReleaseFlags.refused(["BinMan", flag]) == flag)
             #expect(ReleaseFlags.refused(["BinMan", "--mcp", flag, "x"]) == flag)
+            // Whoever starts the program chooses its name.
+            #expect(ReleaseFlags.refused([flag, "x"]) == flag)
+            #expect(ReleaseFlags.refused([flag, "--mcp"]) == flag)
         }
     }
 }

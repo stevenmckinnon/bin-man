@@ -11,8 +11,11 @@ import Foundation
 public enum ReleaseFlags {
     static let allowed: Set<String> = ["--mcp"]
 
-    /// The first argument a released copy won't take, or nil. `arguments` includes the program's name.
+    /// The first argument a released copy won't take, or nil. `arguments` includes the program's name,
+    /// which is looked at too: whoever starts the program chooses it, and the flags are looked for in
+    /// the whole list. (It's never a flag, not even an allowed one.)
     public static func refused(_ arguments: [String]) -> String? {
-        arguments.dropFirst().first { $0.hasPrefix("--") && !allowed.contains($0) }
+        if let name = arguments.first, name.hasPrefix("--") { return name }
+        return arguments.first { $0.hasPrefix("--") && !allowed.contains($0) }
     }
 }

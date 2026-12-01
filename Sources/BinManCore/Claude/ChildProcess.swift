@@ -1,26 +1,46 @@
 import Foundation
 
-/// A child process started with `posix_spawn` in a process group of its own, so the whole tree it
-/// starts (the CLI and the `BinMan --mcp` server under it) can be stopped with one `killpg`.
-/// Foundation's `Process` can't put a child in its own group.
-struct ChildProcess: Sendable {
+/// A child process in a process group of its own, so the whole tree it starts (the CLI and the
+/// `BinMan --mcp` server under it) can be stopped with one `killpg`.
+///
+/// From macOS 14.4 it's started with a launch requirement: the kernel won't run anything but what
+/// `trust` asks for. Before that, with `posix_spawn`, stopped, and let go once it's been checked; a
+/// program running as the same user could let it go sooner, so that's the weaker of the two. Either
+/// way what was started is checked again, arguments and all (`CLITrust.allows`).
+struct ChildProcess: @unchecked Sendable {
     let pid: pid_t
     /// Our ends of its stdin, stdout and stderr. The caller closes them.
     let stdin: Int32
     let stdout: Int32
     let stderr: Int32
+    /// The one Foundation started (and reaps), from macOS 14.4.
+    private var process: Process? = nil
+
+    private init(pid: pid_t, stdin: Int32, stdout: Int32, stderr: Int32, process: Process? = nil) {
+        self.pid = pid
+        self.stdin = stdin
+        self.stdout = stdout
+        self.stderr = stderr
+        self.process = process
+    }
 
     struct SpawnError: Error, CustomStringConvertible {
         let code: Int32
         var description: String { "Couldn't start the process: \(String(cString: strerror(code)))" }
     }
 
-    /// It was started, wasn't what it should be, and was ended before any of it ran.
+    /// It wasn't what it should be, and was ended.
     struct NotTrusted: Error {}
 
-    /// `trust` is asked about the process once it exists and before it runs.
     static func spawn(executable: String, arguments: [String], environment: [String: String],
                       directory: String, trust: CLITrust) throws -> ChildProcess {
+        if #available(macOS 14.4, *) {
+            return try launch(executable: executable, arguments: arguments, environment: environment, directory: directory, trust: trust)
+        }
+        return try spawnStopped(executable: executable, arguments: arguments, environment: environment, directory: directory, trust: trust)
+    }
+
+    private static func pipes() throws -> (input: [Int32], output: [Int32], error: [Int32]) {
         var inPipe: [Int32] = [-1, -1], outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
         guard pipe(&inPipe) == 0 else { throw SpawnError(code: errno) }
         guard pipe(&outPipe) == 0 else { close(inPipe[0]); close(inPipe[1]); throw SpawnError(code: errno) }
@@ -31,6 +51,51 @@ struct ChildProcess: Sendable {
         // Our ends never leak into other children; writing to a child that died must not SIGPIPE us.
         for fd in [inPipe[1], outPipe[0], errPipe[0]] { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
         _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
+        return (inPipe, outPipe, errPipe)
+    }
+
+    /// The kernel does the refusing.
+    @available(macOS 14.4, *)
+    static func launch(executable: String, arguments: [String], environment: [String: String],
+                       directory: String, trust: CLITrust) throws -> ChildProcess {
+        let (inPipe, outPipe, errPipe) = try pipes()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.environment = environment
+        process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
+        process.standardInput = FileHandle(fileDescriptor: inPipe[0], closeOnDealloc: false)
+        process.standardOutput = FileHandle(fileDescriptor: outPipe[1], closeOnDealloc: false)
+        process.standardError = FileHandle(fileDescriptor: errPipe[1], closeOnDealloc: false)
+        func closeOurs() { close(inPipe[1]); close(outPipe[0]); close(errPipe[0]) }
+        do {
+            if trust == .anthropic { process.launchRequirement = try CLITrust.launchRequirement() }
+            try process.run()
+        } catch {
+            close(inPipe[0]); close(outPipe[1]); close(errPipe[1])
+            closeOurs()
+            throw error
+        }
+        close(inPipe[0]); close(outPipe[1]); close(errPipe[1])
+        let child = ChildProcess(pid: process.processIdentifier, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0], process: process)
+        if trust == .anthropic {
+            // Held while its arguments are looked at.
+            kill(child.pid, SIGSTOP)
+            guard trust.allows(process: child.pid, arguments: [executable] + arguments) else {
+                child.terminateGroup(signal: SIGKILL)
+                process.waitUntilExit()
+                closeOurs()
+                throw NotTrusted()
+            }
+            kill(child.pid, SIGCONT)
+        }
+        return child
+    }
+
+    /// Before macOS 14.4: started stopped, checked, let go.
+    static func spawnStopped(executable: String, arguments: [String], environment: [String: String],
+                             directory: String, trust: CLITrust) throws -> ChildProcess {
+        let (inPipe, outPipe, errPipe) = try pipes()
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -69,7 +134,9 @@ struct ChildProcess: Sendable {
             close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
             throw SpawnError(code: status)
         }
-        guard trust.allows(process: pid) else {
+        guard trust.allows(process: pid, arguments: [executable] + arguments) else {
+            // The group: if somebody let it go early it may have started something.
+            killpg(pid, SIGKILL)
             kill(pid, SIGKILL)
             var ended: Int32 = 0
             while waitpid(pid, &ended, 0) < 0, errno == EINTR {}
@@ -88,6 +155,10 @@ struct ChildProcess: Sendable {
 
     /// Waits for the child to exit. Returns its exit status, or 128 + signal if a signal ended it.
     func wait() -> Int32 {
+        if let process {
+            process.waitUntilExit()
+            return process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
+        }
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 {
             if errno != EINTR { return -1 }
