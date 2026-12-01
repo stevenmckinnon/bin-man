@@ -6,9 +6,16 @@
 # Version: the VERSION file (or BINMAN_VERSION) as CFBundleShortVersionString. Build number: the
 # commit count, or BINMAN_BUILD_NUMBER.
 #
-# A plain run is the development build: native architecture, no update feed (so Sparkle never
-# loads and it never offers to replace itself), signed for this Mac with an Apple Development
-# identity if there is one, otherwise ad hoc, always with the hardened runtime.
+# A plain run is the development build, "Bin Man Dev" under the bundle id
+# uk.co.stevenmckinnon.binman.dev: native architecture, no update feed (so Sparkle never loads and
+# it never offers to replace itself), signed for this Mac with an Apple Development identity if
+# there is one, otherwise ad hoc, always with the hardened runtime. Its own bundle id keeps its
+# macOS permissions apart from the released app's: macOS ties a permission to the bundle id and
+# the signature, so a local build under the released id (signed differently) made macOS ask
+# again for Desktop, Documents, Downloads and so on every time you switched between the two. It
+# has its own preferences (copied from the released app's on its first launch), login item and
+# notification settings, but shares the released app's records in Application Support, so only
+# one of the two runs at a time. --release and --update-test-feed keep their own ids and names.
 #
 #   --release            what scripts/release.sh builds: universal (arm64 + x86_64), with the update
 #                        feed and public key in Info.plist (when Resources/sparkle-public-key.txt
@@ -53,7 +60,14 @@ VERSION="${BINMAN_VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD="${BINMAN_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 YEAR="$(date +%Y)"
 BUNDLE_ID="uk.co.stevenmckinnon.binman"
-[[ -n "$TEST_FEED" ]] && BUNDLE_ID="$BUNDLE_ID.updatetest"
+APP_NAME="Bin Man"
+if [[ -n "$TEST_FEED" ]]; then
+  BUNDLE_ID="$BUNDLE_ID.updatetest"
+elif [[ $RELEASE == 0 ]]; then
+  # The development build (Sources/BinManCore/BundleIdentity.swift).
+  BUNDLE_ID="$BUNDLE_ID.dev"
+  APP_NAME="Bin Man Dev"
+fi
 FEED_URL="https://raw.githubusercontent.com/stevenmckinnon/bin-man/main/appcast.xml"
 PUBLIC_KEY_FILE="Resources/sparkle-public-key.txt"
 
@@ -114,8 +128,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Bin Man</string>
-  <key>CFBundleDisplayName</key><string>Bin Man</string>
+  <key>CFBundleName</key><string>${APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>BinMan</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -162,13 +176,14 @@ fi
 plutil -lint "$PLIST" >/dev/null
 
 if [[ $SIGN == 0 ]]; then
-  echo "Built $APP (version $VERSION, build $BUILD), unsigned"
+  echo "Built $APP: $APP_NAME, $BUNDLE_ID (version $VERSION, build $BUILD), unsigned"
   [[ $OPEN == 1 ]] && open "$APP"
   exit 0
 fi
 
 # Sign for local use. A stable identity means macOS remembers folder permissions between builds;
-# an ad-hoc signature changes every build, so it asks again each time.
+# an ad-hoc signature changes every build, so it asks again each time. (Either way they're the
+# development build's own, never the released app's: see the bundle id above.)
 IDENTITY="${BINMAN_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
   IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
@@ -186,6 +201,6 @@ else
   scripts/sign-app.sh "$APP" -
   echo "Signed ad hoc, hardened runtime (no Apple Development identity found; set BINMAN_SIGN_IDENTITY to choose one)"
 fi
-echo "Built $APP (version $VERSION, build $BUILD)"
+echo "Built $APP: $APP_NAME, $BUNDLE_ID (version $VERSION, build $BUILD)"
 [[ $OPEN == 1 ]] && open "$APP"
 exit 0

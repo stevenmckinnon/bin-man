@@ -62,14 +62,18 @@ enum Launcher {
 
     /// The bundle id used to be `local.binman.app`. The first launch under the new id carries the
     /// old settings across, so nobody who ran an early build loses their bin day or meets the
-    /// welcome twice. The old file is left where it is.
+    /// welcome twice. A development build ("Bin Man Dev", `….dev`) starts from the released app's
+    /// settings the same way. The old file is only read, and left where it is.
     private static func migrateOldBundleDefaults() {
-        let oldID = "local.binman.app"
         guard !AppPaths.isIsolated,
-              let currentID = Bundle.main.bundleIdentifier, currentID != oldID,
-              (UserDefaults.standard.persistentDomain(forName: currentID) ?? [:]).isEmpty,
-              let old = UserDefaults.standard.persistentDomain(forName: oldID), !old.isEmpty
+              let currentID = Bundle.main.bundleIdentifier,
+              (UserDefaults.standard.persistentDomain(forName: currentID) ?? [:]).isEmpty
         else { return }
-        UserDefaults.standard.setPersistentDomain(old, forName: currentID)
+        for oldID in BundleIdentity.preferenceSeeds(for: currentID) {
+            if let old = UserDefaults.standard.persistentDomain(forName: oldID), !old.isEmpty {
+                UserDefaults.standard.setPersistentDomain(old, forName: currentID)
+                return
+            }
+        }
     }
 }

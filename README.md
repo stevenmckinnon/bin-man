@@ -88,7 +88,7 @@ cd bin-man
 scripts/build-app.sh --open      # builds build/Bin Man.app, signed for this Mac, and opens it
 ```
 
-A build of your own is a development build: it never checks for updates (only released copies do), and its About window says so.
+A build of your own is a development build called Bin Man Dev: it never checks for updates (only released copies do), its About window says so, and macOS asks for its permissions separately from an installed Bin Man's.
 
 ## Development
 
