@@ -80,7 +80,7 @@ import Testing
         let any = ClaudeCLI.locate(environment: path, home: home, trust: .any)
         #expect(any?.executable.path == fake.path || elsewhere(any?.executable.path))
         // The requirement itself is one macOS understands.
-        #expect(CLITrust.requirement.contains("Q6L2SF6YDW") && !CLITrust.anthropic.allows(process: getpid()))
+        #expect(CLITrust.requirement.contains("Q6L2SF6YDW") && !CLITrust.anthropic.allows(process: getpid(), arguments: CommandLine.arguments))
     }
 
     @Test func versionParsing() {

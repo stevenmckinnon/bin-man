@@ -564,6 +564,11 @@ else
     rc=0; out="$("$APP/Contents/MacOS/BinMan" $flags 2>&1 < /dev/null)" || rc=$?
     [[ $rc == 64 && "$out" == *"isn't available in a released copy"* ]] || fail "the release build accepts developer flags ($flags)"
   done
+  # Nor as the program's own name, which whoever starts it chooses.
+  for flag in --login-item-status --data-dir --mcp; do
+    rc=0; out="$( (exec -a "$flag" "$APP/Contents/MacOS/BinMan" "$WORK/never") 2>&1 < /dev/null)" || rc=$?
+    [[ $rc == 64 && "$out" == *"isn't available in a released copy"* ]] || fail "the release build accepts $flag as its own name"
+  done
   [[ ! -e "$WORK/never" && ! -e "$WORK/never.png" ]] || fail "a refused flag left something behind"
   out="$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$APP/Contents/MacOS/BinMan" --mcp 2>/dev/null)" || true
   [[ "$out" == *'"serverInfo"'* ]] || fail "the release build doesn't answer --mcp"

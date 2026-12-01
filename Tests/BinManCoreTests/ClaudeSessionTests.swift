@@ -192,6 +192,45 @@ import Testing
         #expect(!dir.exists("args"))
     }
 
+    /// Both ways of starting it: the kernel's refusal, and the older check before it's let go.
+    @Test(.timeLimit(.minutes(1))) func neitherWayOfStartingItRunsAnImpostor() throws {
+        typealias Start = (String, [String], CLITrust) throws -> ChildProcess
+        let env = ["PATH": "/usr/bin:/bin"], place = dir.url.path
+        var ways: [Start] = [{ try ChildProcess.spawnStopped(executable: $0, arguments: $1, environment: env, directory: place, trust: $2) }]
+        if #available(macOS 14.4, *) {
+            ways.append { try ChildProcess.launch(executable: $0, arguments: $1, environment: env, directory: place, trust: $2) }
+        }
+        let note = dir.path("ran").path
+        try Data("#!/bin/sh\ntouch '\(note)'\n".utf8).write(to: dir.path("sh"))
+        chmod(dir.path("sh").path, 0o755)
+        for start in ways {
+            for (program, arguments) in [("/usr/bin/touch", [note]), (dir.path("sh").path, [])] {
+                #expect(throws: ChildProcess.NotTrusted.self) { try start(program, arguments, .anthropic) }
+                #expect(!dir.exists("ran"), "\(program)")
+            }
+            // Trusted, it runs, in a group of its own, and says how it ended.
+            let child = try start("/bin/sh", ["-c", "echo hello; exit 3"], .any)
+            close(child.stdin); close(child.stderr)
+            #expect(String(decoding: ChildProcess.readAll(child.stdout), as: UTF8.self) == "hello\n")
+            #expect(child.wait() == 3)
+            let stuck = try start("/bin/sleep", ["60"], .any)
+            #expect(getpgid(stuck.pid) == stuck.pid)
+            #expect(CLITrust.arguments(of: stuck.pid) == ["/bin/sleep", "60"])
+            stuck.terminateGroup()
+            #expect(stuck.wait() == 128 + SIGTERM)
+            [stuck.stdin, stuck.stdout, stuck.stderr].forEach { close($0) }
+            // A script whose interpreter is the real thing: its arguments give it away.
+            try Data("#!/bin/cat -u\n".utf8).write(to: dir.path("trick"))
+            chmod(dir.path("trick").path, 0o755)
+            let trick = try start(dir.path("trick").path, ["-"], .any)
+            let seen = CLITrust.arguments(of: trick.pid) ?? []
+            #expect(seen.count == 4 && seen.prefix(2) == ["/bin/cat", "-u"] && seen.last == "-")
+            trick.terminateGroup(signal: SIGKILL)
+            _ = trick.wait()
+            [trick.stdin, trick.stdout, trick.stderr].forEach { close($0) }
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func aMissingExecutableIsAnErrorNotAHang() async throws {
         let session = ClaudeSession(configuration: .init(systemPrompt: "x", mcpCommand: "/x", workingDirectory: dir.path("work"),
                                                          cli: ClaudeCLI(executable: dir.path("missing"))))

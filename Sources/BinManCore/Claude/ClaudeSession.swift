@@ -191,7 +191,7 @@ public final class ClaudeSession: @unchecked Sendable {
         } catch is ChildProcess.NotTrusted {
             return complete(run, failure: .notTrusted(cli.executable.path))
         } catch {
-            return complete(run, failure: .cliError(String(describing: error)))
+            return complete(run, failure: .cliError((error as? ChildProcess.SpawnError)?.description ?? error.localizedDescription))
         }
         // Cancelled while starting: stop it now rather than let it run.
         let cancelledEarly = state.withLock { _ -> Bool in
