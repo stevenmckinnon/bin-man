@@ -3,6 +3,25 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.14.4</title>
+            <pubDate>Tue, 01 Dec 2026 23:38:44 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.4</link>
+            <sparkle:version>0.14.4</sparkle:version>
+            <sparkle:shortVersionString>0.14.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Second time round with the torch, and a better torch. More fixes, no new tricks.
+
+- **Leftovers stay with their app.** If an app you'd put out to uninstall was updated, replaced, kept or taken back in before collection, its settings and data could still go, with the app left sitting there. Now they stay with it. If you've uninstalled anything that way, have a look in Hauls: anything still in the Trash can be put back.
+- **Kept means kept, even with odd names.** The keep list could miss things whose names start with certain invisible or combining characters. It doesn't now, and neither do some of the private places.
+- **More places I keep out of.** Chrome's other channels, Chromium, Zen, Orion, Tor, Dia and more browsers, and more password managers. Before, I could list names inside those profiles, for the chat too. And a private folder that's really a link, like a `.ssh` kept with your dotfiles, is private where it leads.
+- **Head office's door.** 0.14.3 said I'd only start a Claude Code signed by Anthropic. Another program running as you could get round that. On macOS 14.4 and later, macOS itself now turns away anything that isn't. On older macOS it's still only my own check, so update if you can.
+- **A few bolts tightened.** Other programs on your Mac could still reach some of the tools I only use in the workshop, and one of my own files could be swapped for a link so that I emptied something else. Both shut.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.14.4/Bin-Man-0.14.4.dmg" length="12694830" type="application/octet-stream" sparkle:edSignature="neRgMc6LAQcTx+BYJhZONFONo1/QOuPFwB7gs7nsnlaToTjaz6HAGLm3DeTZrLgIFzrd4qcoE5+ykzaSEpCHBw=="/>
+        </item>
+        <item>
             <title>0.14.3</title>
             <pubDate>Tue, 01 Dec 2026 17:49:47 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.3</link>

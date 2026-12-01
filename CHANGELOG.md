@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.14.4 (not released)
+## 0.14.4 (2026-12-01)
 
 - Fixed: released copies could still be given a developer flag as the program's own name, which whoever starts a program chooses.
 - Fixed: on macOS 14.4 and later, the kernel now refuses to run a `claude` that isn't Anthropic's. Before, another program running as you could let one run for a moment before Bin Man ended it, and a script using Anthropic's own program could add arguments of its own. Older macOS keeps the earlier check, with the arguments looked at too.
