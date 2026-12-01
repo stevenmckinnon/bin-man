@@ -142,7 +142,10 @@ import Testing
         session.cancel()
         let result = await collect(followUp)
         #expect(result.failure as? ChatFailure == .cancelled)
-        #expect(session.cancelAndWait())
+        // It goes, however busy the machine: often by the SIGKILL 1.5 s after the polite signal, and on
+        // CI's shared runner that has taken more than the app's own 3 s to land. How promptly is
+        // `cancelStopsTheWholeProcessTreePromptly`'s business.
+        #expect(session.cancelAndWait(timeout: 20))
     }
 
     @Test(.timeLimit(.minutes(1))) func floodedPipesNeverDeadlock() async throws {
