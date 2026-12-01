@@ -63,7 +63,8 @@ public struct UninstallTag: Codable, Sendable, Hashable {
     /// A leftovers-only tidy: the app stays installed (Bin Man couldn't move it). Never called an
     /// uninstall. Absent (false) for an uninstall.
     public let leftoversOnly: Bool?
-    /// Where the app is, so a leftovers-only group isn't collected while it's running.
+    /// Where the app is (for its leftovers), so they aren't collected while it's running, or, for an
+    /// uninstall, while it's still there. Absent from an uninstall put out before 0.14.4.
     public let appPath: String?
     /// The app's data the user left unticked (role `app` only): said after collection and in Hauls.
     public let leftBehind: [String]?
@@ -270,7 +271,7 @@ public struct KerbStore: Sendable {
             return .refused("Its folder is already on the kerb.")
         }
         if (below[path] ?? 0) > 0 {
-            remove(paths: items.filter { $0.path.hasPrefix(path + "/") }.map(\.path))
+            remove(paths: items.filter { PathText.isInside($0.path, path) }.map(\.path))
         }
         insert(KerbItem(path: path, bytes: item.bytes, binID: bin.id, sourceID: item.sourceID, added: now, origin: origin))
         return .added
@@ -302,7 +303,7 @@ public struct KerbStore: Sendable {
             return (.refused("That's an app. Drop it on Bin Man to uninstall it properly."), nil)
         }
         func inside(_ root: String) -> Bool {
-            resolved == root || resolved.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+            resolved == root || PathText.isInside(resolved, root)
         }
         let trashRoots = [policy.home.appendingPathComponent(".Trash").path]
             + bins.filter(\.isTrash).flatMap(\.sources).map { PathPolicy.realPath($0.root.path) ?? $0.root.path }
@@ -392,7 +393,10 @@ public struct KerbStore: Sendable {
     @discardableResult
     public mutating func validate(bins: [CleanupCategory], policy: PathPolicy, apps: AppBundlePolicy? = nil) -> [KerbDrop] {
         var drops: [KerbDrop] = []
-        for item in items {
+        // Uninstalls whose app comes off for any reason but being gone: it's still installed, so what
+        // goes with it doesn't go without it.
+        var stillInstalled = Set<String>()
+        for item in items.sorted(by: { ($0.uninstall?.role == .app) && ($1.uninstall?.role != .app) }) {
             let reason: KerbDrop.Reason?
             if !somethingExists(atPath: item.path) {
                 reason = .gone
@@ -412,7 +416,12 @@ public struct KerbStore: Sendable {
             } else {
                 reason = .noBin
             }
-            if let reason { drops.append(KerbDrop(item: item, reason: reason)) }
+            if let reason {
+                drops.append(KerbDrop(item: item, reason: reason))
+                if let tag = item.uninstall, tag.role == .app, reason != .gone { stillInstalled.insert(tag.group) }
+            } else if let tag = item.uninstall, tag.role == .leftover, stillInstalled.contains(tag.group) {
+                drops.append(KerbDrop(item: item, reason: .refused("\(tag.app) is staying, so its things stay too.")))
+            }
         }
         remove(paths: drops.map(\.item.path))
         return drops
@@ -481,7 +490,7 @@ public struct KerbStore: Sendable {
                                                                     leftBehind: leftBehind.isEmpty ? nil : leftBehind.map(\.path),
                                                                     leftBehindBytes: leftBehind.isEmpty ? nil : leftBehind.reduce(0) { $0 + $1.bytes }))))
         insertLeftovers(leftovers, group: group, name: name, bundleID: approved.bundleID, owners: owners, policy: policy,
-                        leftoversOnly: nil, appPath: nil, now: now)
+                        leftoversOnly: nil, appPath: approved.path, now: now)
         return (.added, group)
     }
 
@@ -513,7 +522,7 @@ public struct KerbStore: Sendable {
                   !KerbStore.isSymlink(leftover.path), leftover.hold == nil, policy.hold(url) == nil,
                   LeftoverPolicy.mayBin(url, owners: owners, policy: policy).isAllowed else { continue }
             if (below[leftover.path] ?? 0) > 0 {
-                remove(paths: items.filter { $0.path.hasPrefix(leftover.path + "/") }.map(\.path))
+                remove(paths: items.filter { PathText.isInside($0.path, leftover.path) }.map(\.path))
             }
             insert(KerbItem(path: leftover.path, bytes: leftover.bytes, binID: Self.uninstallBinID,
                             sourceID: Self.uninstallLeftoverSource, added: now,
@@ -527,16 +536,7 @@ public struct KerbStore: Sendable {
         remove(paths: items.filter { $0.uninstall?.group == group }.map(\.path))
     }
 
-    /// "/a/b/c" → ["/a/b", "/a"].
-    static func ancestors(of path: String) -> [String] {
-        var out: [String] = []
-        var current = Substring(path)
-        while let slash = current.lastIndex(of: "/"), slash != current.startIndex {
-            current = current[..<slash]
-            out.append(String(current))
-        }
-        return out
-    }
+    static func ancestors(of path: String) -> [String] { PathText.ancestors(of: path) }
 
     private mutating func uncount(_ path: String) {
         for folder in Self.ancestors(of: path) {
@@ -547,7 +547,7 @@ public struct KerbStore: Sendable {
 
     /// An app bundle, or something inside one: by a path component ending in `.app`.
     public static func isInsideApp(_ path: String) -> Bool {
-        path.split(separator: "/").contains { $0.lowercased().hasSuffix(".app") }
+        PathText.parts(path).contains { $0.lowercased().hasSuffix(".app") }
     }
 
     static func isSymlink(_ path: String) -> Bool {

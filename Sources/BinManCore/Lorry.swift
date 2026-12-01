@@ -100,6 +100,12 @@ public struct Lorry: Sendable {
                 failed.append(Failure(item: item, problem: CollectProblem(code: .waiting, message: "Waiting for \(tag.app) to go first.")))
                 continue
             }
+            // The app isn't in this trip, but it's still there (taken back in on its own, put back, or
+            // installed again): an uninstall's leftovers don't go without it.
+            if !tag.isLeftoversOnly, appGone[tag.group] == nil, let appPath = tag.appPath, somethingExists(atPath: appPath) {
+                failed.append(Failure(item: item, problem: CollectProblem(code: .waiting, message: "\(tag.app) is still installed. Its things only go with it.")))
+                continue
+            }
             // A leftovers-only tidy: the app is still installed, so its files only go while it's closed.
             if tag.isLeftoversOnly, let appPath = tag.appPath, !collector.running.processes(inside: appPath).isEmpty {
                 failed.append(Failure(item: item, problem: CollectProblem(code: .running, message: "\(tag.app) is open. Quit it, then collect again.")))

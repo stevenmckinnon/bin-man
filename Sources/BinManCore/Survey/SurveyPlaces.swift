@@ -180,7 +180,7 @@ public enum SurveyPutOut {
         guard let relative = policy.relativeToHome(row.path), !relative.isEmpty else { return .refused("It's outside your home folder.") }
         if let why = SurveyPlace.handsOff(relative) { return .refused(why) }
         if bin?.id == CleanupCategory.movedOutID { return .refused(movedOut) }
-        if row.privateInside > 0 || PathPolicy.holdsSensitive(relative) != nil { return .refused(privateInside) }
+        if row.privateInside > 0 || policy.holdsPrivate(relative) != nil { return .refused(privateInside) }
         if let kept = policy.keep.entry(insideResolved: row.path) {
             return .refused("\(kept.name) is inside it, and you asked me to keep that.")
         }

@@ -66,6 +66,17 @@ import Testing
         }
         again.release()
     }
+
+    @Test func theLockNeverEmptiesSomebodyElsesFile() throws {
+        for hard in [false, true] {
+            let dir = try TempDir()
+            let precious = try dir.file("thesis.txt", bytes: 5_000)
+            let lock = dir.path(InstanceLock.fileName)
+            if hard { try FileManager.default.linkItem(at: precious, to: lock) } else { try dir.link(InstanceLock.fileName, to: precious) }
+            guard case .unavailable = InstanceLock.acquire(in: dir.url) else { Issue.record("it took it"); continue }
+            #expect(try Data(contentsOf: precious).count == 5_000)
+        }
+    }
 }
 
 @Suite struct LinksAndSwapsTests {

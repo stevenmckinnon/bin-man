@@ -126,7 +126,7 @@ public enum MovedOutRules {
     /// The place, name and id of a path, when it's a direct child of one of the bin's places, named
     /// after an id the bin may list. `relative` is below home.
     static func locate(relative: String) -> (place: AppLeftovers.Place, name: String, id: String)? {
-        let parts = relative.split(separator: "/").map(String.init)
+        let parts = PathText.parts(relative)
         guard parts.count == 3, parts[0].lowercased() == "library",
               let place = places.first(where: { $0.rawValue.lowercased() == parts[1].lowercased() }),
               let id = bundleID(of: parts[2], in: place), reserved(id) == nil else { return nil }
