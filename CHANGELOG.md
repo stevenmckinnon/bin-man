@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.14.3 (not released)
+## 0.14.3 (2026-12-01)
 
 - Fixed: **a folder holding something on the keep list could be put out and collected**, by a tick, a drop, a chat card or an uninstall, because only the thing itself and the folders above it were checked. Now the whole folder is refused; one that's already out comes off the kerb when something in it is kept. Emptying the Trash uses the keep list too.
 - Fixed: a folder with a part Bin Man couldn't look in (no permission, another disk, kept in the cloud) counted as having nothing private inside. Now it's left alone, with a line saying so, and looked at again right before it's collected or deleted from the Trash.
