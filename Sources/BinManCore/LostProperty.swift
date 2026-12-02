@@ -155,11 +155,11 @@ public enum LostProperty {
     }
 }
 
-/// The honesty box beside a box of kit: "Put something in if you like it." Until there's
-/// somewhere for the money to go, `url` is nil, and with nil there's no box, no "Paid up", no link,
-/// anywhere. Setting it is the one change needed to show it.
+/// The honesty box beside a box of kit: "Put something in if you like it." It's a link that opens
+/// in the browser, and nothing else: nothing is locked, checked or sent. With a nil `url` there's
+/// no box, no "Paid up", no link, anywhere.
 public enum HonestyBox {
-    public static let url: URL? = nil
+    public static let url: URL? = URL(string: "https://ko-fi.com/stevemckinnon")
 
     public struct Offer: Sendable, Equatable {
         public let url: URL

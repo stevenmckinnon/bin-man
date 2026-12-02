@@ -4,8 +4,8 @@ import SwiftUI
 /// Lost property: a row of pegs under the shelf, each with something he can wear hanging on it.
 /// Click one and it goes on him, there and then (he looks up at it); click it again and it comes
 /// off. Whatever he's wearing leaves its peg empty. Locked ones are an empty peg with a hint, the
-/// way locked trophies are. Nothing here asks for anything: a box's honesty box only appears once
-/// `HonestyBox.url` is set.
+/// way locked trophies are. A box has an honesty box beside it (`HonestyBox`): a link and
+/// "I have", nothing more, and never anywhere else in the app.
 struct PegBoard: View {
     let won: [Trophy: TrophyAward]
     @Binding var picked: Kit?
@@ -141,24 +141,30 @@ struct PegBoard: View {
         }
     }
 
-    /// The honesty box: nothing at all until there's somewhere for the money to go.
+    /// The honesty box: a link that opens in the browser, and what you tell him afterwards.
     @ViewBuilder private func honestyBox(_ box: KitBox) -> some View {
         if let offer = HonestyBox.offer(for: box, paidUp: model.paidUp) {
             HStack(spacing: 6) {
                 if offer.paidUp {
                     Text(offer.thanks)
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Color(hex: 0xF2C14E))
                 } else {
-                    Link(offer.button, destination: offer.url).font(.caption)
-                    Button("I have") { model.markPaidUp(box) }
+                    // The board is dark in both appearances, so these say their own colours.
+                    Link(destination: offer.url) {
+                        Text(offer.button).underline().foregroundStyle(Color(hex: 0xF2C14E))
+                    }
+                    .accessibilityHint("Opens ko-fi.com in your browser.")
+                    Button { model.markPaidUp(box) } label: {
+                        Text("I have").foregroundStyle(Color.white.opacity(0.75))
+                    }
                         .buttonStyle(.borderless)
-                        .font(.caption)
                         .help("Tell him you put something in. He'll only ever know what you tell him, and it stays on this Mac.")
                 }
             }
+            .font(.system(size: 9, weight: .medium, design: .monospaced))
             .help(offer.prompt)
             .padding(.leading, 4)
+            .padding(.top, 3)
         }
     }
 }

@@ -211,9 +211,16 @@ import Testing
     // MARK: The honesty box
 
     @Test func noURLMeansNoHonestyBoxAtAll() {
-        #expect(HonestyBox.url == nil)
-        #expect(HonestyBox.offer(for: LostProperty.seaside, paidUp: []) == nil)
-        #expect(HonestyBox.offer(for: LostProperty.seaside, paidUp: [LostProperty.seasideID]) == nil)
+        #expect(HonestyBox.offer(for: LostProperty.seaside, url: nil, paidUp: []) == nil)
+        #expect(HonestyBox.offer(for: LostProperty.seaside, url: nil, paidUp: [LostProperty.seasideID]) == nil)
+    }
+
+    @Test func theBoxGoesToOnePlainHTTPSPage() throws {
+        let url = try #require(HonestyBox.url)
+        #expect(url.scheme == "https" && url.host == "ko-fi.com")
+        // Nothing about you or this Mac goes with it.
+        #expect(url.query == nil && url.fragment == nil)
+        #expect(HonestyBox.offer(for: LostProperty.seaside, paidUp: [])?.url == url)
     }
 
     @Test func withAURLTheBoxAppearsAndKnowsOnlyWhatYouToldIt() throws {
