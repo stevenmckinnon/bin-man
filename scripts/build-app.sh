@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds "Bin Man.app" into ./build.
+# Builds the app into ./build: "build/Bin Man Dev.app" for a plain run (the development build),
+# "build/Bin Man.app" for --release and --update-test-feed.
 #
 #   scripts/build-app.sh [--open] [--no-sign] [--release] [--universal] [--update-test-feed URL]
 #
@@ -15,7 +16,13 @@
 # again for Desktop, Documents, Downloads and so on every time you switched between the two. It
 # has its own preferences (copied from the released app's on its first launch), login item and
 # notification settings, but shares the released app's records in Application Support, so only
-# one of the two runs at a time. --release and --update-test-feed keep their own ids and names.
+# one of the two runs at a time. Its file is "Bin Man Dev.app" and its icon carries hazard stripes
+# and a DEV sign (`--render-icon … --dev`), so Launchpad and Spotlight never show two identical
+# Bin Mans. --release and --update-test-feed keep their own ids, names, file name and icon.
+#
+# A plain run also removes a "build/Bin Man.app" left by a development build from before the
+# rename, but only when that bundle's CFBundleIdentifier is exactly the development id: a release
+# or update-test build there (another script's) is never touched.
 #
 #   --release            what scripts/release.sh builds: universal (arm64 + x86_64), with the update
 #                        feed and public key in Info.plist (when Resources/sparkle-public-key.txt
@@ -61,12 +68,14 @@ BUILD="${BINMAN_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)
 YEAR="$(date +%Y)"
 BUNDLE_ID="uk.co.stevenmckinnon.binman"
 APP_NAME="Bin Man"
+DEV=0
 if [[ -n "$TEST_FEED" ]]; then
   BUNDLE_ID="$BUNDLE_ID.updatetest"
 elif [[ $RELEASE == 0 ]]; then
   # The development build (Sources/BinManCore/BundleIdentity.swift).
   BUNDLE_ID="$BUNDLE_ID.dev"
   APP_NAME="Bin Man Dev"
+  DEV=1
 fi
 FEED_URL="https://raw.githubusercontent.com/stevenmckinnon/bin-man/main/appcast.xml"
 PUBLIC_KEY_FILE="Resources/sparkle-public-key.txt"
@@ -89,7 +98,21 @@ if [[ $RELEASE == 1 ]]; then
   DRAW="$(swift build --show-bin-path)/BinMan"
 fi
 
-APP="build/Bin Man.app"
+APP="build/$APP_NAME.app"   # "Bin Man Dev.app" for the development build, "Bin Man.app" otherwise
+if [[ $DEV == 1 ]]; then
+  # A development build from before it had its own file name. Only ever the development id: a
+  # release or update-test build at that path belongs to release.sh or update-test.sh.
+  OLD="build/Bin Man.app"
+  if [[ -d "$OLD" ]]; then
+    old_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$OLD/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ "$old_id" == "$BUNDLE_ID" ]]; then
+      rm -rf "$OLD"
+      echo "Removed an earlier development build at $OLD (it's $APP now)"
+    else
+      echo "note: left $OLD alone (${old_id:-no readable bundle id}, not a development build)" >&2
+    fi
+  fi
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/BinMan"
@@ -108,12 +131,14 @@ done
 # The guide and privacy notes, for Help › Bin Man Help.
 cp README.md PRIVACY.md "$APP/Contents/Resources/"
 
-# Render the crab into an .icns
+# Render the crab into an .icns. The development build's has hazard stripes and a DEV sign (--dev).
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
-"$DRAW" --render-icon build/icon-1024.png
+ICON_FLAGS=()
+[[ $DEV == 1 ]] && ICON_FLAGS=(--dev)
+"$DRAW" --render-icon build/icon-1024.png ${ICON_FLAGS[@]+"${ICON_FLAGS[@]}"}
 # The 16 and 32 pt slots get a tighter drawing, so he still reads at Finder-list size.
-"$DRAW" --render-icon build/icon-small.png --small
+"$DRAW" --render-icon build/icon-small.png --small ${ICON_FLAGS[@]+"${ICON_FLAGS[@]}"}
 for size in 16 32 128 256 512; do
   src=build/icon-1024.png
   [[ $size -le 32 ]] && src=build/icon-small.png

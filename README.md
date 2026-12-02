@@ -85,10 +85,10 @@ You need macOS 14 or later and Xcode (or its command line tools) with Swift 6.
 ```sh
 git clone https://github.com/stevenmckinnon/bin-man.git
 cd bin-man
-scripts/build-app.sh --open      # builds build/Bin Man.app, signed for this Mac, and opens it
+scripts/build-app.sh --open      # builds build/Bin Man Dev.app, signed for this Mac, and opens it
 ```
 
-A build of your own is a development build called Bin Man Dev: it never checks for updates (only released copies do), its About window says so, and macOS asks for its permissions separately from an installed Bin Man's.
+A build of your own is a development build called Bin Man Dev, with hazard stripes and a DEV sign on its icon: it never checks for updates (only released copies do), its About window says so, and macOS asks for its permissions separately from an installed Bin Man's.
 
 ## Development
 
@@ -120,7 +120,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
 | `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…` | Read-only looks at this Mac: the old projects he'd list, or what an app's uninstall card would show (with the match evidence). They print and change nothing. |
 | `--render-uninstall`, `--render-projects` | The uninstall card in every state (light and dark) and the Old projects list. |
-| `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
+| `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`, `--dev`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
 | `--almanac season/occasion/weather` | Pretend it's another day on the street. |
 | `--mcp` | Head office's tool server on stdio; started by the Claude CLI, not by people. |
 | `BINMAN_FRAME_STATS=1` | Prints the street's frame rate and draw time. |

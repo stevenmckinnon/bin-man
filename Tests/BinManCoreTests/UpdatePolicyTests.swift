@@ -59,7 +59,7 @@ import Testing
     @Test func aDevelopmentBuildNeverChecksEvenWithAFeed() {
         let devID = Self.id + BundleIdentity.developmentSuffix
         #expect(decide(id: devID) == .inert("Development build"))
-        #expect(!decide(path: "/repo/build/Bin Man.app", id: devID).isActive)
+        #expect(!decide(path: "/repo/build/Bin Man Dev.app", id: devID).isActive)
         var info = Self.release
         info[UpdatePolicy.testFeedKey] = "http://127.0.0.1:8123/appcast.xml"
         #expect(!decide(id: devID, info: info, isolated: true).isActive)

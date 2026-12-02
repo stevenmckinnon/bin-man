@@ -15,8 +15,10 @@ struct BinManApp: App {
         let args = CommandLine.arguments
         AlmanacOverride.apply(args)
         if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
-            // `--small` gives the tightly framed version for the 16 and 32 px slots.
-            let image = args.contains("--small") ? CrabIcon.small : CrabIcon.dock
+            // `--small` gives the tightly framed version for the 16 and 32 px slots; `--dev` the
+            // development build's (hazard stripes and a DEV sign).
+            let dev = args.contains("--dev")
+            let image = args.contains("--small") ? (dev ? CrabIcon.devSmall : CrabIcon.small) : (dev ? CrabIcon.devDock : CrabIcon.dock)
             if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: args[i + 1]))
@@ -220,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Running straight from `swift run` there's no bundle, so make sure we get a Dock icon and menu bar.
         NSApp.setActivationPolicy(.regular)
-        NSApp.applicationIconImage = CrabIcon.dock
+        NSApp.applicationIconImage = CrabIcon.forThisApp
         NSApp.activate()
         // Bin day runs whether or not the window is ever shown.
         MainActor.assumeIsolated {
@@ -274,7 +276,20 @@ enum CrabIcon {
     /// in a Finder list.
     static let small: NSImage = render(platePadding: 24, crabPadding: 52, kerb: false)
 
-    private static func render(platePadding: Double, crabPadding: Double, kerb: Bool) -> NSImage {
+    /// The development build's ("Bin Man Dev", `BundleIdentity.isDevelopment`): the same crab with
+    /// the road done in hazard stripes and a yellow DEV sign above him (the small one has the
+    /// stripes only), so it can't be mistaken for the installed app in the Dock, Launchpad or
+    /// Spotlight.
+    static let devDock: NSImage = render(platePadding: 100, crabPadding: 150, kerb: true, dev: true)
+    static let devSmall: NSImage = render(platePadding: 24, crabPadding: 52, kerb: false, dev: true)
+
+    /// What this copy shows in the Dock: the development build's own when it is one, so it matches
+    /// its bundle's icon (build-app.sh draws that with `--render-icon … --dev`).
+    static var forThisApp: NSImage {
+        BundleIdentity.isDevelopment(Bundle.main.bundleIdentifier) ? devDock : dock
+    }
+
+    private static func render(platePadding: Double, crabPadding: Double, kerb: Bool, dev: Bool = false) -> NSImage {
         let corner = 230 * (1024 - platePadding * 2) / 824
         let view = ZStack {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -289,11 +304,20 @@ enum CrabIcon {
                         }
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if dev { DevMarks.hazard(height: kerb ? 120 : 192, cell: kerb ? 30 : 64) }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 .padding(platePadding)
             CrabView(mood: .idle, still: true, roomForProps: false)
                 .padding(crabPadding)
                 .offset(y: kerb ? 40 : 0)
+            // The sign only where there's room above his eyes; at 16 and 32 px the stripes say it.
+            if dev && kerb {
+                DevMarks.sign(cell: 24)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 124)
+            }
         }
         .frame(width: 1024, height: 1024)
         let renderer = ImageRenderer(content: view)

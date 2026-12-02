@@ -101,11 +101,13 @@ jobs:
       - name: The development build never updates itself
         run: |
           # No feed or key in a development build, and the app binary never links Sparkle.
-          ! /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "build/Bin Man.app/Contents/Info.plist" 2>/dev/null
-          # Its own bundle id and name, so its macOS permissions never collide with the released app's.
-          [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "build/Bin Man.app/Contents/Info.plist")" == uk.co.stevenmckinnon.binman.dev ]]
-          [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "build/Bin Man.app/Contents/Info.plist")" == "Bin Man Dev" ]]
-          ! otool -L "build/Bin Man.app/Contents/MacOS/BinMan" | grep Sparkle
+          ! /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "build/Bin Man Dev.app/Contents/Info.plist" 2>/dev/null
+          # Its own bundle id, name and file name, so its macOS permissions never collide with the
+          # released app's and Launchpad never shows two identical Bin Mans.
+          [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "build/Bin Man Dev.app/Contents/Info.plist")" == uk.co.stevenmckinnon.binman.dev ]]
+          [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "build/Bin Man Dev.app/Contents/Info.plist")" == "Bin Man Dev" ]]
+          [[ ! -e "build/Bin Man.app" ]]
+          ! otool -L "build/Bin Man Dev.app/Contents/MacOS/BinMan" | grep Sparkle
           ! otool -L .build/debug/BinMan | grep Sparkle
       - uses: actions/upload-artifact@v4
         with:
