@@ -391,37 +391,30 @@ private struct FlowLegend: View {
 
 // MARK: - The menu bar glance
 
-/// The glance's memory line: pressure as a word, and when it's tight, the one app most worth a
-/// look with a Quit button.
+/// The menu bar glance's memory line, only while memory is tight: the pressure (which opens the
+/// Memory panel) and the one app most worth a look, with Quit.
 struct MemoryGlanceRows: View {
     @Environment(MemoryStore.self) private var memory
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        GridRow {
-            Text("Memory").foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                PressureTag(level: memory.level)
-                Spacer(minLength: 4)
-                Button("Details…") { app.showMemory() }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .accessibilityLabel("Show what's using memory")
-            }
-        }
-        if let pick = memory.topPick {
-            GridRow {
-                Color.clear.frame(width: 1, height: 1)
+        if memory.level.isElevated {
+            GlanceRow(label: "Memory", symbol: "memorychip", hint: "Shows what's using memory",
+                      value: PressureTag(level: memory.level)) { app.showMemory() }
+            if let pick = memory.topPick {
                 HStack(spacing: 6) {
                     Image(nsImage: memory.icon(for: pick)).resizable().frame(width: 16, height: 16)
                         .accessibilityHidden(true)
                     Text("\(pick.name) · \(pick.footprint.memoryString)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
                     switch memory.quits[pick.id] {
                     case .asking?:
                         ProgressView().controlSize(.mini)
+                            .accessibilityLabel("Asking \(pick.name) to quit")
                     case .stillRunning?:
                         Text("Still open").font(.caption).foregroundStyle(.orange)
                     default:
@@ -430,6 +423,7 @@ struct MemoryGlanceRows: View {
                             .accessibilityLabel("Quit \(pick.name)")
                     }
                 }
+                .glanceDetail()
             }
         }
     }

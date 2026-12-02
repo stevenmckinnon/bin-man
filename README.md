@@ -22,7 +22,7 @@ To build it yourself instead, see [Build from source](#build-from-source).
 
 From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-project.org). Once a day it fetches a small list of releases (`appcast.xml` in this repository) from GitHub; when there's a newer version it shows you what's changed and asks before installing anything. Each update is signed, and Bin Man checks that signature, and Apple's notarization, before it replaces itself. A collection in progress always finishes first.
 
-- **Check now:** Bin Man › Check for Updates…, or "Updates…" in the menu bar glance.
+- **Check now:** Bin Man › Check for Updates…, or "Updates" in the menu bar glance.
 - **Turn automatic checks off:** Settings › General › Updates. Nothing about you or your files is sent; the check is a plain download of the list.
 
 ## Using it
@@ -33,7 +33,7 @@ From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-p
 4. **Changed your mind?** "Put it back" in the bottom bar, or "Hauls", moves a collection back out of the Trash to where each thing was. It never overwrites anything that's appeared there since.
 5. **Emptying the Trash** is its own, separately confirmed action on the Trash bin. It's the only thing Bin Man deletes for good.
 
-Drag files or folders onto the street or the menu bar icon to put them out too. The menu bar shows free space, the kerb, the next bin day and the last haul.
+Drag files or folders onto the street or the menu bar icon to put them out too. The menu bar shows free space (with the kerb's share marked), the kerb, the next bin day and the last haul, which it can put back for a day.
 
 **Old projects.** The Old projects bin finds `node_modules`, `.build`, `target`, `Pods`, `.venv` and similar folders in projects you haven't worked on for a while (90 days by default), each only when the file that rebuilds it is right beside it. It looks in `~/Developer`, `~/Projects`, `~/Code` and the other usual places that exist, plus any folder you add. "Keep this project" stops it suggesting anything inside one.
 
@@ -85,10 +85,10 @@ You need macOS 14 or later and Xcode (or its command line tools) with Swift 6.
 ```sh
 git clone https://github.com/stevenmckinnon/bin-man.git
 cd bin-man
-scripts/build-app.sh --open      # builds build/Bin Man.app, signed for this Mac, and opens it
+scripts/build-app.sh --open      # builds build/Bin Man Dev.app, signed for this Mac, and opens it
 ```
 
-A build of your own is a development build: it never checks for updates (only released copies do), and its About window says so.
+A build of your own is a development build called Bin Man Dev, with hazard stripes and a DEV sign on its icon: it never checks for updates (only released copies do), its About window says so, and macOS asks for its permissions separately from an installed Bin Man's.
 
 ## Development
 
@@ -120,7 +120,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
 | `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…` | Read-only looks at this Mac: the old projects he'd list, or what an app's uninstall card would show (with the match evidence). They print and change nothing. |
 | `--render-uninstall`, `--render-projects` | The uninstall card in every state (light and dark) and the Old projects list. |
-| `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
+| `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`, `--dev`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
 | `--almanac season/occasion/weather` | Pretend it's another day on the street. |
 | `--mcp` | Head office's tool server on stdio; started by the Claude CLI, not by people. |
 | `BINMAN_FRAME_STATS=1` | Prints the street's frame rate and draw time. |

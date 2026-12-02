@@ -288,8 +288,9 @@ extension UninstallPlan {
     @Test func groupContainersByEntitlementOrTeamAndShared() throws {
         try mac.app("Notes Pro.app", id: "com.vendor.notespro")
         try mac.app("Notes Lite.app", id: "com.vendor.noteslite")
-        mac.signing.byName["Notes Pro.app"] = AppSigning(teamID: "ABCDE12345", appGroups: ["group.com.vendor.shared", "ABCDE12345.com.vendor.notespro.widgets"])
-        mac.signing.byName["Notes Lite.app"] = AppSigning(teamID: "ABCDE12345", appGroups: ["group.com.vendor.shared"])
+        mac.signing.byName["Notes Pro.app"] = AppSigning(teamID: "ABCDE12345", appGroups: ["group.com.vendor.shared", "ABCDE12345.com.vendor.notespro.widgets"],
+                                                         verified: true)
+        mac.signing.byName["Notes Lite.app"] = AppSigning(teamID: "ABCDE12345", appGroups: ["group.com.vendor.shared"], verified: true)
         try mac.libraryDir("Group Containers/group.com.vendor.shared")
         try mac.libraryDir("Group Containers/ABCDE12345.com.vendor.notespro.widgets")
         try mac.libraryDir("Group Containers/ABCDE12345.com.vendor.notespro")
@@ -624,7 +625,12 @@ extension UninstallPlan {
         #expect(first.collected.isEmpty && first.failed.count == 3 && kerb.count == 3)
         #expect(first.failed.allSatisfy { $0.problem.code == .waiting })
         try FileManager.default.removeItem(atPath: plan.app.path)
-        #expect(lorry().collect(kerb: &kerb, history: &history, trigger: .manual).collected.count == 3)
+        // Once it's gone they go, except its container: with the app gone, whose that is can't be
+        // worked out again from the app, and the kerb's own record of it isn't enough.
+        let second = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(second.collected.count == 2 && second.failed.count == 1)
+        #expect(second.failed.first?.item.path.hasSuffix("Containers/com.figma.Desktop") == true)
+        #expect(mac.home.exists("Library/Containers/com.figma.Desktop"))
     }
 
     @Test func anAppRemovedBehindOurBackDropsOff() throws {

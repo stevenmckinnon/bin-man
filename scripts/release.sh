@@ -51,6 +51,15 @@
 #  10. The website: `npm run deploy` in site/, if site/ is clean and is what origin/main has, then
 #      https://thebinman.app must show the version. Nothing to do if it already does.
 #
+# Built apps don't pile up (each one is another "Bin Man" in Launchpad and Spotlight). The release
+# build's own build/Bin Man.app is removed as soon as it's copied into build/release/<version>/.
+# Once step 8 has seen the release live (or a rerun or --post-only, not --dry-run, finds it out), the
+# .app in build/release/<version>/ goes too, and any release-id build/Bin Man.app. Every run that
+# builds removes the .app from older versions' folders. The DMGs, notarization records, staged/ and
+# logs stay, and a copy of the app's Info.plist is kept beside them (build/release/<version>/Info.plist)
+# because the appcast step reads the build number and minimum macOS from it when a rerun reuses the
+# DMG. update-test.sh needs only the DMG.
+#
 # One-time setup (all done for this Mac):
 #   - "Developer ID Application" certificate in the login keychain (BINMAN_DEVELOPER_ID overrides).
 #   - notarytool profile: xcrun notarytool store-credentials binman --apple-id … --team-id X6J2X5D8W6
@@ -139,6 +148,44 @@ post_tmp() { # a throwaway directory, removed however the script ends
   trap 'rm -rf "$POST_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+}
+
+# Removes the built .app bundles in a release folder (build/release/<version>/), keeping everything
+# else, and first a copy of the app's Info.plist there if there isn't one: a rerun that reuses the
+# DMG reads its build number and minimum macOS from it. An app whose Info.plist can't be copied stays.
+remove_built_apps() { # <release folder>
+  local dir="$1" app
+  for app in "$dir"/*.app; do
+    [[ -d "$app" ]] || continue
+    if [[ ! -f "$dir/Info.plist" ]] && ! cp "$app/Contents/Info.plist" "$dir/Info.plist" 2>/dev/null; then
+      note "kept $app (couldn't keep a copy of its Info.plist)"; continue
+    fi
+    rm -rf "$app" && note "removed $app"
+  done
+}
+# build/Bin Man.app, if it's a release build (the released bundle id); never a development or
+# update-test build.
+remove_stray_release_build() {
+  local stray="build/Bin Man.app"
+  [[ -d "$stray" ]] || return 0
+  [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$stray/Contents/Info.plist" 2>/dev/null)" == "$BUNDLE_ID" ]] || return 0
+  rm -rf "$stray" && note "removed $stray"
+}
+# The apps in the folders of versions older than this one. The newest version's own (a dry run's,
+# which the real run reuses) is never touched here.
+remove_older_built_apps() {
+  local dir v
+  for dir in build/release/*/; do
+    [[ -d "$dir" ]] || continue
+    v="$(basename "$dir")"
+    is_version "$v" && newer "$VERSION" "$v" || continue
+    remove_built_apps "${dir%/}"
+  done
+}
+# After the release is live: this version's app, and a stray release build, are no longer needed.
+remove_released_apps() {
+  remove_built_apps "$WORK"
+  remove_stray_release_build
 }
 
 fetch() { curl -fsSL --connect-timeout 15 --max-time 60 -H "Cache-Control: no-cache" "$1?$(date +%s)"; }
@@ -350,6 +397,7 @@ post_only() {
   if newer "$newest" "$VERSION"; then fail "$newest is out, which is newer than $VERSION: run this for $newest instead; nothing was changed"; fi
   [[ "$newest" == "$VERSION" ]] || fail "$VERSION isn't out (the live appcast's newest is $newest); nothing was changed"
   note "the live appcast offers $VERSION"
+  [[ $DRY == 1 ]] || remove_released_apps
   if [[ $DRY == 0 ]] && ! git fetch --quiet origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; then
     TAP_STATE="couldn't fetch origin/$BRANCH"; SITE_STATE="$TAP_STATE"; post_summary 1 1
   fi
@@ -453,6 +501,7 @@ if [[ $DRY == 0 && $RESUMING == 1 && $REBUILD == 1 ]]; then
   fail "the release commit is already made, so --rebuild would publish a DMG its appcast entry isn't signed for"
 fi
 [[ $REBUILD == 1 ]] && rm -rf "$WORK" && mkdir -p "$WORK"
+remove_older_built_apps
 
 step "Running the tests"
 if swift test > "$WORK/tests.log" 2>&1; then
@@ -541,12 +590,13 @@ if dmg_is_done; then
 elif [[ $DRY == 0 && $RESUMING == 1 ]]; then
   fail "the release commit is made, but its DMG ($(cask_value sha256 "$CASK")) isn't in $WORK; another build wouldn't match its appcast entry"
 else
-  rm -rf "$APP" "$DMG" "$WORK/dmg.done"
+  rm -rf "$APP" "$DMG" "$WORK/dmg.done" "$WORK/Info.plist"
   step "Building the release app"
   # The build number is the version itself: Sparkle compares it, and it has to keep rising
   # whatever happens to the git history (a commit count would restart after a squash).
   BINMAN_VERSION="$VERSION" BINMAN_BUILD_NUMBER="$VERSION" scripts/build-app.sh --release --no-sign
   ditto "build/Bin Man.app" "$APP"
+  remove_stray_release_build   # build-app.sh's copy: nothing uses it now, and it's one more Bin Man in Launchpad
   PLIST="$APP/Contents/Info.plist"
   pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST" 2>/dev/null; }
   [[ "$(pb CFBundleShortVersionString)" == "$VERSION" ]] || fail "Info.plist version isn't $VERSION"
@@ -613,6 +663,7 @@ else
     xcrun stapler validate "$DMG" | tail -1 | sed 's/^/    /'
     spctl -a -t open --context context:primary-signature -v "$DMG" 2>&1 | sed 's/^/    /'
   fi
+  cp "$APP/Contents/Info.plist" "$WORK/Info.plist"   # for a rerun that reuses the DMG after the app is gone
   shasum -a 256 "$DMG" | awk '{print $1}' > "$WORK/dmg.done"
   echo "$FINGERPRINT" > "$WORK/source"
 fi
@@ -641,7 +692,10 @@ else
 fi
 # The entry, newest first, with the release notes embedded as Markdown (Sparkle shows them in the
 # update window). Written here rather than by generate_appcast, so only sign_update ever needs the key.
-APP_PLIST="$WORK/Bin Man.app/Contents/Info.plist"
+# From the app, or once it's been removed (after the release, or an older version's), the copy kept beside the DMG.
+APP_PLIST="$APP/Contents/Info.plist"
+[[ -f "$APP_PLIST" ]] || APP_PLIST="$WORK/Info.plist"
+[[ -f "$APP_PLIST" ]] || fail "neither $APP nor $WORK/Info.plist is there to read the build number from (--rebuild builds it again)"
 BUILDNUM="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PLIST")"
 MINOS="$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$APP_PLIST")"
 python3 - appcast.xml "$STAGED/appcast.xml" "$VERSION" "$BUILDNUM" "$MINOS" "$TAG" "$SIZE" "$EDSIG" "$NOTES" "$REPO" <<'PY'
@@ -726,7 +780,7 @@ if [[ $DRY == 1 ]]; then
     tap_diff
   fi
   step "Dry run finished. Nothing in the tree, git or GitHub was changed."
-  note "Artifacts: $WORK/ (app, DMG, Bin-Man.dmg copy, staged/, github-release.md)"
+  note "Artifacts: $WORK/ (app, DMG, Bin-Man.dmg copy, staged/, github-release.md, Info.plist); the app is removed once the release is live"
   [[ $NOSIGN == 1 ]] && note "Unsigned: no Developer ID, no notarization, a throwaway Sparkle key. Not for publishing."
   cat <<EOF
 
@@ -805,4 +859,8 @@ if [[ -n "$missing" ]]; then
   TAP_STATE="$missing"; SITE_STATE="$missing"
   post_summary 1 1
 fi
+# It's out, and nothing after this needs the app (the tap and the update test use the DMG; a rerun
+# reuses the DMG and reads $WORK/Info.plist).
+step "Removing the built app (keeping the DMG)"
+remove_released_apps
 post_release

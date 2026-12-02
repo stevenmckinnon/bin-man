@@ -13,6 +13,13 @@ public protocol InstalledFacts: Sendable {
     func spotlightIDs() -> Set<String>
     /// False when the system's answers can't be trusted (LaunchServices doesn't even know Finder).
     var answers: Bool { get }
+    /// Where LaunchServices knows apps with this bundle id, on any disk. Uninstalling asks this of
+    /// the app's own ids: a copy, or another program, anywhere else means they're shared.
+    func appPaths(withID id: String) -> [String]
+}
+
+extension InstalledFacts {
+    public func appPaths(withID id: String) -> [String] { [] }
 }
 
 /// The real Mac.
@@ -24,6 +31,10 @@ public struct SystemInstalledFacts: InstalledFacts {
     }
 
     public var answers: Bool { knowsApp(withID: "com.apple.finder") }
+
+    public func appPaths(withID id: String) -> [String] {
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).map(\.path)
+    }
 
     public func runningIDs() -> Set<String> {
         var ids = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))

@@ -55,4 +55,36 @@ import Testing
         info[UpdatePolicy.testFeedKey] = "https://example.com/appcast.xml"
         #expect(!decide(id: testID, info: info, isolated: true).isActive)
     }
+
+    @Test func aDevelopmentBuildNeverChecksEvenWithAFeed() {
+        let devID = Self.id + BundleIdentity.developmentSuffix
+        #expect(decide(id: devID) == .inert("Development build"))
+        #expect(!decide(path: "/repo/build/Bin Man Dev.app", id: devID).isActive)
+        var info = Self.release
+        info[UpdatePolicy.testFeedKey] = "http://127.0.0.1:8123/appcast.xml"
+        #expect(!decide(id: devID, info: info, isolated: true).isActive)
+    }
+}
+
+/// The development build ("Bin Man Dev") lives under its own bundle id, so macOS keeps its
+/// permissions apart from the released app's.
+@Suite struct BundleIdentityTests {
+    @Test func whichIsWhich() {
+        #expect(BundleIdentity.isDevelopment("uk.co.stevenmckinnon.binman.dev"))
+        #expect(!BundleIdentity.isDevelopment(BundleIdentity.released))
+        #expect(!BundleIdentity.isDevelopment("uk.co.stevenmckinnon.binman.updatetest"))
+        #expect(!BundleIdentity.isDevelopment(nil))
+        // Still Bin Man to the guards that keep him from quitting or uninstalling himself.
+        #expect(("uk.co.stevenmckinnon.binman.dev").hasPrefix(MemoryExclusions.ownBundleIDPrefix))
+    }
+
+    @Test func whereAFirstLaunchTakesItsPreferencesFrom() {
+        #expect(BundleIdentity.preferenceSeeds(for: "uk.co.stevenmckinnon.binman.dev")
+                == ["uk.co.stevenmckinnon.binman", "local.binman.app"])
+        #expect(BundleIdentity.preferenceSeeds(for: BundleIdentity.released) == ["local.binman.app"])
+        #expect(BundleIdentity.preferenceSeeds(for: "uk.co.stevenmckinnon.binman.updatetest") == ["local.binman.app"])
+        #expect(BundleIdentity.preferenceSeeds(for: "local.binman.app").isEmpty)
+        // The released app never takes the development build's.
+        #expect(!BundleIdentity.preferenceSeeds(for: BundleIdentity.released).contains { $0.hasSuffix(".dev") })
+    }
 }

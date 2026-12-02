@@ -104,7 +104,7 @@ enum ChatRender {
     }
 
     static func sampleResults() -> [ScanResult] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = AppPaths.realHome
         let sizes: [String: [Int64]] = [
             "caches": [2_400_000_000, 610_000_000, 380_000_000, 220_000_000, 90_000_000],
             "logs": [180_000_000, 42_000_000],

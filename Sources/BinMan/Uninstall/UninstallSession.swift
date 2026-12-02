@@ -163,13 +163,16 @@ extension BinManModel {
         showWindowForUninstall?()
         let apps = kerb.appPolicy, policy = kerb.policy, signing = kerb.signing
         let folders = UninstallPlanner.appFolders(roots: kerb.appRoots)
+        // Where else things claim ids (background items, helpers, plug-ins, LaunchServices). Not in
+        // an isolated run: the real Mac's answers are no business of a test instance.
+        let world = AppPaths.isIsolated ? nil : kerb.installedWorld()
         Task { [weak self] in
             let result: Result<(UninstallPlan, Bool), UninstallRefusal> = await Task.detached(priority: .userInitiated) {
                 // An app that passes everything but "you may move it" gets the leftovers-only tidy.
                 switch apps.inspect(url) {
                 case .failure(let refusal): return .failure(refusal)
                 case .success(let found):
-                    return .success((UninstallPlanner(policy: policy, appFolders: folders, signing: signing).plan(for: found.info), !found.movable))
+                    return .success((UninstallPlanner(policy: policy, appFolders: folders, signing: signing, world: world).plan(for: found.info), !found.movable))
                 }
             }.value
             guard let self, self.uninstall?.id == session.id else { return }

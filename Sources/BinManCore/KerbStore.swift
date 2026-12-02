@@ -55,7 +55,9 @@ public struct UninstallTag: Codable, Sendable, Hashable {
     public let app: String
     public let bundleID: String
     public let role: Role
-    /// The app as approved (role `app` only): collection refuses it if any of it has changed.
+    /// The app as approved: collection refuses it if any of it has changed. On a leftover, the app
+    /// it goes with (absent from those put out before this was recorded), so its containers are
+    /// only ever matched against that same app, wherever it is by then.
     public let approved: ApprovedApp?
     /// The ids and group names whose containers belong to the app (see `LeftoverPolicy`).
     public let owners: [String]
@@ -490,7 +492,7 @@ public struct KerbStore: Sendable {
                                                                     leftBehind: leftBehind.isEmpty ? nil : leftBehind.map(\.path),
                                                                     leftBehindBytes: leftBehind.isEmpty ? nil : leftBehind.reduce(0) { $0 + $1.bytes }))))
         insertLeftovers(leftovers, group: group, name: name, bundleID: approved.bundleID, owners: owners, policy: policy,
-                        leftoversOnly: nil, appPath: approved.path, now: now)
+                        leftoversOnly: nil, appPath: approved.path, approved: approved, now: now)
         return (.added, group)
     }
 
@@ -502,20 +504,23 @@ public struct KerbStore: Sendable {
     public mutating func putOutLeftovers(app info: AppBundleInfo, leftovers: [Leftover], owners: [String],
                                          apps: AppBundlePolicy, policy: PathPolicy, group: String = UUID().uuidString,
                                          now: Date = Date()) -> (outcome: KerbAddOutcome, group: String?) {
+        let approved: ApprovedApp
         switch apps.inspect(info.url) {
         case .failure(let refusal): return (.refused(refusal.reason), nil)
         case .success(let found):
             guard found.info.bundleID == info.bundleID else { return (.refused(UninstallRefusal.changed.reason), nil) }
             if found.movable { return (.refused("Bin Man can move this app now; uninstall it instead."), nil) }
+            approved = ApprovedApp(found.info)
         }
         let before = items.count
         insertLeftovers(leftovers, group: group, name: info.name, bundleID: info.bundleID, owners: owners, policy: policy,
-                        leftoversOnly: true, appPath: info.path, now: now)
+                        leftoversOnly: true, appPath: info.path, approved: approved, now: now)
         return items.count > before ? (.added, group) : (.alreadyOut, nil)
     }
 
     private mutating func insertLeftovers(_ leftovers: [Leftover], group: String, name: String, bundleID: String,
-                                          owners: [String], policy: PathPolicy, leftoversOnly: Bool?, appPath: String?, now: Date) {
+                                          owners: [String], policy: PathPolicy, leftoversOnly: Bool?, appPath: String?,
+                                          approved: ApprovedApp?, now: Date) {
         for leftover in leftovers {
             let url = URL(fileURLWithPath: leftover.path)
             guard !contains(path: leftover.path), !Self.ancestors(of: leftover.path).contains(where: contains(path:)),
@@ -527,7 +532,7 @@ public struct KerbStore: Sendable {
             insert(KerbItem(path: leftover.path, bytes: leftover.bytes, binID: Self.uninstallBinID,
                             sourceID: Self.uninstallLeftoverSource, added: now,
                             origin: .uninstall(UninstallTag(group: group, app: name, bundleID: bundleID,
-                                                            role: .leftover, owners: owners, kind: leftover.kind,
+                                                            role: .leftover, approved: approved, owners: owners, kind: leftover.kind,
                                                             leftoversOnly: leftoversOnly, appPath: appPath))))
         }
     }

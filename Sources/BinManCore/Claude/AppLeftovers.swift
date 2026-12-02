@@ -84,7 +84,7 @@ public struct AppLeftovers {
 
         for place in Place.removedAppPlaces {
             let folder = (library as NSString).appendingPathComponent(place.rawValue)
-            guard policy.mayListResolved(folder), let names = try? QuietFolder.names(folder) else { continue }
+            guard Self.isOwnFolder(folder, policy: policy), let names = try? QuietFolder.names(folder) else { continue }
             for name in names {
                 guard !name.hasPrefix(".") else { continue }
                 let path = (folder as NSString).appendingPathComponent(name)
@@ -95,10 +95,14 @@ public struct AppLeftovers {
                 // those are what's reported.
                 var targets = [path]
                 if place == .containers {
+                    // Only a caches folder that really is inside the container: a link anywhere on
+                    // the way (the container, Data, Library or Caches) could lead into a private
+                    // place or out of home, and its names would go to head office.
                     let caches = (path as NSString).appendingPathComponent("Data/Library/Caches")
-                    guard policy.mayListResolved(caches) else { continue }
+                    guard Self.isOwnFolder(caches, policy: policy) else { continue }
                     targets = ((try? QuietFolder.names(caches)) ?? [])
                         .filter { !$0.hasPrefix(".") }.map { (caches as NSString).appendingPathComponent($0) }
+                        .filter { !KerbStore.isSymlink($0) }
                 }
                 for target in targets {
                     guard policy.mayListResolved(target) else { continue }
@@ -202,8 +206,59 @@ public struct AppLeftovers {
 
     static func isApple(_ owner: String) -> Bool {
         let lower = owner.lowercased()
-        return lower.hasPrefix("com.apple") || lower.hasPrefix("apple") || lower.hasPrefix("group.com.apple")
-            || lower.hasPrefix("systemgroup.") || lower.hasPrefix(".globalpreferences") || lower == "loginwindow"
+        if lower.hasPrefix("com.apple") || lower.hasPrefix("apple") || lower.hasPrefix("group.com.apple")
+            || lower.hasPrefix("systemgroup.") || lower.hasPrefix(".globalpreferences") || lower == "loginwindow" { return true }
+        // However it's spelled (`com..apple`, `COM.Apple.`), and behind a team and a `group` or
+        // `groups` part (`ABCDE12345.com.apple.foo`, `243LU875E5.groups.com.apple.podcasts`), the
+        // team in either case (owners are recorded lowercased). Erring this way only leaves more alone.
+        if isAppleID(owner) || isAppleID(plainID(owner.uppercased())) { return true }
+        let plain = withoutTeam(owner)
+        return plain != owner && isApple(plain)
+    }
+
+    /// `ABCDE12345.com.foo.App` → `com.foo.App`: a group container's name without its team.
+    static func withoutTeam(_ owner: String) -> String {
+        let parts = owner.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 3, isTeamID(String(parts[0])) else { return owner }
+        return parts.dropFirst().joined(separator: ".")
+    }
+
+    /// The id a ~/Library name stands for, for asking whose it is: no team, no `group.` or
+    /// `groups.`, lowercased.
+    static func plainID(_ owner: String) -> String {
+        var parts = idParts(withoutTeam(owner))
+        if parts.count >= 3, parts[0] == "group" || parts[0] == "groups" { parts.removeFirst() }
+        return parts.joined(separator: ".")
+    }
+
+    /// The parts of a bundle id, lowercased, with empty ones dropped: `COM..Apple.` is `com.apple`.
+    static func idParts(_ id: String) -> [String] {
+        id.lowercased().split(separator: ".").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Apple's namespace, however the id is spelled or cased: `com.apple`, `com.apple.Safari`,
+    /// `COM.Apple.`, `com..apple`. Nothing in it is ever a third-party app's.
+    static func isAppleID(_ id: String) -> Bool {
+        let parts = idParts(id)
+        return parts.count >= 2 && parts[0] == "com" && parts[1] == "apple"
+    }
+
+    /// An id is only the app's own claim. It's specific enough that whatever merely *starts* with it
+    /// (`com.figma.Desktop.helper` for `com.figma.Desktop`) is the same app's when it has three parts
+    /// or more and isn't Apple's. A two-part id (`com.vendor`) only ever matches exactly; one word
+    /// (`Signal`) is a name, not an id, and matches nothing as an id.
+    static func isSpecificID(_ id: String) -> Bool { idParts(id).count >= 3 && !isAppleID(id) }
+
+    /// `ABCDE12345`: ten capitals and digits, the shape of a developer team id.
+    static func isTeamID(_ part: String) -> Bool {
+        part.unicodeScalars.count == 10 && part.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("0"..."9").contains($0) }
+    }
+
+    /// A folder that is where it says it is (no link anywhere on the way: its real path is its own
+    /// spelling) and somewhere Bin Man may look. Nothing is ever listed through a link.
+    static func isOwnFolder(_ path: String, policy: PathPolicy) -> Bool {
+        guard let real = PathPolicy.realPath(path), PathPolicy.samePath(real, path) else { return false }
+        return policy.mayListResolved(real)
     }
 
     static func looksLikeBundleID(_ owner: String) -> Bool {

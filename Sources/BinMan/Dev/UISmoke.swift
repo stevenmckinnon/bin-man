@@ -16,7 +16,7 @@ import SwiftUI
 /// `close-quits` (with bin day and the menu bar icon off, closing the window quits).
 @MainActor
 final class UISmoke {
-    static var requested: Bool { CommandLine.arguments.contains("--ui-smoke") }
+    static var requested: Bool { AppModel.developerFlag("--ui-smoke") }
 
     private static var current: UISmoke?
 
@@ -66,7 +66,7 @@ final class UISmoke {
     /// Once the app has finished launching.
     static func startIfRequested() {
         let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--ui-smoke"), i + 1 < args.count else { return }
+        guard requested, let i = args.firstIndex(of: "--ui-smoke"), i + 1 < args.count else { return }
         let out = URL(fileURLWithPath: args[i + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let smoke = UISmoke(out: out, phase: phase)
@@ -1957,7 +1957,7 @@ final class UISmoke {
             // AppKit won't take a synthetic click on the status item (it isn't one of the app's own
             // windows' views), so the same view goes in a window of ours, with the real model.
             note("  (status item click not deliverable; hosting the glance in a test window)")
-            let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(app.memory)
+            let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(app.memory).environment(\.wornHat, model.hat)
                 .defaultAppStorage(AppPaths.defaults))
             let panel = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 320, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
             panel.title = "Glance (test)"
@@ -2082,7 +2082,8 @@ final class UISmoke {
         step("memory: back to the bins, and from the menu bar glance")
         await click("Back to the bins", role: .button)
         check(!memory.panelOpen, "Back to the bins closes it")
-        let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(memory)
+        let lineAllowed = memory.lineAllowed
+        let host = NSHostingView(rootView: MenuBarView().environment(app).environment(model).environment(memory).environment(\.wornHat, model.hat)
             .defaultAppStorage(AppPaths.defaults))
         let panel = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 320, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
@@ -2091,12 +2092,21 @@ final class UISmoke {
         panel.makeKeyAndOrderFront(nil)
         await SmokeKit.sleep(0.6)
         check(memory.glanceOpen, "the glance counts as looking")
-        check(hasText("Memory", in: panel), "the glance has its memory line")
+        check(!hasText("Memory", in: panel), "at normal pressure the glance doesn't mention memory")
+        // Tight, with no word on the street about it (that's checked further on).
+        memory.lineAllowed = { false }
+        memory.simulate(.warning)
+        await SmokeKit.wait(4) { self.hasText("Memory", in: panel) }
+        panel.setContentSize(host.fittingSize)
+        await SmokeKit.sleep(0.3)
+        check(hasText("Memory", in: panel), "tight: the glance has its memory line")
         snap("memory-glance", panel)
         dump(panel, "memory-glance")
-        await click("Show what's using memory", in: panel)
+        await click("Memory", role: .button, in: panel, exact: false)
         await SmokeKit.sleep(0.5)
-        check(memory.panelOpen, "Details… in the glance opens the panel")
+        check(memory.panelOpen, "the glance's memory line opens the panel")
+        memory.simulate(.normal)
+        memory.lineAllowed = lineAllowed
         panel.close()
         await SmokeKit.sleep(0.3)
         if let bin = model.results.first(where: { $0.id != model.selectedCategoryID })?.id { model.choose(bin) }

@@ -61,6 +61,9 @@ public struct Collector: Sendable {
         public let outcome: Outcome
         /// Why it didn't go, with a fixed code and the underlying error. Nil when it went.
         public var problem: CollectProblem? = nil
+        /// For an app: what it said about itself when it was checked, right before it went. Its
+        /// leftovers' containers are matched against this, never against what the kerb recorded.
+        public var app: AppBundleInfo? = nil
     }
 
     public let policy: PathPolicy
@@ -113,6 +116,7 @@ public struct Collector: Sendable {
                     report = Report(item: item, outcome: .refused(why), problem: CollectProblem(code: .running, message: why))
                 } else {
                     report = attempt(info.url, item: item)
+                    report.app = info
                 }
             }
         } else {

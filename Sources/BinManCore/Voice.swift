@@ -739,6 +739,16 @@ public enum Voice {
                     "Ooh, \(name). I'll dust a spot on the shelf."])
     }
 
+    /// Under a new trophy he can wear (see `LostProperty`).
+    public static let canWearIt = "He can wear that."
+
+    /// Over the lost-property pegs.
+    public static let pegsTitle = "Lost property"
+    public static let pegsHint = "Click something to put it on him. Click it again to take it off."
+    public static let whateverHeLikes = "Whatever he likes"
+    public static let whateverHeLikesHelp = "Leave it to him: the Santa hat at Christmas, nothing the rest of the year."
+    public static let onHisHead = "On his head"
+
     public static var shelfEmpty: String {
         say(["Nothing on the shelf yet. Collect something and we'll make a start.",
              "Bare shelf. Hermit crabs can't abide a bare shelf. Let's get hauling.",

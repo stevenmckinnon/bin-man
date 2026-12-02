@@ -53,13 +53,59 @@ public enum AppPaths {
     // MARK: Reading
 
     /// The real data folder, whatever isolation says. For checks only; never write here from a dev flag.
+    /// Built from the account's home, like everything else here (see `realHome`).
     public static var realDataDirectory: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return support.appendingPathComponent("BinMan", isDirectory: true)
+        realHome.appendingPathComponent("Library/Application Support/BinMan", isDirectory: true)
     }
 
-    public static var realHome: URL { FileManager.default.homeDirectoryForCurrentUser }
+    /// The user's real home folder, as the account database has it (`getpwuid`). Not Foundation's
+    /// `homeDirectoryForCurrentUser`, `NSHomeDirectory()` or `HOME`: those follow `CFFIXED_USER_HOME`
+    /// and `HOME` in the environment, which whoever starts Bin Man chooses, and a home moved
+    /// somewhere else would move every private place `PathPolicy` keeps out of sight with it.
+    /// The developer's stand-in home is `--home`, which `home` honours and this never does.
+    public static var realHome: URL { accountHome }
+
+    private static let accountHome: URL = {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = accountHomePath() else {
+            // Not expected on a working Mac; Foundation's answer is better than none.
+            let fallback = FileManager.default.homeDirectoryForCurrentUser
+            log.fault("No home folder in the account database; using \(fallback.path, privacy: .private)")
+            return fallback
+        }
+        for name in ["CFFIXED_USER_HOME", "HOME"] {
+            if let value = environment[name], value != path, (value as NSString).standardizingPath != path {
+                log.notice("Ignoring \(name, privacy: .public) from the environment; the account's home folder is used")
+            }
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+
+    /// `pw_dir` for this process's user, or nil if the account database has no usable answer.
+    static func accountHomePath(uid: uid_t = getuid()) -> String? {
+        var entry = passwd()
+        var result: UnsafeMutablePointer<passwd>?
+        var size = max(Int(sysconf(Int32(_SC_GETPW_R_SIZE_MAX))), 4096)
+        while true {
+            var buffer = [CChar](repeating: 0, count: size)
+            // `pw_dir` points into the buffer, so it's read while the buffer is pinned.
+            let (status, path): (Int32, String?) = buffer.withUnsafeMutableBufferPointer { buf in
+                let status = getpwuid_r(uid, &entry, buf.baseAddress!, buf.count, &result)
+                guard status == 0, result != nil, let dir = entry.pw_dir else { return (status, nil) }
+                return (status, String(cString: dir))
+            }
+            if status == ERANGE, size < 1 << 20 { size *= 4; continue }
+            guard let path, path.hasPrefix("/") else { return nil }
+            return path
+        }
+    }
+
+    /// `~` and `~/…` against the real home; anything else as given.
+    static func expandingTilde(_ path: String) -> String {
+        if path == "~" { return realHome.path }
+        if path.hasPrefix("~/") { return realHome.appendingPathComponent(String(path.dropFirst(2))).path }
+        return path
+    }
 
     /// The current isolation, if any. Reading it freezes the configuration.
     public static var isolation: Isolation? {
@@ -82,7 +128,7 @@ public enum AppPaths {
     }
 
     private static let resolvedRealHome: URL = {
-        let real = FileManager.default.homeDirectoryForCurrentUser
+        let real = realHome
         return PathPolicy.realPath(real.path).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? real
     }()
 
@@ -99,11 +145,11 @@ public enum AppPaths {
     }()
 
     /// The arguments that hand this process's isolation on to a child (`BinMan --mcp`).
+    /// The only extra shape `ToolServerCommandLine` accepts after `--mcp`.
     public static var childArguments: [String] {
         guard let isolation else { return [] }
-        var args = ["--data-dir", isolation.dataDirectory.path]
-        if let home = isolation.home { args += ["--home", home.path] }
-        return args
+        return Array(ToolServerCommandLine.arguments(dataDirectory: isolation.dataDirectory.path,
+                                                     home: isolation.home?.path).dropFirst())
     }
 
     // MARK: Isolating
@@ -126,7 +172,7 @@ public enum AppPaths {
 
     /// Checks the folders and creates the data folder. Changes nothing global.
     public static func validate(dataDirectory raw: String, home rawHome: String?) throws -> Isolation {
-        let expanded = (raw as NSString).expandingTildeInPath
+        let expanded = expandingTilde(raw)
         guard expanded.hasPrefix("/") else { throw IsolationError.notAbsolute(raw) }
         let dataURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
         // Checked before anything is created: a refused path must leave no trace (the first
@@ -155,7 +201,7 @@ public enum AppPaths {
         }
         var homeURL: URL?
         if let rawHome {
-            let h = (rawHome as NSString).expandingTildeInPath
+            let h = expandingTilde(rawHome)
             guard h.hasPrefix("/") else { throw IsolationError.notAbsolute(rawHome) }
             guard let resolved = PathPolicy.realPath(h) else { throw IsolationError.homeMissing(h) }
             let realHomePath = PathPolicy.realPath(realHome.path) ?? realHome.path

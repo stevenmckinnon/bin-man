@@ -174,8 +174,8 @@ final class KerbModel {
         defer { isCollecting = false }
         let lorry = Lorry(collector: Collector(policy: policy, trasher: trasher, apps: appPolicy, running: running,
                                                movedOut: MovedOutGuard(world: installedWorld())), bins: bins)
-        let items = kerb.items
-        let trip = await Task.detached(priority: .userInitiated) { lorry.run(items, trigger: trigger) }.value
+        let items = kerb.items, earlier = history.hauls
+        let trip = await Task.detached(priority: .userInitiated) { lorry.run(items, trigger: trigger, earlier: earlier) }.value
         Lorry.apply(trip, kerb: &kerb, history: &history)
         if let haul = trip.haul { restorable.insert(haul.id) }
         save([.kerb, .history])

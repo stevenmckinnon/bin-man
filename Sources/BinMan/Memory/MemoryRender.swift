@@ -39,7 +39,7 @@ enum MemoryRender {
                         if let app = models[level] {
                             VStack(alignment: .leading, spacing: 8) {
                                 caption("Menu bar glance, \(level.rawValue)")
-                                MenuBarView()
+                                MenuBarView(pretend: .init())
                                     .environment(app)
                                     .environment(app.model)
                                     .environment(app.memory)
@@ -85,7 +85,7 @@ enum MemoryRender {
         return app
     }
 
-    private static func settle(_ work: @escaping @MainActor () async -> Void) {
+    static func settle(_ work: @escaping @MainActor () async -> Void) {
         var done = false
         Task { @MainActor in
             await work()

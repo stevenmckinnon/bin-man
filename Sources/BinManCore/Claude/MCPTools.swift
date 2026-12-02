@@ -604,7 +604,7 @@ public struct MCPTools: Sendable {
         case .success(let read): info = read
         }
         let planner = UninstallPlanner(policy: env.policy, appFolders: env.uninstallRoots + Self.vendorFolders(in: env.uninstallRoots),
-                                       signing: env.signing)
+                                       signing: env.signing, world: env.world)
         let plan = planner.plan(for: info, measure: true, now: env.now())
         let items: [JSONValue] = plan.items.map { item in
             var f: [String: JSONValue] = ["path": .string(format.display(item.path)), "kind": .string(item.kind.title),

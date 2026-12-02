@@ -14,6 +14,8 @@ struct BinRunScene {
     /// 0 day, 1 dusk, 2 night, 3 dawn.
     let skyPhase: Int
     var almanac = Almanac(season: .autumn, occasion: nil, weather: .clear)
+    /// What's on his head (see `StreetScene.wearing`).
+    var wearing: Wearing = .whateverHeLikes
     /// Seconds, for flapping, bobbing and twinkling.
     let t: Double
     var line = ""
@@ -283,7 +285,9 @@ struct BinRunScene {
         var crab = PixelCrab(t: t, mood: .idle, frozen: reduceMotion && crashAgo == nil)
         crab.fixedX = true
         crab.outlined = true
-        if almanac.isChristmas { crab.hat = .tall }
+        if let hat = LostProperty.onHead(wearing, earned: { _ in true }, almanac: almanac) {
+            crab.hat = PixelCrab.Hat(kit: hat.id, size: .tall)
+        }
         var x = Double(crabLeft), lift = height / Self.u
         if let crashAgo {
             // Knocked back and over, a little hop, then flat on his back.

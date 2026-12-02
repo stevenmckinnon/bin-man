@@ -9,7 +9,7 @@ enum DevRender {
     static func settings(to url: URL) {
         let app = AppModel(persist: false)
         app.settings.binDay.enabled = true
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = AppPaths.realHome
         // In-memory keep list (the model isn't persisted), so nothing real changes.
         app.model.kerb.keep(home.appendingPathComponent("Downloads/Taxes 2019"))
         app.model.kerb.keep(home.appendingPathComponent("Movies/Wedding raw footage"))
@@ -48,30 +48,88 @@ enum DevRender {
         Snapshot.write(sheet, to: url)
     }
 
+    /// The glance in every state, light (`out.png`), dark (`out-dark.png`) and both with increased
+    /// contrast (`out-contrast.png`, `out-contrast-dark.png`). A pretend Mac: nothing real is read.
     static func menuBar(to url: URL) {
-        let full = AppModel(persist: false)
-        full.settings.binDay.enabled = true
+        let now = Date()
         let (kerb, hauls) = KerbRender.sampleKerb()
-        full.model.kerb.loadSample(kerb: kerb, hauls: hauls, restorable: [])
-        full.model.speech = Voice.binDayWaiting(count: kerb.count, bytes: kerb.totalBytes)
+        let recent = Haul(date: now.addingTimeInterval(-20), trigger: .manual,
+                          items: kerb.items.map { Haul.Item(originalPath: $0.path, bytes: $0.bytes, trashPath: "/x", binID: $0.binID) })
 
-        let empty = AppModel(persist: false)
-        empty.model.speech = "Kerb's empty. Tick something and I'll carry it out."
+        func prepared(kerb contents: KerbStore = KerbStore(items: []), hauls: [Haul] = [], restorable: Set<UUID> = [],
+                      saying line: String, disk: DiskStats? = DiskStats(total: 494_380_000_000, available: 119_310_000_000),
+                      _ edit: (AppModel) -> Void = { _ in }) -> AppModel {
+            let app = AppModel(persist: false)
+            app.model.skipLaunch()
+            app.model.disk = disk
+            app.settings.binDay.enabled = true
+            app.model.kerb.loadSample(kerb: contents, hauls: hauls, restorable: restorable)
+            app.model.speech = line
+            edit(app)
+            return app
+        }
+        let waiting = "\(kerb.count) things on the kerb. \(kerb.totalBytes.bytesString) waiting for the lorry."
+        let full = prepared(kerb: kerb, hauls: hauls, saying: waiting)
+        let empty = prepared(saying: "Kerb's empty. Tick something and I'll carry it out.") { $0.settings.binDay.enabled = false }
+        let scanning = prepared(kerb: kerb, hauls: hauls, saying: "Right then. Lids up, let's have a look.") {
+            $0.model.isScanning = true
+            $0.model.scanningBins = Set($0.model.bins.prefix(3).map(\.id))
+        }
+        let due = prepared(kerb: kerb, hauls: hauls, saying: Voice.binDayWaiting(count: kerb.count, bytes: kerb.totalBytes)) {
+            $0.settings.binDayState = BinDayState(handledThrough: now, lastBinDay: now.addingTimeInterval(60))
+        }
+        let collected = prepared(hauls: hauls + [recent], restorable: [recent.id],
+                                 saying: Voice.collected(recent.totalBytes, count: recent.itemCount))
+        let critical = prepared(kerb: kerb, hauls: hauls, saying: waiting) { $0.memory.simulate(.critical) }
+        MemoryRender.settle { await critical.memory.refresh() }
+        let huge = prepared(kerb: KerbStore(items: [
+            KerbItem(path: "/Users/someone/Movies/raw", bytes: 1_812_000_000_000, binID: "bigFiles", sourceID: "x", added: now, origin: .scan),
+        ]), hauls: [Haul(date: now.addingTimeInterval(-40 * 86_400), trigger: .manual, items: recent.items)],
+            saying: Voice.putOut(count: 1, kerbBytes: 1_812_000_000_000),
+            disk: DiskStats(total: 2_000_400_000_000, available: 640_000_000)) { $0.settings.binDay.weekday = 4 }
 
-        func panel(_ app: AppModel) -> some View {
-            MenuBarView()
-                .environment(app)
-                .environment(app.model)
-                .environment(app.memory)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+        // Bareheaded unless a state says otherwise, so the sheet doesn't change with the season.
+        typealias State = (name: String, app: AppModel, pretend: MenuBarView.Pretend, hat: Kit?)
+        func state(_ name: String, _ app: AppModel, _ pretend: MenuBarView.Pretend = .init(), hat: Kit? = nil) -> State {
+            (name, app, pretend, hat)
         }
-        let sheet = HStack(alignment: .top, spacing: 16) {
-            panel(full)
-            panel(empty)
+        let columns: [[State]] = [
+            [state("empty kerb, bin day off", empty), state("full kerb", full), state("after a collection", collected)],
+            [state("confirming", full, .init(confirming: true)), state("collecting", full, .init(work: .collecting)),
+             state("scanning", scanning)],
+            [state("bin day due", due), state("memory critical", critical), state("putting back", collected, .init(work: .puttingBack))],
+            [state("drop targeted", full, .init(dropTargeted: true)),
+             state("drop targeted, lorry loading", full, .init(dropTargeted: true, work: .collecting)),
+             state("Santa hat", full, hat: LostProperty.santa), state("nearly full disk, big numbers", huge)],
+        ]
+        func sheet(contrast: Bool) -> some View {
+            HStack(alignment: .top, spacing: 20) {
+                ForEach(columns.indices, id: \.self) { column in
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(columns[column], id: \.name) { one in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(one.name).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                MenuBarView(pretend: one.pretend)
+                                    .environment(one.app)
+                                    .environment(one.app.model)
+                                    .environment(one.app.memory)
+                                    .environment(\.wornHat, one.hat)
+                                    .background(Color(nsColor: .windowBackgroundColor))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .background(Color(nsColor: .underPageBackgroundColor))
+            .environment(\.pretendContrast, contrast)
         }
-        .padding(16)
-        .background(Color(nsColor: .underPageBackgroundColor))
-        Snapshot.write(sheet, to: url)
+        let base = url.deletingPathExtension().path
+        for (suffix, name) in [("", NSAppearance.Name.aqua), ("-dark", .darkAqua),
+                               ("-contrast", .accessibilityHighContrastAqua), ("-contrast-dark", .accessibilityHighContrastDarkAqua)] {
+            guard let look = NSAppearance(named: name) else { continue }
+            ChatRender.snapshot(sheet(contrast: suffix.hasPrefix("-contrast")), appearance: look, to: URL(fileURLWithPath: base + suffix + ".png"))
+        }
     }
 }

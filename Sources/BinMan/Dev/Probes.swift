@@ -224,7 +224,8 @@ enum Probes {
             print("\(info.name) \(info.version ?? "") · \(info.bundleID) · team \(info.teamID ?? "none") · groups \(info.signing.appGroups)")
             print("Inner bundle ids: \(info.innerBundleIDs)")
             let planner = UninstallPlanner(policy: PathPolicy(home: AppPaths.home, keep: keep),
-                                           appFolders: UninstallPlanner.appFolders(roots: AppBundlePolicy.liveRoots))
+                                           appFolders: UninstallPlanner.appFolders(roots: AppBundlePolicy.liveRoots),
+                                           world: AppPaths.isIsolated ? nil : .live())
             let plan = planner.plan(for: info)
             let ticks = plan.defaultTicks(appStays: !movable)
             print("App: \(plan.appBytes.bytesString) · last opened \(plan.lastOpened.map { ProjectActivity.ago($0) } ?? "unknown")")

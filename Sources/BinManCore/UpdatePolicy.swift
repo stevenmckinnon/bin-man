@@ -35,6 +35,11 @@ public enum UpdatePolicy {
         guard bundlePath.hasSuffix(".app") || bundlePath.hasSuffix(".app/") else {
             return .inert("Not a built app (running the bare binary)")
         }
+        // A development build ("Bin Man Dev") never checks, even if a feed found its way in: an
+        // update would replace it with the released app.
+        if BundleIdentity.isDevelopment(bundleID) {
+            return .inert("Development build")
+        }
         let feed = (info["SUFeedURL"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let key = (info["SUPublicEDKey"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         guard feed != nil, key != nil else {

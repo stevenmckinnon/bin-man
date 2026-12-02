@@ -737,7 +737,10 @@ final class MarkdownTextView: NSTextView {
     }
 
     static func reveal(_ path: String) {
-        let full = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        // `~` as head office's tools mean it: Bin Man's home, not the environment's.
+        let home = AppPaths.home
+        let full = path == "~" ? home
+            : path.hasPrefix("~/") ? home.appendingPathComponent(String(path.dropFirst(2))) : URL(fileURLWithPath: path)
         if FileManager.default.fileExists(atPath: full.path) {
             NSWorkspace.shared.activateFileViewerSelecting([full])
         } else {

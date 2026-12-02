@@ -17,8 +17,10 @@ Bin Man deletes things from people's Macs. Before anything else:
 swift build                      # no warnings, please
 swift test                       # must pass before every commit
 scripts/ui-smoke.sh              # drives the real app against a throwaway home (needs a GUI session)
-scripts/build-app.sh --open      # a development build in build/Bin Man.app
+scripts/build-app.sh --open      # a development build in build/Bin Man Dev.app
 ```
+
+The development build is called Bin Man Dev and has its own bundle id (`uk.co.stevenmckinnon.binman.dev`), so macOS keeps its permissions, preferences and login item apart from an installed Bin Man and switching between the two doesn't make macOS ask for Desktop, Documents and Downloads again. It shares the installed app's records in `~/Library/Application Support/BinMan`, so only one runs at a time. Only `scripts/release.sh` builds under the released id. Signed ad hoc (no Apple Development identity), each new build is asked again; an Apple Development identity keeps its permissions from build to build.
 
 For UI work, look at the result: the `--render-*` flags write PNGs offscreen (with sample data), and the smoke run saves a snapshot of every step. Pixel art is drawn in code on whole cells; extend a render when you add art.
 

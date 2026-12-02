@@ -100,6 +100,9 @@ final class BinRunController {
     /// Trophies earned, given a record (the rest come from the haul history).
     @ObservationIgnored var trophies: (BinRunRecord) -> Set<Trophy> = { _ in [] }
     @ObservationIgnored var almanac: () -> Almanac = { Almanac(season: .autumn, occasion: nil, weather: .clear) }
+    @ObservationIgnored var wearing: () -> Wearing = { .whateverHeLikes }
+    /// What he set off in (asked once a run, not every frame).
+    @ObservationIgnored private var wornThisRun: Wearing = .whateverHeLikes
     /// Told when a run starts and when the game goes away, to hand the keyboard back and forth.
     @ObservationIgnored var onStart: (() -> Void)?
     @ObservationIgnored var onLeave: (() -> Void)?
@@ -126,6 +129,7 @@ final class BinRunController {
         line = Voice.Game.start
         lineStart = now
         startPhase = Self.skyPhase(hour: Calendar.current.component(.hour, from: Date()))
+        wornThisRun = wearing()
         bestAtStart = loadRecord()?.best ?? 0
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         suspendedFrom = nil
@@ -341,7 +345,7 @@ final class BinRunController {
         let y = Double(previous.y) + Double(run.y - previous.y) * alpha
         let since = now - lineStart
         var scene = BinRunScene(layout: layout, run: run, distance: d, height: y,
-                                skyPhase: startPhase + run.milestones, almanac: almanac(), t: now)
+                                skyPhase: startPhase + run.milestones, almanac: almanac(), wearing: wornThisRun, t: now)
         if since < Self.lineTime, phase == .playing || phase == .paused {
             scene.line = line
             scene.typed = reduceMotion ? line.count : Int(since / 0.022)

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 enum KerbRender {
     static func write(to url: URL) {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = AppPaths.realHome.path
         func item(_ path: String, _ bytes: Int64, _ bin: String, _ source: String,
                   _ origin: KerbItem.Origin = .scan) -> KerbItem {
             KerbItem(path: home + "/" + path, bytes: bytes, binID: bin, sourceID: source, added: Date(), origin: origin)
@@ -78,7 +78,7 @@ enum KerbRender {
 
     /// Sample kerb contents, shared with the other renders.
     static func sampleKerb() -> (KerbStore, [Haul]) {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = AppPaths.realHome.path
         func item(_ path: String, _ bytes: Int64, _ bin: String, _ source: String,
                   _ origin: KerbItem.Origin = .scan) -> KerbItem {
             KerbItem(path: home + "/" + path, bytes: bytes, binID: bin, sourceID: source, added: Date(), origin: origin)

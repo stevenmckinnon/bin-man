@@ -12,6 +12,8 @@ import SwiftUI
 ///   with the setting off and at three widths (`out-widths.png`), Christmas Eve's moon (`out-eve.png`), him in the hat in every mood and
 ///   size (`out-crab.png`), and Bin Run (`out-game.png`).
 /// - `--render-hats out.png`: him with and without the Santa hat, side by side.
+/// - `--render-lost-property out.png`, `--render-pegs out.png`: every hat off the lost-property pegs
+///   on him, and the peg board (see `LostPropertyRender`).
 /// - `--render-life out.png`: the cat, the birds, the milk float and the cyclist.
 /// - `--render-lorry out.png`: the collection as a strip of frames.
 /// - `--render-onboarding out.png`: every step of the welcome.
@@ -41,6 +43,7 @@ enum CharacterRender {
             ("--render-lorry", lorry), ("--render-onboarding", onboarding), ("--render-find", find),
             ("--render-shelf", shelf), ("--render-about", about), ("--render-icon-sizes", iconSizes),
             ("--render-replies", replies), ("--render-game", GameRender.strip),
+            ("--render-lost-property", LostPropertyRender.sheet), ("--render-pegs", LostPropertyRender.pegs),
         ]
         for (flag, render) in renders {
             if let url = path(flag) { render(url); return true }
@@ -317,7 +320,7 @@ enum CharacterRender {
             }
             .padding(12)
             .background(dark ? Color(white: 0.12) : Color(white: 0.97))
-            .environment(\.santaHat, true)
+            .environment(\.wornHat, LostProperty.santa)
         }
         let moods = CrabMood.allCases
         let crab = VStack(alignment: .leading, spacing: 12) {
@@ -350,7 +353,7 @@ enum CharacterRender {
             stills(true)
         }
         .padding(16).background(Color(white: 0.16))
-        .environment(\.santaHat, true)
+        .environment(\.wornHat, LostProperty.santa)
         Snapshot.write(crab, to: side("-crab"))
         GameRender.christmas(to: side("-game"), almanac: lying, snowing: snowing)
     }
@@ -544,7 +547,7 @@ enum CharacterRender {
 
     static func find(to url: URL) {
         let app = AppModel(persist: false)
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = AppPaths.realHome
         let item = ScanItem(url: home.appendingPathComponent("Downloads/Thesis final FINAL (2).docx"), bytes: 2_340_000,
                             modified: Calendar.current.date(from: DateComponents(year: 2021, month: 3, day: 14)), sourceID: "downloads.old")
         let found = RummageFind(item: item, binID: "downloads", reason: .funnyName)
@@ -624,7 +627,7 @@ enum CharacterRender {
     static func shelf(to url: URL) {
         let none = AppModel(persist: false)
         let some = AppModel(persist: false)
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = AppPaths.realHome.path
         let cal = Calendar.current
         func day(_ m: Int, _ d: Int, _ h: Int = 10) -> Date { cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: h))! }
         func haul(_ sizes: [Int64], _ date: Date, _ trigger: Haul.Trigger = .manual, bin: String = "caches") -> Haul {
