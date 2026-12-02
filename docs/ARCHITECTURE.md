@@ -41,6 +41,7 @@ Sources/
     Lorry.swift              collection (validate → move → write up) and PutBack
     BinDay.swift, Preferences.swift   schedule maths, settings and their storage
     Rummage.swift, Trophies.swift, Almanac.swift, LorryRoute.swift, Chiptune.swift, Lines.swift, Voice.swift
+    LostProperty.swift       what he can wear off the pegs, what's on his head (Christmas by default), the honesty box (nil: none), the hats' pixels
     Dialogue.swift           reply choices: what you can say back, small talk, validity (pure)
     Memory/                  memory pressure, the census of apps, advice, quitting (see "Memory")
     BulkDirectory.swift, Survey/   the weigh-in: DiskSurvey (the walk and its tree), what's known about places,

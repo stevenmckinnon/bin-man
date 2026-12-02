@@ -230,8 +230,41 @@ final class BinManModel {
         return value
     }
 
-    /// He's in his Christmas hat.
-    var wearsHat: Bool { almanac.isChristmas }
+    /// What's on his head: the Santa hat at Christmas, unless he's been asked to wear something
+    /// else off the lost-property pegs (or nothing).
+    var hat: Kit? {
+        LostProperty.onHead(wearing, earned: { [self] in earnedTrophies.contains($0) }, almanac: almanac)
+    }
+
+    /// He's wearing something.
+    var wearsHat: Bool { hat != nil }
+
+    /// What he's been asked to wear (nil, never asked: whatever he likes).
+    var wearing: Wearing { settings.character.wearing ?? .whateverHeLikes }
+
+    /// What's on his head, as the street and Bin Run are told it (already settled here).
+    var wearingNow: Wearing { hat.map { .kit($0.id) } ?? .nothing }
+
+    /// Clicking a peg: on, or off if it's on.
+    func toggle(_ kit: Kit) {
+        settings.character.wearing = LostProperty.choosing(kit, wearing: wearing, earned: { [self] in earnedTrophies.contains($0) },
+                                                           almanac: almanac)
+    }
+
+    /// Back to whatever he likes (the Santa hat at Christmas).
+    func letHimChoose() {
+        settings.character.wearing = .whateverHeLikes
+    }
+
+    /// Boxes you've told him you paid for (only shown once `HonestyBox.url` is set).
+    var paidUp: Set<String> { settings.character.paidUp }
+
+    func markPaidUp(_ box: KitBox) {
+        settings.character.paidUp.insert(box.id)
+    }
+
+    /// Only worked out when something earned is chosen (the history is read each time).
+    private var earnedTrophies: Set<Trophy> { Set(trophies.map(\.trophy)) }
 
     /// Midnight, a changed clock or a new time zone. (The nodding-off clock checks too, in case the
     /// Mac slept through it.)
@@ -1382,6 +1415,7 @@ extension BinManModel {
             return Set(TrophyShelf.awards(history: self.kerb.history, binRun: record).map(\.trophy))
         }
         game.almanac = { [weak self] in self?.almanac ?? Almanac(season: .autumn, occasion: nil, weather: .clear) }
+        game.wearing = { [weak self] in self?.wearingNow ?? .whateverHeLikes }
         game.onLeave = { [weak self] in
             guard let self else { return }
             self.lastActivity = Date()

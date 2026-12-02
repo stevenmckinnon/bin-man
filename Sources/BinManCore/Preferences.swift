@@ -129,12 +129,18 @@ public struct CharacterState: Codable, Equatable, Sendable {
     public var firstLaunch: Date?
     /// Bin Run: his best and the runs he's had. Nil until the first run.
     public var binRun: BinRunRecord?
+    /// What he's chosen to wear off the lost-property pegs. Nil: never chosen, so whatever he likes
+    /// (the Santa hat at Christmas, nothing otherwise).
+    public var wearing: Wearing?
+    /// Boxes you've told him you put something in the honesty box for. Only ever said by you, and
+    /// it never leaves the Mac.
+    public var paidUp: Set<String>
 
     public static let seenCap = 300
 
     public init(onboarded: Bool = false, lastOpened: Date? = nil, scansFinished: Int = 0, quietScans: Int = 0,
                 lastRummage: Date? = nil, rummageCount: Int = 0, rummageSeen: [String] = [], trophiesSeen: Set<String>? = nil,
-                firstLaunch: Date? = nil, binRun: BinRunRecord? = nil) {
+                firstLaunch: Date? = nil, binRun: BinRunRecord? = nil, wearing: Wearing? = nil, paidUp: Set<String> = []) {
         self.onboarded = onboarded
         self.lastOpened = lastOpened
         self.scansFinished = scansFinished
@@ -145,11 +151,13 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.trophiesSeen = trophiesSeen
         self.firstLaunch = firstLaunch
         self.binRun = binRun
+        self.wearing = wearing
+        self.paidUp = paidUp
     }
 
     private enum Keys: String, CodingKey {
         case onboarded, lastOpened, scansFinished, quietScans, lastRummage, rummageCount, rummageSeen, trophiesSeen, firstLaunch
-        case binRun
+        case binRun, wearing, paidUp
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,7 +166,7 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.init(onboarded: v(.onboarded) ?? false, lastOpened: v(.lastOpened), scansFinished: v(.scansFinished) ?? 0,
                   quietScans: v(.quietScans) ?? 0, lastRummage: v(.lastRummage), rummageCount: v(.rummageCount) ?? 0,
                   rummageSeen: v(.rummageSeen) ?? [], trophiesSeen: v(.trophiesSeen), firstLaunch: v(.firstLaunch),
-                  binRun: v(.binRun))
+                  binRun: v(.binRun), wearing: v(.wearing), paidUp: v(.paidUp) ?? [])
     }
 
     public mutating func markSeen(_ path: String) {

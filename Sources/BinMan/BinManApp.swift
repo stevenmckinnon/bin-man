@@ -170,7 +170,7 @@ struct BinManApp: App {
                 .environment(app.notifier)
                 .environment(app.memory)
                 .environment(app.survey)
-                .environment(\.santaHat, app.model.wearsHat)
+                .environment(\.wornHat, app.model.hat)
                 .frame(minWidth: 940, minHeight: 660)
                 .defaultAppStorage(AppPaths.defaults)
         }
@@ -181,7 +181,7 @@ struct BinManApp: App {
         Window("About Bin Man", id: "about") {
             AboutView()
                 .environment(app.model)
-                .environment(\.santaHat, app.model.wearsHat)
+                .environment(\.wornHat, app.model.hat)
                 .defaultAppStorage(AppPaths.defaults)
         }
         .windowResizability(.contentSize)
@@ -207,7 +207,7 @@ struct BinManApp: App {
                 .environment(app)
                 .environment(app.model)
                 .environment(app.memory)
-                .environment(\.santaHat, app.model.wearsHat)
+                .environment(\.wornHat, app.model.hat)
         } label: {
             MenuBarLabel()
                 .environment(app)
@@ -313,14 +313,25 @@ enum CrabIcon {
         return out
     }
 
-    static let menuBar: NSImage = menuBarImage(hat: false)
+    static let menuBar: NSImage = menuBarImage(hat: nil)
     /// At Christmas.
-    static let menuBarHat: NSImage = menuBarImage(hat: true)
+    static let menuBarHat: NSImage = menuBar(wearing: LostProperty.santa)
 
-    private static func menuBarImage(hat: Bool) -> NSImage {
+    private static var dressed: [Kit: NSImage] = [:]
+
+    /// Him in the menu bar with that on his head (drawn once each).
+    static func menuBar(wearing kit: Kit?) -> NSImage {
+        guard let kit else { return menuBar }
+        if let made = dressed[kit] { return made }
+        let made = menuBarImage(hat: kit)
+        dressed[kit] = made
+        return made
+    }
+
+    private static func menuBarImage(hat: Kit?) -> NSImage {
         // 24 × 16 pt keeps one grid cell per point, so the pixels stay crisp.
         let renderer = ImageRenderer(content: CrabView(mood: .idle, still: true, roomForProps: false)
-            .environment(\.santaHat, hat).frame(width: 24, height: 16))
+            .environment(\.wornHat, hat).frame(width: 24, height: 16))
         renderer.scale = 2
         let image = renderer.nsImage ?? NSImage(systemSymbolName: "trash", accessibilityDescription: "Bin Man") ?? NSImage()
         image.size = NSSize(width: 24, height: 16)

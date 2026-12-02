@@ -2,11 +2,18 @@ import BinManCore
 import SwiftUI
 
 /// The trophy shelf: everything he's earned on wooden shelves, the rest as silhouettes with a
-/// hint. Click one to hear his story about it. All from the haul history.
+/// hint. Click one to hear his story about it. All from the haul history. Underneath, the
+/// lost-property pegs: what he can wear.
 struct ShelfView: View {
     @Environment(BinManModel.self) private var model
     @State private var picked: Trophy?
+    @State private var pickedKit: Kit?
     @State private var summary: String?
+
+    /// `pickedKit`: a peg already picked (renders).
+    init(pickedKit: Kit? = nil) {
+        _pickedKit = State(initialValue: pickedKit)
+    }
 
     var body: some View {
         let awards = model.trophies
@@ -32,18 +39,28 @@ struct ShelfView: View {
             ShelfBoards(won: won, picked: $picked)
                 .padding(.horizontal, 12)
 
+            PegBoard(won: won, picked: $pickedKit)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+
             Divider().padding(.top, 10)
             detail(won: won)
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
                 .padding(12)
         }
-        // Eight trophies a shelf.
-        .frame(width: 580)
+        // Eight trophies a shelf, nine on the second (wide enough for all nine since the seventeenth).
+        .frame(width: 650)
         .onAppear { summary = Voice.shelfSummary(won: awards.count, of: Trophy.allCases.count) }
+        // One thing picked at a time, a trophy or a peg.
+        .onChange(of: picked) { if picked != nil { pickedKit = nil } }
+        .onChange(of: pickedKit) { if pickedKit != nil { picked = nil } }
+        .environment(\.wornHat, model.hat)
     }
 
     @ViewBuilder private func detail(won: [Trophy: TrophyAward]) -> some View {
-        if let picked {
+        if let kit = pickedKit {
+            KitDetail(kit: kit, won: won)
+        } else if let picked {
             HStack(alignment: .top, spacing: 12) {
                 TrophyView(trophy: picked, locked: won[picked] == nil).frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 4) {
@@ -66,7 +83,7 @@ struct ShelfView: View {
                 }
             }
         } else {
-            Text("Click a trophy for its story. Locked ones say how to earn them.")
+            Text("Click a trophy for its story, or a peg to dress him. Locked ones say how to earn them.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -164,6 +181,9 @@ struct TrophyToast: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("New on the shelf").font(.caption).foregroundStyle(.secondary)
                 Text(award.trophy.name).font(.headline)
+                if LostProperty.kit(for: award.trophy) != nil {
+                    Text(Voice.canWearIt).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.horizontal, 12)

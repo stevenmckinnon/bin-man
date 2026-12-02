@@ -149,7 +149,7 @@ struct MenuBarLabel: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Image(nsImage: app.model.wearsHat ? CrabIcon.menuBarHat : CrabIcon.menuBar)
+        Image(nsImage: CrabIcon.menuBar(wearing: app.model.hat))
             .background(ActionBridge())
     }
 }

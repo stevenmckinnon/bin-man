@@ -29,20 +29,22 @@ struct CrabView: View {
     var still = false
     /// Leave a margin for props (the radio's aerial, the clipboard, music notes). Icons don't.
     var roomForProps = true
+    /// Eyes up at whatever's just gone on his head.
+    var glanceUp = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.animationsPaused) private var animationsPaused
-    @Environment(\.santaHat) private var santaHat
+    @Environment(\.wornHat) private var wornHat
 
     var body: some View {
         Group {
             if still || reduceMotion {
                 // A still sprite: a plain Canvas, which also works in image renders.
-                Canvas { ctx, size in paint(CanvasSurface(ctx: ctx), size, t: 0.4, frozen: true, hat: santaHat) }
+                Canvas { ctx, size in paint(CanvasSurface(ctx: ctx), size, t: 0.4, frozen: true, hat: wornHat) }
             } else {
                 // Moving: drawn by a plain view on its own clock, 8 frames a second (his animation
                 // steps at 8), and not at all while its window is hidden.
-                let mood = mood, paused = animationsPaused, hat = santaHat
+                let mood = mood, paused = animationsPaused, hat = wornHat
                 PixelCanvas(draw: { surface, size, now in
                     paint(surface, size, t: now.timeIntervalSinceReferenceDate, frozen: false, mood: mood, hat: hat)
                 }, interval: { _ in paused ? nil : 1.0 / 8 })
@@ -51,7 +53,7 @@ struct CrabView: View {
         .accessibilityLabel("Bin Man the crab")
     }
 
-    private func paint(_ surface: PixelSurface, _ size: CGSize, t: Double, frozen: Bool, mood: CrabMood? = nil, hat: Bool) {
+    private func paint(_ surface: PixelSurface, _ size: CGSize, t: Double, frozen: Bool, mood: CrabMood? = nil, hat: Kit?) {
         // Props reach 4 cells above the grid and a cell either side.
         // Everything typed as Double up front: older Swift compilers find the mixed
         // CGFloat/Double arithmetic here ambiguous.
@@ -64,13 +66,14 @@ struct CrabView: View {
         let originY: Double = (height - cell * rows) / 2 + Double(padTop) * cell
         let origin = CGPoint(x: originX, y: originY)
         var crab = PixelCrab(t: t, mood: mood ?? self.mood, frozen: frozen)
-        guard hat else {
+        crab.lookUp = glanceUp
+        guard let hat else {
             crab.draw(on: surface, cell: cell, origin: origin)
             return
         }
         // Room for the hat: the props' rows above him, or two rows of his legs. He bobs no higher than
         // it fits.
-        crab.hat = roomForProps ? .tall : .small
+        crab.hat = PixelCrab.Hat(kit: hat.id, size: roomForProps ? .tall : .small)
         crab.maxLift = roomForProps ? 1 : 0
         let down: Double = roomForProps ? 0 : Double(PixelCrab.smallHatRows) * cell
         crab.draw(on: surface, cell: cell, origin: CGPoint(x: origin.x, y: origin.y + down))
@@ -80,15 +83,16 @@ struct CrabView: View {
 extension EnvironmentValues {
     /// The window can't be seen: anything animating should stop.
     @Entry var animationsPaused = false
-    /// It's Christmas on the street: pictures of him wear the hat (the app's icon never does).
-    @Entry var santaHat = false
+    /// What's on his head: pictures of him wear it (the app's icon never does). The Santa hat at
+    /// Christmas, unless he's been asked to wear something else off the lost-property pegs.
+    @Entry var wornHat: Kit? = nil
 }
 
 struct PixelCrab {
     static let cols = 24
     static let rows = 16
 
-    let t: Double
+    var t: Double
     let mood: CrabMood
     let frozen: Bool
     /// Legs alternate as if walking, whatever the mood.
@@ -107,11 +111,20 @@ struct PixelCrab {
     var runFrame = 0
     /// Just landed: squashed down a row.
     var squash = false
-    var hat: Hat = .none
+    var hat: Hat?
+    /// Eyes up, at his hat.
+    var lookUp = false
 
-    /// His Santa hat, on one eye. Small: two rows lower, for little pictures of him with no room above;
-    /// he's drawn two rows further down to make space, up to his knees.
-    enum Hat { case none, tall, small }
+    /// Something off the lost-property pegs (`HatArt`), on one eye. Small: two rows lower, for
+    /// little pictures of him with no room above; he's drawn two rows further down to make space,
+    /// up to his knees.
+    struct Hat: Equatable {
+        let kit: String
+        let size: HatSprite.Size
+        /// The Santa hat, as it's always been.
+        static let tall = Hat(kit: LostProperty.santa.id, size: .tall)
+        static let small = Hat(kit: LostProperty.santa.id, size: .small)
+    }
     static let smallHatRows = 2
     /// How far off the ground he may bob, in rows (pictures of him with no headroom).
     var maxLift = 99
@@ -133,7 +146,7 @@ struct PixelCrab {
     /// Colour layers, painted in this order.
     enum Tone: CaseIterable {
         // Props held in a claw sit behind it (board, radio), their details in front.
-        case hat, hatShade, fur, furShade, shadow, board, radio, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
+        case hat, hatShade, fur, furShade, orange, orangeShade, yellow, yellowShade, brass, blue, hatInk, shadow, board, radio, shade, shell, light, vest, reflector, paper, metal, white, ink, blush, sparkle, sweat, dots, lamp
 
         var color: Color {
             switch self {
@@ -158,6 +171,34 @@ struct PixelCrab {
             case .hatShade: Color(red: 0.60, green: 0.08, blue: 0.13)
             case .fur: Color(red: 0.97, green: 0.97, blue: 0.99)
             case .furShade: Color(red: 0.75, green: 0.80, blue: 0.87)
+            case .orange: Color(red: 0.95, green: 0.50, blue: 0.11)
+            case .orangeShade: Color(red: 0.70, green: 0.32, blue: 0.07)
+            case .yellow: Color(red: 0.98, green: 0.79, blue: 0.13)
+            case .yellowShade: Color(red: 0.72, green: 0.52, blue: 0.13)
+            case .brass: Color(red: 0.85, green: 0.66, blue: 0.29)
+            case .blue: Color(red: 0.22, green: 0.47, blue: 0.86)
+            case .hatInk: Color(red: 0.20, green: 0.18, blue: 0.22)
+            }
+        }
+
+        /// The hat layer: painted first, outline and all, so his eyes keep theirs.
+        static let hatLayer: [Tone] = [.hat, .hatShade, .fur, .furShade, .orange, .orangeShade, .yellow, .yellowShade, .brass, .blue, .hatInk]
+
+        /// A `HatArt` character. `~` (the brim) and the bobble are worked out where they're drawn.
+        static func hat(_ ch: Character) -> Tone? {
+            switch ch {
+            case "r": .hat
+            case "R": .hatShade
+            case "w", "l", "p": .fur
+            case "W", "P": .furShade
+            case "o": .orange
+            case "O": .orangeShade
+            case "y": .yellow
+            case "Y": .yellowShade
+            case "b": .brass
+            case "u": .blue
+            case "k": .hatInk
+            default: nil
             }
         }
     }
@@ -206,7 +247,7 @@ struct PixelCrab {
         var blocks: [Tone: [CGRect]] = [:]
         // On his back (a tumble), everything but the shadow is drawn upside down.
         let flipped = pose == .tumble
-        let floor = hat == .small ? Self.rows - Self.smallHatRows : 99
+        let floor = hat?.size == .small ? Self.rows - Self.smallHatRows : 99
         func px(_ x: Int, _ y: Int, _ w: Int = 1, _ height: Int = 1, _ tone: Tone) {
             let h = min(height, floor - y)
             guard w > 0, h > 0 else { return }
@@ -307,7 +348,7 @@ struct PixelCrab {
         }
 
         // The hat first, outline and all, then him over it, so his eyes keep their own outline.
-        let hatTones: [Tone] = [.hat, .hatShade, .fur, .furShade]
+        let hatTones = Tone.hatLayer
         if outlined {
             let o = cell / 2
             for tone in hatTones {
@@ -336,17 +377,23 @@ struct PixelCrab {
 
     /// On top of one eye, at an angle, with the bobble hanging in the gap between them. It goes where
     /// that eye goes, sits above any brow, and is painted behind it: his eyes are left exactly as they
-    /// are without it.
+    /// are without it. Each hat's pixels are in `HatArt`.
     private func drawHat(dx: Int, dy: Int, px: (Int, Int, Int, Int, Tone) -> Void) {
-        guard hat != .none else { return }
+        guard let hat else { return }
+        let santa = hat.kit == LostProperty.santa.id
         switch pose {
         case .tumble:
             // Knocked off, lying on the road beside him (rows counted from the ground up: he's
             // drawn upside down).
-            px(19, 0, 5, 1, .fur)
-            px(20, 1, 4, 1, .hat); px(21, 2, 3, 1, .hat); px(23, 2, 2, 1, .fur)
+            if santa {
+                px(19, 0, 5, 1, .fur)
+                px(20, 1, 4, 1, .hat); px(21, 2, 3, 1, .hat); px(23, 2, 2, 1, .fur)
+            } else if let sprite = HatArt.sprite(hat.kit, .small) {
+                // The right way up, on the road.
+                stamp(sprite, x: 20, top: 0, upsideDown: true, px: px)
+            }
             return
-        case .duck:
+        case .duck where santa:
             // Flat out behind him, no higher than his eyes.
             px(5, 6, 1, 3, .fur)
             px(3, 6, 2, 3, .hat); px(2, 7, 1, 2, .hat); px(0, 7, 2, 2, .fur)
@@ -354,17 +401,11 @@ struct PixelCrab {
         default:
             break
         }
+        // Ducking, anything else is held on, small, down on the eye that's down on the shell.
+        let size = pose == .duck ? .small : hat.size
+        guard let sprite = HatArt.sprite(hat.kit, size) else { return }
         let eye = hatEye(dx: dx, dy: dy)
         let x = eye.x, y = eye.y - (eye.brow ? 1 : 0)
-        // Without his outline the white brim would run into the white of his eye: a grey one.
-        px(x - 1, y - 1, 5, 1, outlined ? .fur : .furShade)
-        guard hat == .tall else {
-            px(x - 1, y - 2, 4, 1, .hat); px(x, y - 3, 4, 1, .hat)
-            px(x + 4, y - 3, 2, 2, .fur); px(x + 4, y - 2, 2, 1, .furShade)
-            return
-        }
-        px(x - 1, y - 2, 4, 1, .hat); px(x - 1, y - 2, 1, 1, .hatShade)
-        px(x, y - 3, 4, 1, .hat); px(x + 1, y - 4, 4, 1, .hat); px(x + 4, y - 3, 1, 1, .hat)
         // The bobble flops as he goes, trails behind a jump and lags a fall.
         let flop: Int
         switch pose {
@@ -375,12 +416,51 @@ struct PixelCrab {
             let moving: Bool = !frozen && (walking || mood == .scanning || mood == .happy || mood == .whistling)
             flop = moving && f4 % 2 == 1 ? -1 : 0
         }
-        px(x + 5, y - 3 + flop, 2, 2, .fur); px(x + 5, y - 2 + flop, 2, 1, .furShade)
+        // The duck rides a frame behind him: up after he's gone up, down after he's come down.
+        var lag = 0
+        if hat.kit == LostProperty.duck.id, !frozen, pose == .normal {
+            var before = self
+            before.t -= 1.0 / 8
+            lag = before.dy - dy
+        }
+        // Poke him and the cone wobbles.
+        let wobble = hat.kit == LostProperty.cone.id && mood == .poked && !frozen && pose == .normal ? [0, 1, 0, -1][f8 % 4] : 0
+        stamp(sprite, x: x + sprite.dx, top: y - sprite.rows.count + lag, flop: flop, wobble: wobble, px: px)
+    }
+
+    /// Lays a hat's rows down with their top-left at (`x`, `top`), a run of one colour at a time.
+    /// `wobble` shifts the top half sideways; `upsideDown` puts the last row first (for when he is).
+    private func stamp(_ sprite: HatSprite, x: Int, top: Int, flop: Int = 0, wobble: Int = 0, upsideDown: Bool = false,
+                       px: (Int, Int, Int, Int, Tone) -> Void) {
+        let count = sprite.rows.count
+        for (i, row) in sprite.rows.enumerated() {
+            let y = top + (upsideDown ? count - 1 - i : i)
+            let shift = i < count / 2 ? wobble : 0
+            var run: (start: Int, length: Int, tone: Tone, bobble: Bool)?
+            func flush() {
+                if let r = run { px(x + r.start + shift, y + (r.bobble ? flop : 0), r.length, 1, r.tone) }
+                run = nil
+            }
+            for (j, ch) in row.enumerated() {
+                // Without his outline the white brim would run into the white of his eye: a grey one.
+                let tone: Tone? = ch == "~" ? (outlined ? .fur : .furShade) : Tone.hat(ch)
+                guard let tone else { flush(); continue }
+                let bobble = ch == "p" || ch == "P"
+                if let r = run, r.tone == tone, r.bobble == bobble, r.start + r.length == j {
+                    run?.length += 1
+                } else {
+                    flush()
+                    run = (j, 1, tone, bobble)
+                }
+            }
+            flush()
+        }
     }
 
     /// The eye with the hat (the left one as we see it): its left edge, its top, and whether there's a
     /// brow over it.
     private func hatEye(dx: Int, dy: Int) -> (x: Int, y: Int, brow: Bool) {
+        if pose == .duck { return (7 + dx, 3 + dy, false) }
         guard pose == .normal else { return (7 + dx, 1 + dy, pose == .run) }
         let droop = (mood == .worried || mood == .sleeping || mood == .sheepish) ? 1 : 0
         let sway = (mood == .idle && !frozen) ? [0, 0, 1, 0, 0, -1][Int(t * 1.2) % 6] : 0
@@ -602,6 +682,8 @@ struct PixelCrab {
             // Beside a bin, he keeps half an eye on it.
             if facing != 0, mood == .idle { look.x = Int(t * 0.5) % 5 == 0 ? 0 : facing }
         }
+        // Up at the hat, the one with it a little more so.
+        if lookUp { look = (0, -1) }
 
         for x in eyeX {
             px(x, eyeY, 3, 3, .white)

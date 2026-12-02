@@ -34,13 +34,15 @@ struct StreetView: View {
 
             // Read here, so a still street (Reduce Motion) redraws at midnight too.
             let _ = model.almanac
+            // What's on his head, settled once here rather than every frame.
+            let wearing = model.wearingNow
 
             VStack(spacing: 0) {
                 // Drawn by a plain view on its own clock: a SwiftUI redraw here would make the
                 // whole window lay out again, every frame.
                 let frames = frameInterval(layout: layout)
                 PixelCanvas(draw: { surface, _, now in
-                    makeScene(layout: layout, categories: categories, now: now).draw(on: surface, speech: false)
+                    makeScene(layout: layout, categories: categories, now: now, wearing: wearing).draw(on: surface, speech: false)
                 }, interval: frames.street)
                 .background(StreetKeys(target: keys) { key in
                     switch key {
@@ -144,7 +146,7 @@ struct StreetView: View {
     // MARK: Scene assembly
 
     private func makeScene(layout: StreetLayout, categories: [CleanupCategory], now: Date,
-                           replies: [String] = [], anchor: Int? = nil) -> StreetScene {
+                           replies: [String] = [], anchor: Int? = nil, wearing: Wearing = .nothing) -> StreetScene {
         let position = walk.position(at: now, layout: layout, instant: reduceMotion)
         let arrived = !walk.patrol && abs(position - walk.to) < 0.5
         let selectedIndex = categories.firstIndex { $0.id == model.selectedCategoryID }
@@ -184,6 +186,7 @@ struct StreetView: View {
             typed: typed,
             lorryElapsed: model.lorryStart.map { now.timeIntervalSince($0) },
             seagullOnHead: (model.seagullUntil ?? .distantPast) > now,
+            wearing: wearing,
             replyLabels: replies,
             speechAnchorX: anchor,
             crate: onKerb.uninstalls.isEmpty ? 0 : min(2, max(1, crateGroups)),
@@ -442,6 +445,10 @@ struct StreetScene {
     let typed: Int
     let lorryElapsed: Double?
     var seagullOnHead = false
+    /// What he's been asked to wear. The app passes what's actually on his head (`BinManModel.hat`);
+    /// left alone (renders), it goes by the date: the Santa hat at Christmas.
+    var wearing: Wearing = .whateverHeLikes
+    var hat: Kit? { LostProperty.onHead(wearing, earned: { _ in true }, almanac: almanac) }
     /// Replies he's offering with this line: the bubble makes room for them.
     var replyLabels: [String] = []
     /// Where the bubble is centred, when not on him (it holds still while replies are up).
@@ -533,7 +540,7 @@ struct StreetScene {
         crab.outlined = true
         crab.facing = -crabSide
         // The gull on his head has the hat, not him.
-        if almanac.isChristmas, !seagullOnHead { crab.hat = .tall }
+        if let hat, !seagullOnHead { crab.hat = PixelCrab.Hat(kit: hat.id, size: .tall) }
         // He holds the bin while you look inside, unless he's busy with something else.
         if crabSide != 0, [.idle, .glancing, .worried].contains(crabMood) { crab.reach = -crabSide }
         crab.draw(on: surface, cell: cell * StreetLayout.crabScale, origin: CGPoint(x: Double(crabX) * cell, y: Double(layout.crabY) * cell))
@@ -1130,7 +1137,7 @@ struct StreetScene {
         px(x + 3 + shuffle, y - 3, 3, 3, white); px(x + 5 + shuffle, y - 2, 1, 1, ink); px(x + 6 + shuffle, y - 1, 2, 1, beak)
         px(x, y, 7, 3, white); px(x - 1, y, 4, 2, grey); px(x - 2, y + 1, 2, 1, grey)
         px(x + 2, y + 3, 1, 1, beak); px(x + 4, y + 3, 1, 1, beak)
-        if almanac.isChristmas {
+        if hat == LostProperty.santa {
             // He's had the hat, too.
             let hx = x + 3 + shuffle, red = Color(hex: 0xCC212B), fur = Color(hex: 0xD6DCE4)
             px(hx - 1, y - 4, 5, 1, fur)
