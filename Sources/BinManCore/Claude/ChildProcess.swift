@@ -3,22 +3,37 @@ import Foundation
 /// A child process in a process group of its own, so the whole tree it starts (the CLI and the
 /// `BinMan --mcp` relay under it) can be stopped with one `killpg`.
 ///
-/// From macOS 14.4 (`launch`) it's started by Foundation's `Process` with a launch requirement, so
-/// the kernel won't run anything but what `trust` asks for; it's then running, and is stopped with
-/// SIGSTOP straight after (it may have run a little by then) while it's looked at, then let go with
-/// SIGCONT. Before that (`spawnStopped`) it's started by `posix_spawn` already suspended, from its
-/// first instruction, checked, and let go; a program running as the same user could let it go
-/// sooner, so that's the weaker of the two. Either way what was started is checked again,
-/// arguments and all (`CLITrust.allows`), and `whileHeld` is told its pid before it's let go (head
-/// office registers the turn then, so the relay it starts finds the turn waiting).
+/// How it's started depends on what this Mac offers (`spawn` decides, each time):
 ///
-/// Reaping: `Process` reaps the child as soon as it exits, by itself, so from 14.4 its pid can be
-/// free before `wait()` is called. `posix_spawn`'s child is only reaped by `wait()`. Neither
-/// disposition of ours reaches the child: `Process` resets every signal to the default (checked:
-/// SIGPIPE ignored here is SIG_DFL there), and `spawnStopped` resets SIGPIPE, SIGINT, SIGTERM and
-/// SIGHUP explicitly.
+/// - **On its own** (`spawnStopped` with the disclaim attribute, `Responsibility`), wherever macOS
+///   has the call, on every version: `posix_spawn` starts it already suspended, from its first
+///   instruction, and responsible for itself, so macOS judges what it opens as `claude`'s own doing
+///   and it holds none of the access the user has given Bin Man. While it's suspended it's checked
+///   (`CLITrust.allows`: Anthropic's program, arguments and all), macOS is asked who's responsible
+///   for it (where it can be asked; anyone else but itself and it's ended and started the old way),
+///   `whileHeld` is told its pid, and only then is it let go with SIGCONT.
+/// - **The old way**, where the call is missing or didn't take. From macOS 14.4 (`launch`) it's
+///   started by Foundation's `Process` with a launch requirement, so the kernel won't run anything
+///   but Anthropic's program; it's then running, and is stopped with SIGSTOP straight after (it may
+///   have run a little by then) while it's checked the same way, then let go. Before 14.4 it's
+///   `spawnStopped` without the attribute. Either way it counts as Bin Man, with Bin Man's access.
 ///
-/// A test's `claude` (`CLITrust.any`, a script) is always started the second way, suspended by the
+/// The trade on the first path, from 14.4: `Process` is the only way to give the kernel a launch
+/// requirement, and it has no way to disclaim, so the kernel's refusal is given up. That's only in
+/// exchange for the child holding none of Bin Man's access, and the app's own check stays, made
+/// before the child has run a single instruction. A program running as the user that swaps the
+/// file between it being found and started gets a process that's suspended, fails the check, and
+/// is killed without having run, and that never held anything of Bin Man's. One that lets it go
+/// early (it can send SIGCONT too) gets its program running as itself, not as Bin Man, for as long
+/// as the check takes; the check then fails and it's killed, its group with it.
+///
+/// Reaping: `Process` reaps the child as soon as it exits, by itself, so from 14.4 on the old way
+/// its pid can be free before `wait()` is called. `posix_spawn`'s child is only reaped by `wait()`.
+/// Neither disposition of ours reaches the child: `Process` resets every signal to the default
+/// (checked: SIGPIPE ignored here is SIG_DFL there), and `spawnStopped` resets SIGPIPE, SIGINT,
+/// SIGTERM and SIGHUP explicitly.
+///
+/// A test's `claude` (`CLITrust.any`, a script) is always started by `spawnStopped`, suspended by the
 /// kernel from its first instruction, so `whileHeld` runs before any line of the script does, on
 /// every macOS: the same order the real one has.
 struct ChildProcess: @unchecked Sendable {
@@ -27,14 +42,18 @@ struct ChildProcess: @unchecked Sendable {
     let stdin: Int32
     let stdout: Int32
     let stderr: Int32
-    /// The one Foundation started (and reaps), from macOS 14.4.
+    /// Whether it holds any of Bin Man's access, as it was actually started.
+    fileprivate(set) var isolation: HeadOfficeIsolation
+    /// The one Foundation started (and reaps), from macOS 14.4, the old way.
     private var process: Process? = nil
 
-    private init(pid: pid_t, stdin: Int32, stdout: Int32, stderr: Int32, process: Process? = nil) {
+    private init(pid: pid_t, stdin: Int32, stdout: Int32, stderr: Int32, isolation: HeadOfficeIsolation,
+                 process: Process? = nil) {
         self.pid = pid
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
+        self.isolation = isolation
         self.process = process
     }
 
@@ -46,16 +65,35 @@ struct ChildProcess: @unchecked Sendable {
     /// It wasn't what it should be, and was ended.
     struct NotTrusted: Error {}
 
+    /// It couldn't be started on its own; nothing of it ran. `spawn` starts it the old way instead.
+    struct NotDisclaimed: Error {
+        let reason: HeadOfficeIsolation.Reason
+    }
+
     /// `whileHeld` gets the pid once the process has passed its checks and before it runs on; it
-    /// must be quick and can't stop the start.
+    /// must be quick and can't stop the start. It's called once, for the process that goes on to run.
     static func spawn(executable: String, arguments: [String], environment: [String: String],
-                      directory: String, trust: CLITrust, whileHeld: (pid_t) -> Void = { _ in }) throws -> ChildProcess {
-        if #available(macOS 14.4, *), trust == .anthropic {
-            return try launch(executable: executable, arguments: arguments, environment: environment, directory: directory,
-                              trust: trust, whileHeld: whileHeld)
+                      directory: String, trust: CLITrust, responsibility: Responsibility = .live,
+                      whileHeld: (pid_t) -> Void = { _ in }) throws -> ChildProcess {
+        var reason = HeadOfficeIsolation.Reason.unavailable
+        if responsibility.setDisclaim != nil {
+            do {
+                return try spawnStopped(executable: executable, arguments: arguments, environment: environment,
+                                        directory: directory, trust: trust, disclaim: responsibility, whileHeld: whileHeld)
+            } catch let fallback as NotDisclaimed {
+                reason = fallback.reason
+            }
         }
-        return try spawnStopped(executable: executable, arguments: arguments, environment: environment, directory: directory,
-                                trust: trust, whileHeld: whileHeld)
+        var child: ChildProcess
+        if #available(macOS 14.4, *), trust == .anthropic {
+            child = try launch(executable: executable, arguments: arguments, environment: environment, directory: directory,
+                               trust: trust, whileHeld: whileHeld)
+        } else {
+            child = try spawnStopped(executable: executable, arguments: arguments, environment: environment, directory: directory,
+                                     trust: trust, whileHeld: whileHeld)
+        }
+        child.isolation = .withBinMansAccess(reason)
+        return child
     }
 
     private static func pipes() throws -> (input: [Int32], output: [Int32], error: [Int32]) {
@@ -95,7 +133,8 @@ struct ChildProcess: @unchecked Sendable {
             throw error
         }
         close(inPipe[0]); close(outPipe[1]); close(errPipe[1])
-        let child = ChildProcess(pid: process.processIdentifier, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0], process: process)
+        let child = ChildProcess(pid: process.processIdentifier, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0],
+                                 isolation: .withBinMansAccess(.unavailable), process: process)
         if trust == .anthropic {
             // Held while its arguments are looked at.
             kill(child.pid, SIGSTOP)
@@ -114,10 +153,17 @@ struct ChildProcess: @unchecked Sendable {
         return child
     }
 
-    /// Before macOS 14.4: started stopped, checked, let go.
+    /// Started stopped, checked, let go: before macOS 14.4 the old way, and on every version when
+    /// `disclaim` is given, which starts it responsible for itself. Given `disclaim`, anything that
+    /// keeps it from being on its own (the call refusing, the start failing, macOS naming someone
+    /// else responsible for it) is `NotDisclaimed`, thrown with nothing of it left running and
+    /// before `whileHeld` is called.
     static func spawnStopped(executable: String, arguments: [String], environment: [String: String],
-                             directory: String, trust: CLITrust, whileHeld: (pid_t) -> Void = { _ in }) throws -> ChildProcess {
+                             directory: String, trust: CLITrust, disclaim: Responsibility? = nil,
+                             whileHeld: (pid_t) -> Void = { _ in }) throws -> ChildProcess {
         let (inPipe, outPipe, errPipe) = try pipes()
+        func closeTheirs() { close(inPipe[0]); close(outPipe[1]); close(errPipe[1]) }
+        func closeOurs() { close(inPipe[1]); close(outPipe[0]); close(errPipe[0]) }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -142,6 +188,16 @@ struct ChildProcess: @unchecked Sendable {
         for sig in [SIGPIPE, SIGINT, SIGTERM, SIGHUP] { sigaddset(&defaults, sig) }
         posix_spawnattr_setsigdefault(&attributes, &defaults)
         posix_spawnattr_setsigmask(&attributes, &empty)
+        // Responsible for itself, not counted as us.
+        let disclaiming = disclaim?.setDisclaim
+        if let disclaiming {
+            let result = disclaiming(&attributes)
+            guard result == 0 else {
+                closeTheirs()
+                closeOurs()
+                throw NotDisclaimed(reason: .refused(result))
+            }
+        }
 
         let argv = ([executable] + arguments).map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -151,23 +207,37 @@ struct ChildProcess: @unchecked Sendable {
         }
         var pid: pid_t = 0
         let status = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
-        close(inPipe[0]); close(outPipe[1]); close(errPipe[1])
+        closeTheirs()
         guard status == 0 else {
-            close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
+            closeOurs()
+            if disclaiming != nil { throw NotDisclaimed(reason: .startFailed(status)) }
             throw SpawnError(code: status)
         }
-        guard trust.allows(process: pid, arguments: [executable] + arguments) else {
-            // The group: if somebody let it go early it may have started something.
+        // Ends it, and anything it started if somebody let it go early, and reaps it.
+        func end() {
             killpg(pid, SIGKILL)
             kill(pid, SIGKILL)
             var ended: Int32 = 0
             while waitpid(pid, &ended, 0) < 0, errno == EINTR {}
-            close(inPipe[1]); close(outPipe[0]); close(errPipe[0])
+            closeOurs()
+        }
+        guard trust.allows(process: pid, arguments: [executable] + arguments) else {
+            end()
             throw NotTrusted()
+        }
+        // Where macOS can say who it holds responsible, it must be the child itself. (It can't
+        // always say; then setting the attribute and the start succeeding is what we go by.)
+        if disclaiming != nil, let ask = disclaim?.responsiblePID {
+            let responsible = ask(pid)
+            if responsible > 0, responsible != pid {
+                end()
+                throw NotDisclaimed(reason: .notConfirmed(responsible))
+            }
         }
         whileHeld(pid)
         kill(pid, SIGCONT)
-        return ChildProcess(pid: pid, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0])
+        return ChildProcess(pid: pid, stdin: inPipe[1], stdout: outPipe[0], stderr: errPipe[0],
+                            isolation: disclaiming != nil ? .onItsOwn : .withBinMansAccess(.unavailable))
     }
 
     /// Signals everything in the child's process group (the child and whatever it started that

@@ -645,7 +645,8 @@ extension UninstallPlan {
 
     @Test func takingAGroupBackInAndTheRecordRoundTrips() throws {
         let plan = try setUp()
-        var kerb = KerbStore(directory: try TempDir().url)
+        let records = try TempDir()   // held, so it's removed after the test and not before the kerb is saved into it
+        var kerb = KerbStore(directory: records.url)
         let group = try #require(putOut(plan, kerb: &kerb))
         try kerb.save()
         let loaded = KerbStore(directory: kerb.fileURL?.deletingLastPathComponent())

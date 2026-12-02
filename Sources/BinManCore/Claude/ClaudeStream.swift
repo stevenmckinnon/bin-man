@@ -261,8 +261,23 @@ public struct ClaudeStreamParser: Sendable {
         if lower.contains("not logged in") || lower.contains("/login") { return .notSignedIn }
         if lower.contains("rate limit") || lower.contains("usage limit") { return .rateLimited(resetsAt: rateLimitResetsAt) }
         if let apiError { return .cliError("Head office said: \(apiError)") }
+        if lower.contains("operation not permitted") || lower.contains("eperm") { return .cliError(Self.notPermitted(err)) }
         let tail = err.split(separator: "\n").suffix(3).joined(separator: "\n")
         return .cliError(tail.isEmpty ? "The claude command stopped unexpectedly (exit \(exitStatus))." : tail)
+    }
+
+    /// `claude` runs without the access the user has given Bin Man, so a Claude Code folder kept in
+    /// a private place (`~/.claude` linked into Documents or iCloud Drive, say) is now `claude`'s
+    /// own business with macOS, which may refuse it or ask the user about it by name. Said plainly,
+    /// with the CLI's own words after.
+    static func notPermitted(_ stderr: String) -> String {
+        let line = stderr.split(separator: "\n").first { $0.lowercased().contains("not permitted") || $0.lowercased().contains("eperm") }
+            .map { String($0.trimmingCharacters(in: .whitespaces).prefix(300)) } ?? ""
+        let plain = "macOS didn't let the claude command open something it needs. Bin Man starts it without the access "
+            + "you've given Bin Man, so if Claude Code's folder (~/.claude, or wherever CLAUDE_CONFIG_DIR points) is in "
+            + "Documents, Desktop, Downloads or iCloud Drive, macOS may need you to allow claude there (System Settings › "
+            + "Privacy & Security), or the folder can move somewhere ordinary."
+        return line.isEmpty ? plain : plain + " It said: \(line)"
     }
 
     // MARK: Tool results

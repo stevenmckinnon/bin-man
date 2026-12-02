@@ -47,12 +47,13 @@ import Testing
         })
     }
 
-    func session(_ tools: Watched) throws -> ClaudeSession {
+    func session(_ tools: Watched, responsibility: Responsibility = .live) throws -> ClaudeSession {
         var config = ClaudeSession.Configuration(
             systemPrompt: "test", relayCommand: try Self.relayWrapper(in: dir).path, tools: tools,
             workingDirectory: dir.path("work"), cli: ClaudeCLI(executable: script),
             environment: ["FAKE_DIR": dir.url.path, "FAKE_MODE": "relay", "FAKE_REQUESTS": dir.path("requests").path])
         config.trust = .any
+        config.responsibility = responsibility
         return ClaudeSession(configuration: config)
     }
 
@@ -74,12 +75,19 @@ import Testing
         ((try? String(contentsOf: dir.path(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aTurnsToolCallsGoThroughTheRelayToTheApp() async throws {
+    /// With `claude` started on its own where this macOS can (the relay it starts is still its
+    /// direct child, and the endpoint's checks still pass), and the old way.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aTurnsToolCallsGoThroughTheRelayToTheApp(onItsOwn: Bool) async throws {
         let tools = endpoint()
         defer { tools.inner.stop() }
-        let session = try session(tools)
+        let responsibility: Responsibility = onItsOwn ? .live : .unavailable
+        let session = try session(tools, responsibility: responsibility)
         let failure = await collect(session.send("What's in my home folder?"))
         #expect(failure == nil)
+        #expect(session.isolation == HeadOfficeIsolation.expected(responsibility))
+        // The replies below came through an endpoint that checked the relay's parent was this
+        // turn's (fake) claude, by the kernel's word: being on its own doesn't change parentage.
 
         let replies = try replies()
         #expect(replies.count == Self.requests.count, "relay said: \(file("relay-stderr").suffix(2000)) events: \(events.all)")

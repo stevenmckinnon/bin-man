@@ -545,6 +545,7 @@ struct UpdateSettings: View {
 
 struct HeadOfficeSettings: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         @Bindable var settings = settings
@@ -567,6 +568,9 @@ struct HeadOfficeSettings: View {
             }
             Section {
                 Text("Head office is Claude, through the Claude Code command on this Mac, using your own sign-in. It sees names, sizes and dates only, never what's inside a file, and it can't move or delete anything.")
+                    .formFooter()
+                // How the last `claude` was started (or, before any has been, what to expect).
+                Text((app.chat.isolation ?? .expected).settingsLine(started: app.chat.isolation != nil))
                     .formFooter()
             }
         }

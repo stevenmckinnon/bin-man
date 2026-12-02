@@ -23,6 +23,10 @@ import os
 /// (the endpoint also checks `claude`'s start time, so that pid alone gets nothing). If the
 /// endpoint can't be set up, the turn fails with `ChatFailure.toolsUnavailable` and `claude` isn't
 /// started; there's no other way to the tools.
+///
+/// `claude` is started on its own where macOS allows (`ChildProcess`, `Responsibility`), so it holds
+/// none of the access the user has given Bin Man; `isolation` says how the last one was started,
+/// and it's logged for every run.
 public final class ClaudeSession: @unchecked Sendable {
     public struct Configuration: Sendable {
         public var systemPrompt: String
@@ -43,6 +47,8 @@ public final class ClaudeSession: @unchecked Sendable {
         public var environment: [String: String]?
         /// Developer aid: every byte the CLI prints on stdout is appended here (`--chat-probe --raw`).
         public var rawTranscript: URL?
+        /// How `claude` is made responsible for itself: what this Mac offers, or a stand-in (tests).
+        var responsibility: Responsibility = .live
 
         public init(systemPrompt: String = HeadOffice.systemPrompt, relayCommand: String, tools: any TurnEndpoint,
                     workingDirectory: URL = HeadOffice.workingDirectory, model: String? = nil, maxTurns: Int = 16,
@@ -78,6 +84,7 @@ public final class ClaudeSession: @unchecked Sendable {
         var conversationID: String?
         var resumable = false
         var current: Run?
+        var isolation: HeadOfficeIsolation?
     }
 
     public var configuration: Configuration
@@ -93,6 +100,9 @@ public final class ClaudeSession: @unchecked Sendable {
     /// True when the next `send` continues an existing conversation rather than starting one.
     public var isContinuing: Bool { state.withLock { $0.resumable } }
     public var isRunning: Bool { state.withLock { $0.current.map { !$0.cancelled } ?? false } }
+    /// How the last `claude` was started: on its own, or with Bin Man's access and why. Nil until
+    /// one has been.
+    public var isolation: HeadOfficeIsolation? { state.withLock { $0.isolation } }
 
     /// Forgets the conversation: the next `send` starts a new one. Stops any run first.
     public func reset() {
@@ -237,7 +247,8 @@ public final class ClaudeSession: @unchecked Sendable {
             // Registered while `claude` is held, with exactly what it was started with (the
             // endpoint checks it again by `CLITrust.allows` when the relay connects).
             child = try ChildProcess.spawn(executable: executable, arguments: arguments, environment: env,
-                                           directory: config.workingDirectory.path, trust: config.trust) { pid in
+                                           directory: config.workingDirectory.path, trust: config.trust,
+                                           responsibility: config.responsibility) { pid in
                 config.tools.begin(MCPEndpoint.Turn(ticket: ticket, claudePID: pid, claudeArguments: [executable] + arguments,
                                                     trust: config.trust))
             }
@@ -247,12 +258,18 @@ public final class ClaudeSession: @unchecked Sendable {
             return .cliError((error as? ChildProcess.SpawnError)?.description ?? error.localizedDescription)
         }
         // Cancelled while starting: stop it now rather than let it run.
-        let cancelledEarly = state.withLock { _ -> Bool in
+        let cancelledEarly = state.withLock { s -> Bool in
             run.child = child
+            s.isolation = child.isolation
             return run.cancelled
         }
         if cancelledEarly { child.terminateGroup(signal: SIGKILL) }
         log.info("Head office run \(child.pid) started (\(String(describing: conversation), privacy: .public))")
+        if child.isolation == .onItsOwn {
+            log.info("claude \(child.pid) runs \(child.isolation.description, privacy: .public)")
+        } else {
+            log.notice("claude \(child.pid) runs \(child.isolation.description, privacy: .public)")
+        }
 
         // stderr: drained on its own thread, last 32 KB kept for the error message.
         let stderrDone = DispatchSemaphore(value: 0)
