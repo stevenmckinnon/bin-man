@@ -3,6 +3,25 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.15.0</title>
+            <pubDate>Wed, 02 Dec 2026 18:34:27 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.15.0</link>
+            <sparkle:version>0.15.0</sparkle:version>
+            <sparkle:shortVersionString>0.15.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Found a few things on the round. Some of them fit.
+
+- **Lost property.** There's a row of pegs under the trophy shelf now. Four of the trophies come off the shelf and onto my head once they're earned: the traffic cone, the hard hat, the brass bin lid and the rubber duck. Click a peg and it goes on; click it again and it comes off. The Santa hat still turns up by itself at Christmas unless you tell me otherwise.
+- **A box from the seaside.** Somebody left it on the kerb: a castle bucket, a starfish and a pirate hat. They're yours to put on me, no catch. There's an honesty box beside it. Put something in if you like the hats; it opens a page in your browser. I don't check, and nothing is locked either way.
+- **The menu bar, tidied.** One main button that does the obvious thing: Collect now if something's out, otherwise Open Bin Man. A bar for your free space, rows that take you where they say, and the last haul can be put back from there.
+- **Uninstalling is fussier about what's whose.** An app could claim settings, launch agents and data that belonged to another app, or to Apple, by what it called itself, and they'd turn up ticked. Now I check the signature and who else on your Mac has the same thing, and I look again before the lorry takes it. You'll see fewer things ticked. Anything left unticked you can still tick yourself.
+- **Two more bolts.** Whoever started me could tell me your home folder was somewhere else, which would have moved the private places with it. I ask your account now. And the workshop tools aren't in released copies at all any more.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.15.0/Bin-Man-0.15.0.dmg" length="10776970" type="application/octet-stream" sparkle:edSignature="k/pmYMkbE/JJPOtBVjD66Gt1XLGPUb3tWTsktv+yGwp9FO82QggyhPLIGj992iqlmJXEUGnFflXoHs0iGJSqAg=="/>
+        </item>
+        <item>
             <title>0.14.4</title>
             <pubDate>Tue, 01 Dec 2026 23:38:44 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.14.4</link>

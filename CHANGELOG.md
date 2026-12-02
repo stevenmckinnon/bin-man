@@ -2,6 +2,18 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.15.0 (2026-12-02)
+
+Found a few things on the round. Some of them fit.
+
+- **Lost property.** There's a row of pegs under the trophy shelf now. Four of the trophies come off the shelf and onto my head once they're earned: the traffic cone, the hard hat, the brass bin lid and the rubber duck. Click a peg and it goes on; click it again and it comes off. The Santa hat still turns up by itself at Christmas unless you tell me otherwise.
+- **A box from the seaside.** Somebody left it on the kerb: a castle bucket, a starfish and a pirate hat. They're yours to put on me, no catch. There's an honesty box beside it. Put something in if you like the hats; it opens a page in your browser. I don't check, and nothing is locked either way.
+- **The menu bar, tidied.** One main button that does the obvious thing: Collect now if something's out, otherwise Open Bin Man. A bar for your free space, rows that take you where they say, and the last haul can be put back from there.
+- **Uninstalling is fussier about what's whose.** An app could claim settings, launch agents and data that belonged to another app, or to Apple, by what it called itself, and they'd turn up ticked. Now I check the signature and who else on your Mac has the same thing, and I look again before the lorry takes it. You'll see fewer things ticked. Anything left unticked you can still tick yourself.
+- **Two more bolts.** Whoever started me could tell me your home folder was somewhere else, which would have moved the private places with it. I ask your account now. And the workshop tools aren't in released copies at all any more.
+
+As always, nothing moves until you say.
+
 ## Unreleased
 
 - New: **lost property**, a row of pegs under the trophy shelf with things he can wear. Four of the trophies come off the shelf and onto his head once they're earned: the traffic cone, the hard hat, the brass bin lid (balanced flat, handle and all) and the rubber duck, who rides a frame behind him when he bobs. Then a box someone left on the kerb, from the seaside: a castle bucket, a starfish and a pirate hat, there for anyone. Click a peg and it goes on him there and then (he looks up at it); click it again and it comes off. Whatever he's wearing, the street, Bin Run, the menu bar and the About window all see it. The Dock icon still never wears anything. Pegs are buttons that say what's on them and whether he's wearing it, and work from the keyboard.
