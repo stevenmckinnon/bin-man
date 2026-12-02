@@ -2,6 +2,10 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.16.0
+
+- For developers: `MCPEndpoint`, a way for the running app to answer head office's tools itself over a Unix socket, with the caller checked by the kernel (`SystemPeerVerifier`), a per-turn `TurnTicket` and hello, and per-turn limits. It's built and tested (`MCPEndpointTests`) but nothing uses it yet; head office still works exactly as before.
+
 ## 0.15.1
 
 - Changed: the hat he's wearing stays on its peg, faded, with "On his head" under it. Before, the peg went empty and you couldn't see which hat it was without clicking.
