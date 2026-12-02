@@ -4,11 +4,8 @@ import os
 
 /// Head office's tools, answered by the running app itself over a Unix domain socket, rather than
 /// by a second copy of Bin Man that anything running as the user could start and borrow the app's
-/// permissions through.
-///
-/// Built and tested here, but not used by the app yet: today `claude` still starts `BinMan --mcp` as
-/// a full tool server. The plan is for that command to become a relay that only copies bytes
-/// between `claude` and this socket and can reach nothing on its own.
+/// permissions through. `claude` starts `BinMan --mcp <socket> <ticket>` (`MCPRelay`), which only
+/// copies bytes between `claude` and this socket and can reach nothing on its own.
 ///
 /// How a turn uses it: the app registers the turn (`begin`) with a fresh `TurnTicket` and the pid of
 /// the `claude` it started; the relay that `claude` starts connects, the endpoint checks with the
@@ -19,12 +16,13 @@ import os
 /// ticket again. One turn at a time; ending it (`end`, or `begin` of the next) closes its
 /// connection. `stop()` closes everything and removes the socket and its folder.
 ///
-/// The socket lives in a folder of its own, made fresh for each launch with mode 0700, inside the
+/// The socket lives in a folder of its own, made fresh for each endpoint with mode 0700, inside the
 /// per-user temporary folder macOS gives each account (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, under
-/// `/var/folders`). That folder is the user's own, its path doesn't come from the environment (as
-/// `TMPDIR` would, which whoever starts the app controls), and it's short enough for a socket's
-/// 104-byte path limit, which a folder under Application Support might not be. The 0700 mode only
-/// keeps other users out; programs running as this user are kept out by the peer check.
+/// `/var/folders`), named as `HeadOfficeSocket` says. That folder is the user's own, its path
+/// doesn't come from the environment (as `TMPDIR` would, which whoever starts the app controls),
+/// and it's short enough for a socket's 104-byte path limit, which a folder under Application
+/// Support might not be. The 0700 mode only keeps other users out; programs running as this user
+/// are kept out by the peer check. A crash leaves the folder behind; `sweepLeftovers` tidies those.
 ///
 /// Threads: connections are accepted and checked on one serial queue, which never waits on a
 /// client; each admitted connection is then served on a thread of its own (at most one at a time,
@@ -146,13 +144,14 @@ public final class MCPEndpoint: Sendable {
         self.limits = limits
         self.report = report
 
-        guard let base = parent ?? Self.userTemporaryDirectory() else {
+        guard let base = parent ?? HeadOfficeSocket.userTemporaryDirectory() else {
             throw SetupError(description: "No temporary folder for head office's socket")
         }
-        let resolved = PathPolicy.realPath(base) ?? base
-        let template = (resolved as NSString).appendingPathComponent("BinMan-XXXXXXXX")
+        // Resolved, because the relay compares the path it's given with the resolved folder.
+        let resolved = HeadOfficeSocket.resolved(base) ?? base
+        let template = HeadOfficeSocket.folderTemplate(parent: resolved)
         // Checked before anything is made: the folder's name is as long as its template.
-        guard Self.fits(socketPath: (template as NSString).appendingPathComponent("s")) else {
+        guard HeadOfficeSocket.fits(socketPath: template + "/" + HeadOfficeSocket.socketName) else {
             throw SetupError(description: "The path for head office's socket would be too long: \(template)")
         }
         var bytes = Array(template.utf8CString)
@@ -160,7 +159,7 @@ public final class MCPEndpoint: Sendable {
             throw SetupError(description: "Couldn't make a folder for head office's socket: \(String(cString: strerror(errno)))")
         }
         directory = String(cString: bytes)
-        socketPath = (directory as NSString).appendingPathComponent("s")
+        socketPath = directory + "/" + HeadOfficeSocket.socketName
 
         do {
             listener = try Self.listen(directory: directory, socketPath: socketPath)
@@ -223,6 +222,9 @@ public final class MCPEndpoint: Sendable {
             log.error("Couldn't remove head office's socket folder: \(String(cString: strerror(errno)), privacy: .public)")
         }
     }
+
+    /// Whether `stop()` has been called.
+    public var isStopped: Bool { state.withLock { $0.stopped } }
 
     private static func connection(of live: Live) -> Connection? {
         if case .taken(let connection) = live.slot { return connection }
@@ -312,22 +314,6 @@ public final class MCPEndpoint: Sendable {
 
     // MARK: Setting up
 
-    /// `sizeof(sun_path)`, the most a socket's path can be, its terminating zero included.
-    static let socketPathCapacity = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
-
-    static func fits(socketPath: String) -> Bool {
-        socketPath.utf8.count < socketPathCapacity
-    }
-
-    /// The per-user temporary folder from the system, not the environment.
-    static func userTemporaryDirectory() -> String? {
-        let size = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
-        guard size > 0 else { return nil }
-        var buffer = [CChar](repeating: 0, count: size)
-        guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, size) > 0 else { return nil }
-        return String(cString: buffer)
-    }
-
     /// Makes sure the folder is ours and 0700, then binds and listens. Returns the listening socket,
     /// set not to block (it's read from a dispatch source).
     private static func listen(directory: String, socketPath: String) throws -> Int32 {
@@ -341,20 +327,11 @@ public final class MCPEndpoint: Sendable {
             throw SetupError(description: "The folder for head office's socket isn't private")
         }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw failure("Couldn't make a socket") }
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let path = Array(socketPath.utf8)
-        guard path.count < socketPathCapacity else {
-            close(fd)
+        guard var address = HeadOfficeSocket.address(socketPath) else {
             throw SetupError(description: "The path for head office's socket is too long")
         }
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path)
-            raw[path.count] = 0
-        }
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw failure("Couldn't make a socket") }
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }

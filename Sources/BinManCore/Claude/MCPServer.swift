@@ -1,15 +1,15 @@
 import Foundation
 import os
 
-/// A minimal Model Context Protocol server over stdio, serving `MCPTools`. The Claude CLI starts it
-/// as `BinMan --mcp` and talks newline-delimited JSON-RPC 2.0 to it. The same handling also answers
-/// a connection to `MCPEndpoint`, with limits (`converse(reader:output:limits:)`).
+/// A minimal Model Context Protocol server, serving `MCPTools`: newline-delimited JSON-RPC 2.0. In
+/// the app it answers head office's connection to `MCPEndpoint`, with limits
+/// (`converse(reader:output:limits:)`). `serve(input:output:)` is the same loop without limits,
+/// over any pair of descriptors; tests drive it over pipes as the reference for what the endpoint
+/// says. Nothing in the app serves tools over its own stdin and stdout any more.
 ///
 /// Handles `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`;
-/// everything else gets "method not found" (requests) or is ignored (notifications). Nothing but
-/// protocol messages ever goes to stdout: `serveStandardIO` moves the real stdout to a private
-/// descriptor and points fd 1 at stderr, so a stray `print` anywhere can't corrupt the stream.
-/// Logging goes to stderr and the unified log.
+/// everything else gets "method not found" (requests) or is ignored (notifications). Logging goes
+/// to the unified log.
 public final class MCPServer: Sendable {
     public static let protocolVersion = "2025-06-18"
     /// Versions we're happy to speak; the client's choice wins when it's one of these.
@@ -138,8 +138,8 @@ public final class MCPServer: Sendable {
     // MARK: Serving
 
     /// Reads newline-delimited messages from `input` until it closes, answering each on `output`.
-    /// Requests are handled one at a time, in order. No limits: this is the stdio server, whose
-    /// only client is the CLI that started it.
+    /// Requests are handled one at a time, in order. No limits: for tests, as the plain form of
+    /// what an endpoint connection says.
     public func serve(input: Int32, output: Int32) {
         var reader = LineReader(fd: input)
         converse(reader: &reader, output: output, limits: nil)
@@ -223,26 +223,6 @@ public final class MCPServer: Sendable {
         return error(id: id, code: ErrorCode.limitReached, message: byteLimitMessage).encoded()
     }
 
-    /// Serves on the process's stdin and stdout, for `BinMan --mcp`. Returns when stdin closes or
-    /// the parent goes away.
-    public func serveStandardIO() {
-        // Protocol output gets its own descriptor; fd 1 becomes stderr so nothing else can reach stdout.
-        let protocolOut = dup(STDOUT_FILENO)
-        dup2(STDERR_FILENO, STDOUT_FILENO)
-        signal(SIGPIPE, SIG_IGN)
-        // If the CLI dies without closing our stdin (SIGKILL of the whole tree misses nobody, but a
-        // crash might), notice we've been orphaned and leave rather than linger.
-        let parent = getppid()
-        Thread.detachNewThread {
-            while true {
-                Thread.sleep(forTimeInterval: 2)
-                if getppid() != parent { exit(0) }
-            }
-        }
-        FileHandle.standardError.write(Data("binman mcp: serving \(MCPTools.definitions.count) tools\n".utf8))
-        serve(input: STDIN_FILENO, output: protocolOut >= 0 ? protocolOut : STDOUT_FILENO)
-    }
-
     static func writeAll(_ data: Data, to fd: Int32) {
         write(data, to: fd)
     }
@@ -267,7 +247,7 @@ public final class MCPServer: Sendable {
 /// Splits what arrives on a file descriptor into lines, however the reads happen to fall.
 struct LineReader {
     let fd: Int32
-    /// The longest line it will hand back, newline not counted; nil for no limit (stdio). A longer
+    /// The longest line it will hand back, newline not counted; nil for no limit. A longer
     /// line stops the reader before any of it is handed back, whether or not its end has arrived.
     var maxLineLength: Int?
     /// Why `next()` returned nil, once it has.

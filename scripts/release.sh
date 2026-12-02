@@ -609,7 +609,7 @@ else
     [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || fail "$(basename "$image") isn't universal ($archs)"
   done
   [[ "$(otool -L "$APP/Contents/MacOS/BinMan")" != *Sparkle* ]] || fail "the app binary links Sparkle (it must only load it at run time)"
-  # It takes no developer flags, whatever else it's given, and still answers as head office's tool server.
+  # It takes no developer flags, whatever else it's given.
   for flags in "--data-dir $WORK/never" "--mcp --data-dir $WORK/never" "--login-item-status" "--render-icon $WORK/never.png"; do
     rc=0; out="$("$APP/Contents/MacOS/BinMan" $flags 2>&1 < /dev/null)" || rc=$?
     [[ $rc == 64 && "$out" == *"isn't available in a released copy"* ]] || fail "the release build accepts developer flags ($flags)"
@@ -620,8 +620,17 @@ else
     [[ $rc == 64 && "$out" == *"isn't available in a released copy"* ]] || fail "the release build accepts $flag as its own name"
   done
   [[ ! -e "$WORK/never" && ! -e "$WORK/never.png" ]] || fail "a refused flag left something behind"
-  out="$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$APP/Contents/MacOS/BinMan" --mcp 2>/dev/null)" || true
-  [[ "$out" == *'"serverInfo"'* ]] || fail "the release build doesn't answer --mcp"
+  # --mcp only as head office's relay, which answers nothing itself: a bare --mcp (which used to
+  # start a tool server) is refused, and a relay pointed at anything but a running Bin Man's own
+  # socket says so, with this build's version, and stops having written nothing to stdout.
+  rc=0; out="$("$APP/Contents/MacOS/BinMan" --mcp 2>&1 < /dev/null)" || rc=$?
+  [[ $rc == 64 && "$out" == *"only for head office"* ]] || fail "the release build takes a bare --mcp ($rc: $out)"
+  rc=0
+  out="$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+    | "$APP/Contents/MacOS/BinMan" --mcp "$WORK/BinMan-1-aaaaaaaa/s" AAAAAAAAAAAAAAAAAAAAAA 2> "$WORK/relay.log")" || rc=$?
+  [[ $rc == 69 && -z "$out" ]] || fail "the release build's relay didn't refuse a socket that isn't the app's ($rc: $out)"
+  grep -qF "BinMan $VERSION ($VERSION): head office's relay didn't start" "$WORK/relay.log" \
+    || fail "the release build's relay didn't say why, or its version: $(cat "$WORK/relay.log")"
   if strings -a "$APP/Contents/MacOS/BinMan" "$APP/Contents/Frameworks/libBinManUpdates.dylib" | grep -F -e "$HOME/" -e "$PWD" >/dev/null; then
     fail "the binaries contain paths from this Mac ($HOME)"
   fi

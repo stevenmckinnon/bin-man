@@ -78,6 +78,7 @@ import Testing
             "Movability.swift": 1,            // the Full Disk Access check, in PRIVACY.md
             "Rummage.swift": 1, "InstalledWorld.swift": 5, "AppLeftovers.swift": 8, "AppBundle.swift": 1, // apps and plug-ins
             "UninstallPlanner.swift": 3, // Applications, and background items and helper tools outside home
+            "HeadOfficeEndpoint.swift": 1, // the tidy-up of head office's socket folders, in the user's temporary folder
         ]
         var found: [String: Int] = [:]
         let calls = ["contentsOfDirectory(", "enumerator(at", "opendir(", "fts_open(", "getattrlistbulk(fd", "subpathsOfDirectory", "subpaths(atPath"]

@@ -95,10 +95,17 @@ for phase in "${PHASES[@]}"; do
   set -e
   if [[ "$phase" == quit-real ]]; then
     sleep 1
-    if pgrep -fl "BinMan --mcp --data-dir $DATA" || pgrep -fl "claude -p.*$DATA"; then
+    # The turn's claude (its working folder is in $DATA) and the relay it started, which names the
+    # endpoint's socket: the app wrote that folder down, and stopping the endpoint removes it.
+    folder="$(cat "$OUT/endpoint-quit-real.txt" 2>/dev/null || true)"
+    if [[ -z "$folder" ]]; then
+      echo "ui-smoke: quit-real FAILED: the app didn't say where head office's socket was"; status=1
+    elif pgrep -fl "BinMan --mcp $folder/" || pgrep -fl "claude -p.*$DATA"; then
       echo "ui-smoke: quit-real FAILED: head office processes outlived the app"; status=1
+    elif [[ -e "$folder" ]]; then
+      echo "ui-smoke: quit-real FAILED: head office's socket folder outlived the app: $folder"; status=1
     else
-      echo "ui-smoke: quit-real: no claude or BinMan --mcp left running"
+      echo "ui-smoke: quit-real: no claude or relay left running, and the socket folder is gone"
     fi
   fi
   tail -1 "$OUT/log-$phase.txt" || true

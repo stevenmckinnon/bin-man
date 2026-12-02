@@ -3,6 +3,9 @@ import Foundation
 /// A random value made for one head-office turn, so the connection that arrives at `MCPEndpoint`
 /// can be tied to the turn it belongs to.
 ///
+/// The app makes one per turn and registers it with the endpoint (`MCPEndpoint.begin`); `claude`
+/// starts the relay with it (`BinMan --mcp <socket> <ticket>`); the relay hands it back in its hello.
+///
 /// It is not a secret, and nothing relies on it being one. It travels in the arguments `claude`
 /// starts the relay with, and any program running as the same user can read another process's
 /// arguments and environment, Anthropic's signed `claude` included. Who may connect is decided by
@@ -12,17 +15,29 @@ public struct TurnTicket: Sendable, Hashable, CustomStringConvertible {
     public let value: String
 
     /// A new one: 128 random bits, base64url without padding (22 characters, safe in argv and JSON).
+    /// Never starting with `-`: it's an argument on the relay's command line, and one starting `--`
+    /// would read as a flag (which a released copy refuses).
     public init() {
         var generator = SystemRandomNumberGenerator()
-        let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
-        value = Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        var value: String
+        repeat {
+            let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+            value = Data(bytes).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        } while value.hasPrefix("-")
+        self.value = value
     }
 
     /// One read back, as the relay passes it on.
     public init(value: String) { self.value = value }
+
+    /// Whether `text` has the shape `init()` makes: 22 characters of base64url, not starting with `-`.
+    public static func isWellFormed(_ text: String) -> Bool {
+        text.utf8.count == 22 && !text.hasPrefix("-")
+            && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_") }
+    }
 
     public var description: String { value }
 }

@@ -122,7 +122,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--render-uninstall`, `--render-projects` | The uninstall card in every state (light and dark) and the Old projects list. |
 | `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`, `--dev`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
 | `--almanac season/occasion/weather` | Pretend it's another day on the street. |
-| `--mcp` | Head office's tool server on stdio; started by the Claude CLI, not by people. |
+| `--mcp SOCKET TICKET` | Head office's relay, started by the Claude CLI for one chat turn, not by people: it passes messages between Claude and the running app, which answers them itself. Any other shape, a bare `--mcp` included, is refused. |
 | `BINMAN_FRAME_STATS=1` | Prints the street's frame rate and draw time. |
 
 `scripts/ui-smoke.sh` collects files it made into your real Trash and puts them back, as the shipped app would; anything a failed run leaves is removed by its exact recorded path. It checks your real data folder and preferences are byte-for-byte unchanged at the end.

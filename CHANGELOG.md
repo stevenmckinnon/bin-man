@@ -4,7 +4,9 @@ All notable changes to Bin Man. Versions follow `VERSION`. Release builds use th
 
 ## 0.16.0
 
-- For developers: `MCPEndpoint`, a way for the running app to answer head office's tools itself over a Unix socket, with the caller checked by the kernel (`SystemPeerVerifier`), a per-turn `TurnTicket` and hello, and per-turn limits. It's built and tested (`MCPEndpointTests`) but nothing uses it yet; head office still works exactly as before.
+- Fixed: another program on your Mac could start Bin Man's tool server and borrow his access, Full Disk Access included if you've given it, to look around your files through head office's tools. The tools are now answered inside the running app, and only for the `claude` it started for that chat turn. What `claude` runs as Bin Man is now a go-between that holds no access of its own: started any other way, it gets nothing. (`claude` itself still runs with the access you've given Bin Man, as it always has.)
+- Changed: if head office's tools can't be set up for a turn, he says so in plain words and nothing else is tried, rather than carrying on without them some other way. Folders left in the temporary folder by a Bin Man that crashed are tidied away the next time he starts.
+- For developers: `BinMan --mcp <socket> <ticket>` is now `MCPRelay`, which only copies bytes between `claude` and the app's `MCPEndpoint` (kept by `HeadOfficeEndpoint`); a bare `--mcp` is refused, and `AppPaths.childArguments` and `MCPServer.serveStandardIO` are gone. Both ends say their build (`AppVersion`), and a mismatch is refused. `release.sh` and `update-test.sh` check the released relay refuses a socket that isn't the app's; `ui-smoke.sh` checks the socket folder goes on quit. `MCPRelayTests`, `HeadOfficeEndToEndTests` (session, fake `claude`, relay process, endpoint, tools).
 
 ## 0.15.1
 

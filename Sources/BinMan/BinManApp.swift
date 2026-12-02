@@ -250,7 +250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A head-office run in progress is stopped, with its CLI and MCP server, before we go.
+    /// A head-office run in progress is stopped, with its CLI and relay, and the endpoint's socket
+    /// removed, before we go.
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppModel.shared?.chat.shutdown() }
     }

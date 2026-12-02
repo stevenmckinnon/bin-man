@@ -3,8 +3,9 @@ import Foundation
 
 /// `BinMan --chat-probe "first message" ["follow-up" …] [--cancel-after SECONDS] [--model NAME] [--raw FILE]`
 ///
-/// Runs real turns through `ClaudeSession` exactly as the app does (same CLI flags, same MCP server:
-/// this very executable with `--mcp`) and prints every event, one per line. Each extra message is
+/// Runs real turns through `ClaudeSession` exactly as the app does (same CLI flags, the same relay:
+/// this very executable with `--mcp <socket> <ticket>`, and an endpoint of its own answering the
+/// tools in this process, from its own folders) and prints every event, one per line. Each extra message is
 /// a follow-up in the same conversation. `--cancel-after` cancels the *last* turn that many seconds
 /// in. For checking head office end to end without a screen. Costs real usage, so keep it short.
 enum ChatProbe {
@@ -35,14 +36,17 @@ enum ChatProbe {
             FileHandle.standardError.write(Data("usage: BinMan --chat-probe \"message\" [\"follow-up\"…] [--cancel-after S] [--model M]\n".utf8))
             return 2
         }
-        guard let executable = HeadOfficeLauncher.mcpExecutable() else {
+        guard let executable = HeadOfficeLauncher.relayExecutable() else {
             say("! can't find my own executable")
             return 1
         }
         if let cli = ClaudeCLI.locate() {
             say("cli: \(cli.executable.path) version \(cli.version() ?? "?")")
         }
-        var config = ClaudeSession.Configuration(mcpCommand: executable, mcpArguments: ["--mcp"] + AppPaths.childArguments)
+        // This process is the app here: the tools run in it, with whatever isolation it was started with.
+        let endpoint = HeadOfficeEndpoint.live()
+        defer { endpoint.stop() }
+        var config = ClaudeSession.Configuration(relayCommand: executable, tools: endpoint)
         config.model = model
         config.rawTranscript = raw
         let session = ClaudeSession(configuration: config)

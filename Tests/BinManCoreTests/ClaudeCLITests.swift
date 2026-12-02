@@ -3,7 +3,9 @@ import Testing
 @testable import BinManCore
 
 @Suite struct ClaudeCLITests {
-    let options = ClaudeCLI.RunOptions(systemPrompt: "Be a crab.", mcpCommand: "/Apps/Bin Man.app/Contents/MacOS/BinMan",
+    static let ticket = TurnTicket()
+    let options = ClaudeCLI.RunOptions(systemPrompt: "Be a crab.", relayCommand: "/Apps/Bin Man.app/Contents/MacOS/BinMan",
+                                       socketPath: "/private/var/folders/x/T/BinMan-12-abcdefgh/s", ticket: Self.ticket,
                                        conversation: .start(id: "abc"))
 
     func value(after flag: String, in args: [String]) -> String? {
@@ -33,7 +35,9 @@ import Testing
         let server = try #require(config["mcpServers"]?["binman"])
         #expect(server["type"] == "stdio")
         #expect(server["command"] == "/Apps/Bin Man.app/Contents/MacOS/BinMan")
-        #expect(server["args"] == ["--mcp"])
+        // The relay, told which socket and which turn: nothing else.
+        #expect(server["args"] == ["--mcp", "/private/var/folders/x/T/BinMan-12-abcdefgh/s", .string(Self.ticket.value)])
+        #expect(server.object?.keys.sorted() == ["args", "command", "type"])
     }
 
     @Test func firstTurnNamesTheConversationAndLaterOnesResumeIt() {

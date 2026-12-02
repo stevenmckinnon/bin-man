@@ -408,10 +408,18 @@ import Testing
     }
 
     @Test func theDefaultFolderIsTheUsersOwnTemporaryFolder() throws {
-        let temporary = try #require(MCPEndpoint.userTemporaryDirectory())
+        let temporary = try #require(HeadOfficeSocket.userTemporaryDirectory())
         #expect(temporary.hasPrefix("/var/folders/") || temporary.hasPrefix("/private/var/folders/"))
-        // With room to spare for "BinMan-XXXXXXXX/s".
-        #expect(MCPEndpoint.fits(socketPath: (PathPolicy.realPath(temporary) ?? temporary) + "/BinMan-XXXXXXXX/s"))
+        // With room to spare for "BinMan-<the longest pid>-XXXXXXXX/s".
+        let resolved = try #require(HeadOfficeSocket.resolved(temporary))
+        #expect(HeadOfficeSocket.fits(socketPath: HeadOfficeSocket.folderTemplate(parent: resolved, pid: 99_999) + "/s"))
+        // An endpoint made there is named for this process, where the relay will look for it.
+        let endpoint = try MCPEndpoint(server: server, version: "9.9.9", verifier: Trusting())
+        defer { endpoint.stop() }
+        #expect(endpoint.directory.hasPrefix(resolved + "/BinMan-\(getpid())-"))
+        #expect(HeadOfficeSocket.pid(inFolderName: (endpoint.directory as NSString).lastPathComponent) == getpid())
+        #expect(HeadOfficeSocket.isSocketPath(endpoint.socketPath, temporaryFolder: temporary))
+        #expect(HeadOfficeSocket.checkOnDisk(socketPath: endpoint.socketPath))
     }
 
     // MARK: The hello and the ticket
@@ -444,6 +452,7 @@ import Testing
         for ticket in tickets {
             #expect(ticket.count == 22)
             #expect(ticket.allSatisfy(allowed.contains))
+            #expect(!ticket.hasPrefix("-"))   // it's an argument on the relay's command line
         }
     }
 
@@ -566,9 +575,11 @@ final class Events: Sendable {
     func add(_ event: MCPEndpoint.Event) { list.withLock { $0.append(event) } }
     var all: [MCPEndpoint.Event] { list.withLock { $0 } }
 
-    /// Whether `event` turns up within a few seconds. The endpoint reports before it closes the
-    /// socket, so after a client has seen the close it's normally there already.
-    func wait(for event: MCPEndpoint.Event, timeout: TimeInterval = 5) -> Bool {
+    /// Whether `event` turns up in time. The endpoint reports before it closes the socket, so after
+    /// a client has seen the close it's normally there already. Generous, because the endpoint's
+    /// threads run at utility priority: with several copies of the suite at once they have been
+    /// seen to wait more than 5 s for a core. Only a failing test waits that long.
+    func wait(for event: MCPEndpoint.Event, timeout: TimeInterval = 30) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if all.contains(event) { return true }
@@ -591,7 +602,7 @@ final class ShortTempDir {
     let path: String
 
     init() throws {
-        let base = MCPEndpoint.userTemporaryDirectory() ?? NSTemporaryDirectory()
+        let base = HeadOfficeSocket.userTemporaryDirectory() ?? NSTemporaryDirectory()
         var template = Array(((PathPolicy.realPath(base) ?? base) as NSString).appendingPathComponent("bmt-XXXXXX").utf8CString)
         guard mkdtemp(&template) != nil else { throw CocoaError(.fileWriteUnknown) }
         path = String(cString: template)
@@ -624,8 +635,8 @@ final class Client {
         }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        // A test that would otherwise hang fails instead.
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        // A test that would otherwise hang fails instead (not too soon: see `Events.wait`).
+        var timeout = timeval(tv_sec: 30, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         self.fd = fd
         reader = LineReader(fd: fd)

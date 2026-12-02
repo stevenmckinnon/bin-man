@@ -60,6 +60,9 @@ public enum ChatFailure: Error, Sendable, Equatable {
     case cliTooOld(String)
     /// A run is already going in this session.
     case busy
+    /// The app couldn't set up its end of head office's tools (the socket the relay connects to),
+    /// so the turn wasn't started. Carries the reason, for the details.
+    case toolsUnavailable(String)
     /// Anything else: network, API error, the CLI crashing, a guard (turn or budget cap) tripping.
     case cliError(String)
 
@@ -74,6 +77,7 @@ public enum ChatFailure: Error, Sendable, Equatable {
         case .cancelled: "Stopped."
         case .cliTooOld(let message): message
         case .busy: "Already running."
+        case .toolsUnavailable(let reason): "Head office's tools couldn't be set up: \(reason)"
         case .cliError(let message): message
         }
     }

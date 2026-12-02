@@ -335,39 +335,46 @@ import Testing
         }
     }
 
-    @Test func theToolServerStartsOnlyAsTheAppStartsIt() {
+    @Test func theRelayStartsOnlyAsTheAppStartsIt() throws {
         let program = "/Applications/Bin Man.app/Contents/MacOS/BinMan"
-        for released in [true, false] {
-            let isolationAllowed = !released
-            #expect(ToolServerCommandLine.check([program], isolationAllowed: isolationAllowed) == .notRequested)
-            #expect(ToolServerCommandLine.check([program, "--chat-probe", "hi"], isolationAllowed: isolationAllowed) == .notRequested)
-            #expect(ToolServerCommandLine.check([program, "--mcp"], isolationAllowed: isolationAllowed) == .accepted)
-            // The one shape the app starts it with: what `ClaudeCLI` puts in the server's config.
-            let config = ClaudeCLI.mcpConfig(command: program, arguments: ToolServerCommandLine.arguments(dataDirectory: nil, home: nil))
-            #expect(config.contains(#""args":["--mcp"]"#))
-            for shape: [String] in [
-                ["--mcp", "x"], ["--mcp", "--mcp"], ["x", "--mcp"], ["--login-item-status", "--mcp"], ["--mcp", "--login-item-status"],
-                ["--chat-probe", "hi", "--mcp"], ["--mcp", "--chat-probe", "hi"], ["--mcp", "-ApplePersistenceIgnoreState", "YES"],
-                ["--mcp", "--data-dir"], ["--mcp", "--data-dir", "relative"], ["--mcp", "--home", "/Users/x/h"],
-                ["--mcp", "--data-dir", "/tmp/d", "--home"], ["--mcp", "--data-dir", "/tmp/d", "--home", "/Users/x/h", "--fake-chat"],
-                ["--mcp", "--home", "/Users/x/h", "--data-dir", "/tmp/d"], ["--data-dir", "/tmp/d", "--mcp"],
-                ["--mcp", "--data-dir", "/tmp/d", "--data-dir", "/tmp/e"], ["--mcp", "--data-dir", "--mcp"],
-            ] {
-                #expect(ToolServerCommandLine.check([program] + shape, isolationAllowed: isolationAllowed) == .refused, "\(shape)")
-            }
-            // The program's own name, which whoever starts it chooses.
-            #expect(ToolServerCommandLine.check(["--mcp"], isolationAllowed: isolationAllowed) == .refused)
-            #expect(ToolServerCommandLine.check(["--mcp", "--mcp"], isolationAllowed: isolationAllowed) == .refused)
-            #expect(ToolServerCommandLine.check(["--x", "--mcp"], isolationAllowed: isolationAllowed) == .refused)
-            #expect(ToolServerCommandLine.check([], isolationAllowed: isolationAllowed) == .notRequested)
+        let ticket = TurnTicket()
+        let socket = "/private/var/folders/xy/abc/T/BinMan-123-abcdEFGH/s"
+        #expect(ToolServerCommandLine.check([program]) == .notRequested)
+        #expect(ToolServerCommandLine.check([program, "--chat-probe", "hi"]) == .notRequested)
+        #expect(ToolServerCommandLine.check([]) == .notRequested)
+        // The one shape the app starts it with: what `ClaudeCLI` puts in the server's config.
+        let args = ToolServerCommandLine.arguments(socketPath: socket, ticket: ticket)
+        #expect(args == ["--mcp", socket, ticket.value])
+        #expect(ToolServerCommandLine.check([program] + args) == .relay(socketPath: socket, ticket: ticket.value))
+        let config = try JSONValue.parse(ClaudeCLI.mcpConfig(command: program, arguments: args))
+        #expect(config["mcpServers"]?["binman"]?["args"] == .array(args.map { .string($0) }))
+        // A released copy takes it too: nothing on it is a flag but `--mcp`.
+        #expect(ReleaseFlags.refused([program] + args) == nil)
+
+        // Everything else that asks for --mcp, a bare one first: that used to start a tool server.
+        let good = ticket.value
+        for shape: [String] in [
+            ["--mcp"], ["--mcp", socket], ["--mcp", socket, good, "x"], ["--mcp", good, socket],
+            ["--mcp", "relative/s", good], ["--mcp", "", good], ["--mcp", socket, ""], ["--mcp", socket, "short"],
+            ["--mcp", socket, good + "x"], ["--mcp", socket, "--" + String(good.dropFirst(2))], ["--mcp", socket, "--mcp"],
+            ["--mcp", socket, String(good.dropLast()) + "!"], ["--mcp", socket, String(good.dropLast()) + "é"],
+            ["--mcp", "--data-dir", "/tmp/d"], ["--mcp", "--data-dir", "/tmp/d", "--home", "/Users/x/h"],
+            ["x", "--mcp", socket], ["--chat-probe", "--mcp", socket], [socket, "--mcp", good], ["--mcp", "--mcp", good],
+            ["--mcp", socket + "\u{0}x", good],
+        ] {
+            #expect(ToolServerCommandLine.check([program] + shape) == .refused, "\(shape)")
         }
-        // A development build running isolated hands its isolation on, and only that.
-        for (data, home) in [("/tmp/d", nil), ("/tmp/d", "/Users/x/h")] as [(String, String?)] {
-            let args = [program] + ToolServerCommandLine.arguments(dataDirectory: data, home: home)
-            #expect(ToolServerCommandLine.check(args, isolationAllowed: true) == .accepted, "\(args)")
-            #expect(ToolServerCommandLine.check(args, isolationAllowed: false) == .refused, "\(args)")
+        // The program's own name, which whoever starts it chooses.
+        #expect(ToolServerCommandLine.check(["--mcp", "--mcp", socket, good]) == .refused)
+        #expect(ToolServerCommandLine.check(["--x", "--mcp", socket, good]) == .refused)
+    }
+
+    @Test func ticketsAreAlwaysWellFormedForTheCommandLine() {
+        for _ in 0..<2000 {
+            let ticket = TurnTicket()
+            #expect(TurnTicket.isWellFormed(ticket.value), "\(ticket)")
+            #expect(!ticket.value.hasPrefix("-"))
         }
-        #expect(ToolServerCommandLine.arguments(dataDirectory: nil, home: "/Users/x/h") == ["--mcp"])
     }
 }
 

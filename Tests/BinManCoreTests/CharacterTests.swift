@@ -244,6 +244,17 @@ import Testing
         #expect(options { _ = Voice.scanDone(total: 5, safe: 5, firstScan: true) }.allSatisfy { $0.contains("First") })
         #expect(options { _ = Voice.scanDone(total: 0, safe: 0, quietStreak: 4) }.contains { $0.contains("knitting") || $0.contains("again") })
     }
+
+    // Here, not with `LineMemoryTests`: the other tests in this suite say this line too, through the
+    // same shared memory, and a suite only keeps its own tests from running at the same time.
+    @Test func voiceLinesDontRepeatBackToBack() {
+        var last = ""
+        for _ in 0..<200 {
+            let line = Voice.takenBackIn
+            #expect(line != last)
+            last = line
+        }
+    }
 }
 
 @Suite(.serialized) struct LineMemoryTests {
@@ -273,15 +284,6 @@ import Testing
         #expect(memory.pick("k", ["only"]) == "only")
         #expect(memory.pick("k", ["only"]) == "only")
         #expect(memory.pick("k", []) == "")
-    }
-
-    @Test func voiceLinesDontRepeatBackToBack() {
-        var last = ""
-        for _ in 0..<200 {
-            let line = Voice.takenBackIn
-            #expect(line != last)
-            last = line
-        }
     }
 
     @Test func captureSeesEveryVariant() {

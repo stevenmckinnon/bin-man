@@ -2642,9 +2642,16 @@ final class UISmoke {
             self.chat.messages.last?.blocks.contains { if case .tool = $0 { true } else { false } } ?? false
         }
         check(running, "a real turn got as far as a tool call")
-        note("  quitting with the run in flight; the script checks for leftover processes")
+        // The tools are answered in this process, through its endpoint's socket; the script checks
+        // the folder is gone once the app has quit.
+        let folder = chat.endpointFolder
+        check(folder != nil, "head office's endpoint is listening")
+        note("  quitting with the run in flight; the script checks for leftover processes and the socket folder")
         let report = out.appendingPathComponent("report-\(phase).txt")
         try? (lines.joined(separator: "\n") + "\nQUITTING\n").write(to: report, atomically: true, encoding: .utf8)
+        if let folder {
+            try? (folder + "\n").write(to: out.appendingPathComponent("endpoint-\(phase).txt"), atomically: true, encoding: .utf8)
+        }
         NSApp.terminate(nil)
     }
 

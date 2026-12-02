@@ -26,7 +26,8 @@
 #
 #   --release            what scripts/release.sh builds: universal (arm64 + x86_64), with the update
 #                        feed and public key in Info.plist (when Resources/sparkle-public-key.txt
-#                        exists), and no developer flags but --mcp. Signing is release.sh's job, so combine with --no-sign.
+#                        exists), and no developer flags (--mcp, head office's relay, isn't one). Signing is
+#                        release.sh's job, so combine with --no-sign.
 #   --universal          arm64 + x86_64 without the rest of --release.
 #   --update-test-feed URL
 #                        only for scripts/update-test.sh: feed and key as a release, plus URL (a

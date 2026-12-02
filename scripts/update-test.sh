@@ -12,7 +12,8 @@
 #    (--data-dir, --home in a throwaway folder) with --update-test: Sparkle checks, downloads,
 #    verifies the EdDSA signature and installs, without any window. It doesn't relaunch: the new
 #    version would open the real records, so this script runs the installed copy itself, only as
-#    head office's tool server (which opens nothing here), and checks it's the new version.
+#    head office's relay pointed at a socket nobody listens on (it opens no records, refuses, and
+#    says its version), and checks it's the new version.
 # 4. First, the same with a tampered DMG, which must be refused and leave the old app in place.
 #
 # Needs the release dry run's notarized DMG, the Developer ID, and Keychain access to the Sparkle
@@ -146,11 +147,16 @@ xcrun stapler validate "$NEWAPP" | tail -1 | sed 's/^/    /'
 
 say "3) the installed $NEWVER runs, and says it's $NEWVER"
 # Not a full launch: the installed copy has the real bundle id, and a windowed run (even isolated)
-# lets AppKit write its status-item and window bookkeeping into the real app's preferences. And a
-# released copy takes no developer flags: it says so, and answers as head office's tool server.
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$NEWAPP/Contents/MacOS/BinMan" --mcp > "$WORK/new.log" 2>&1 \
-  || { cat "$WORK/new.log"; fail "the new version didn't run"; }
-grep -q '"serverInfo"' "$WORK/new.log" || { cat "$WORK/new.log"; fail "the new version didn't answer"; }
+# lets AppKit write its status-item and window bookkeeping into the real app's preferences. So it
+# runs as head office's relay, pointed at a socket no Bin Man is listening on: that touches no
+# records or preferences, and it refuses, saying which version it is. A released copy takes no
+# developer flags either.
+rc=0
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  | "$NEWAPP/Contents/MacOS/BinMan" --mcp "$WORK/BinMan-1-aaaaaaaa/s" AAAAAAAAAAAAAAAAAAAAAA > "$WORK/new.log" 2>&1 || rc=$?
+[[ $rc == 69 ]] || { cat "$WORK/new.log"; fail "the new version didn't run as the relay (exit $rc)"; }
+grep -qF "BinMan $NEWVER" "$WORK/new.log" || { cat "$WORK/new.log"; fail "the new version didn't say it's $NEWVER"; }
+grep -q '"serverInfo"' "$WORK/new.log" && { cat "$WORK/new.log"; fail "the new version answered as a tool server"; }
 rc=0; "$NEWAPP/Contents/MacOS/BinMan" --login-item-status > "$WORK/flag.log" 2>&1 || rc=$?
 [[ $rc == 64 ]] || fail "the new version accepts developer flags"
 say "   the installed binary ran ($(lipo -archs "$NEWAPP/Contents/MacOS/BinMan"))"

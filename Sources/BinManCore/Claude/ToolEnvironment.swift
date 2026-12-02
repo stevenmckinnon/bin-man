@@ -43,7 +43,8 @@ public struct ToolEnvironment: Sendable {
         self.memory = memory
     }
 
-    /// The real Mac, for `BinMan --mcp`.
+    /// The real Mac, as this process sees it (`AppPaths`: an isolated development copy's own
+    /// folders), for the app's head-office endpoint.
     public static func live() -> ToolEnvironment {
         let home = AppPaths.home
         let world = InstalledWorld.live(home: home)
