@@ -1306,6 +1306,8 @@ public enum Voice {
             return "My radio's newer than your Claude Code. Update it (`claude update` in Terminal) and ask again."
         case .busy:
             return say(["Hang on, I'm still on the radio to head office.", "One call at a time. I'm still on the radio."])
+        case .toolsUnavailable:
+            return "My end of the radio won't set up, so head office can't look at anything. Everything else works. Try again, and if it keeps happening, restart me."
         case .cliError:
             return say(["Lost the signal to head office. Try again in a bit?",
                         "Head office went quiet on me. Give it another go?",

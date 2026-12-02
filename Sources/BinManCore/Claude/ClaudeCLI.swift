@@ -10,7 +10,8 @@ import Foundation
 ///   --include-partial-messages               # token-level `stream_event`s (text_delta, input_json_delta)
 ///   --tools ""                               # no built-in tools at all: no Bash, Read, Edit, Agent, Web…
 ///   --system-prompt <HeadOffice.systemPrompt># replaces Claude Code's own prompt entirely
-///   --mcp-config '{"mcpServers":{"binman":{"type":"stdio","command":"<BinMan>","args":["--mcp"]}}}'
+///   --mcp-config '{"mcpServers":{"binman":{"type":"stdio","command":"<BinMan>",
+///                 "args":["--mcp","<socket>","<ticket>"]}}}'   # the relay to the app's own endpoint
 ///   --strict-mcp-config                      # only our server; the user's own MCP servers are ignored
 ///   --allowedTools mcp__binman__disk_overview,…   # our tools run without a permission prompt
 ///   --permission-mode dontAsk                # anything not allowed is refused, never asked about
@@ -103,20 +104,23 @@ public struct ClaudeCLI: Sendable, Equatable {
 
     public struct RunOptions: Sendable, Equatable {
         public var systemPrompt: String
-        /// The program the CLI starts as our MCP server (this app's own executable) and its arguments.
-        public var mcpCommand: String
-        public var mcpArguments: [String]
+        /// The program the CLI starts as our MCP server: this app's own executable, as the relay
+        /// (`MCPRelay`), told which socket to connect to and which turn it's for.
+        public var relayCommand: String
+        public var socketPath: String
+        public var ticket: TurnTicket
         public var conversation: Conversation
         /// Nil leaves the CLI's default model.
         public var model: String?
         public var maxTurns: Int
         public var maxBudgetUSD: Double?
 
-        public init(systemPrompt: String, mcpCommand: String, mcpArguments: [String] = ["--mcp"],
+        public init(systemPrompt: String, relayCommand: String, socketPath: String, ticket: TurnTicket,
                     conversation: Conversation, model: String? = nil, maxTurns: Int = 16, maxBudgetUSD: Double? = 1) {
             self.systemPrompt = systemPrompt
-            self.mcpCommand = mcpCommand
-            self.mcpArguments = mcpArguments
+            self.relayCommand = relayCommand
+            self.socketPath = socketPath
+            self.ticket = ticket
             self.conversation = conversation
             self.model = model
             self.maxTurns = maxTurns
@@ -140,7 +144,8 @@ public struct ClaudeCLI: Sendable, Equatable {
             "--include-partial-messages",
             "--tools", "",
             "--system-prompt", options.systemPrompt,
-            "--mcp-config", mcpConfig(command: options.mcpCommand, arguments: options.mcpArguments),
+            "--mcp-config", mcpConfig(command: options.relayCommand,
+                                      arguments: ToolServerCommandLine.arguments(socketPath: options.socketPath, ticket: options.ticket)),
             "--strict-mcp-config",
             "--allowedTools", MCPTools.allowedToolNames.joined(separator: ","),
             "--permission-mode", "dontAsk",

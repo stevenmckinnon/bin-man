@@ -144,14 +144,6 @@ public enum AppPaths {
         return suite
     }()
 
-    /// The arguments that hand this process's isolation on to a child (`BinMan --mcp`).
-    /// The only extra shape `ToolServerCommandLine` accepts after `--mcp`.
-    public static var childArguments: [String] {
-        guard let isolation else { return [] }
-        return Array(ToolServerCommandLine.arguments(dataDirectory: isolation.dataDirectory.path,
-                                                     home: isolation.home?.path).dropFirst())
-    }
-
     // MARK: Isolating
 
     /// Reads `--data-dir` and `--home` from the command line and applies them. Returns nil when

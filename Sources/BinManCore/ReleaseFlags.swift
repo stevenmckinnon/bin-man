@@ -1,9 +1,10 @@
 import Foundation
 
 /// What a released Bin Man accepts on its command line: `--mcp`, which head office's `claude` starts
-/// him with, and nothing else of his own. Any program running as the user can start the app with
-/// flags of its choosing, and macOS then gives it Bin Man's own permissions (Full Disk Access, if he
-/// has it), so the developer's probes, renders and stand-in homes stay out of released copies.
+/// his relay with (`ToolServerCommandLine`), and nothing else of his own. Any program running as the
+/// user can start the app with flags of its choosing, and macOS then gives it Bin Man's own
+/// permissions (Full Disk Access, if he has it), so the developer's probes, renders and stand-in
+/// homes stay out of released copies.
 ///
 /// Anything starting `--` is refused unless it's named here, so a flag added later is too. (AppKit's
 /// own arguments start with one dash.) Compiled in by `scripts/build-app.sh --release`, which defines
@@ -20,47 +21,34 @@ public enum ReleaseFlags {
     }
 }
 
-/// `BinMan --mcp`, head office's tool server, is taken only in the one shape the app itself starts it
-/// with (`ClaudeCLI.mcpConfig`): the program, then `--mcp`, then, in a development build running
-/// isolated, the isolation it hands on (`AppPaths.childArguments`). Anything else that asks for
-/// `--mcp` is refused before a path is worked out or a record is opened, so the tool server can't
-/// be steered by extra arguments that some other mode would have read.
+/// `BinMan --mcp <socket> <ticket>`: head office's relay (`MCPRelay`), which `claude` starts as its
+/// MCP server and which only copies bytes between `claude` and the running app's endpoint. Taken
+/// only in exactly that shape, the one the app writes into `claude`'s MCP config (`arguments`):
+/// the program, `--mcp`, an absolute socket path and a ticket of `TurnTicket`'s shape. Anything
+/// else that asks for `--mcp` (a bare `--mcp` included, which used to start a tool server) is
+/// refused before a path is worked out or a record is opened. The same in released and development
+/// builds: the relay never runs isolated, because it reads no records at all.
 public enum ToolServerCommandLine {
     public enum Verdict: Equatable, Sendable {
-        /// Not a tool-server run at all.
+        /// Not a relay run at all.
         case notRequested
-        case accepted
+        case relay(socketPath: String, ticket: String)
         case refused
     }
 
     public static let flag = "--mcp"
 
-    /// `isolationAllowed` is false in a released copy, which never runs isolated.
-    public static func check(_ arguments: [String], isolationAllowed: Bool) -> Verdict {
+    public static func check(_ arguments: [String]) -> Verdict {
         guard arguments.contains(flag) else { return .notRequested }
-        guard arguments.count >= 2, !arguments[0].hasPrefix("--"), arguments[1] == flag else { return .refused }
-        let rest = Array(arguments.dropFirst(2))
-        if rest.isEmpty { return .accepted }
-        guard isolationAllowed else { return .refused }
-        func isPath(_ value: String) -> Bool { value.hasPrefix("/") }
-        switch rest.count {
-        case 2 where rest[0] == "--data-dir" && isPath(rest[1]):
-            return .accepted
-        case 4 where rest[0] == "--data-dir" && isPath(rest[1]) && rest[2] == "--home" && isPath(rest[3]):
-            return .accepted
-        default:
-            return .refused
-        }
+        guard arguments.count == 4, !arguments[0].hasPrefix("--"), arguments[1] == flag else { return .refused }
+        let socketPath = arguments[2], ticket = arguments[3]
+        guard socketPath.hasPrefix("/"), !socketPath.utf8.contains(0), TurnTicket.isWellFormed(ticket) else { return .refused }
+        return .relay(socketPath: socketPath, ticket: ticket)
     }
 
-    /// What follows the program's name when the app starts its tool server: the arguments
-    /// `check` accepts, built in one place so the two can't drift apart.
-    public static func arguments(dataDirectory: String?, home: String?) -> [String] {
-        var args = [flag]
-        if let dataDirectory {
-            args += ["--data-dir", dataDirectory]
-            if let home { args += ["--home", home] }
-        }
-        return args
+    /// What follows the program's name when `claude` starts the relay: the arguments `check`
+    /// accepts, built in one place so the two can't drift apart.
+    public static func arguments(socketPath: String, ticket: TurnTicket) -> [String] {
+        [flag, socketPath, ticket.value]
     }
 }

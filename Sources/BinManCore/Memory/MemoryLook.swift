@@ -15,7 +15,7 @@ public struct MemoryLook: Sendable, Equatable {
     }
 
     /// The real Mac, without AppKit: apps are worked out from their bundles' Info.plists. Used by
-    /// head office's tool, which runs in the `BinMan --mcp` child. Read-only.
+    /// head office's tool, which the app answers itself. Read-only.
     public static func live(reader: MemoryReader = SystemMemoryReader(), table: ProcessTable = SystemProcessTable()) -> MemoryLook? {
         guard let reading = reader.read() else { return nil }
         let start = DispatchTime.now()

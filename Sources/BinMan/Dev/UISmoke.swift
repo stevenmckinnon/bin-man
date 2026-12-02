@@ -2642,10 +2642,44 @@ final class UISmoke {
             self.chat.messages.last?.blocks.contains { if case .tool = $0 { true } else { false } } ?? false
         }
         check(running, "a real turn got as far as a tool call")
-        note("  quitting with the run in flight; the script checks for leftover processes")
+        // The tools are answered in this process, through its endpoint's socket. Its folder's path
+        // is in the arguments of both the turn's claude (in its MCP config) and the relay, so the
+        // processes naming it now are exactly the ones that must be gone once the app has quit.
+        // The script checks that, and that the folder is gone.
+        let folder = chat.endpointFolder
+        check(folder != nil, "head office's endpoint is listening")
+        let naming = folder.map(Self.processesNaming) ?? []
+        note("  processes naming the socket folder: \(naming.map { "\($0.pid) \($0.name)" })")
+        check(naming.contains { !$0.name.hasSuffix("/BinMan") }, "the turn's claude names the socket folder")
+        check(naming.contains { $0.name.hasSuffix("/BinMan") }, "its relay names the socket folder")
+        note("  quitting with the run in flight; the script checks for leftover processes and the socket folder")
         let report = out.appendingPathComponent("report-\(phase).txt")
         try? (lines.joined(separator: "\n") + "\nQUITTING\n").write(to: report, atomically: true, encoding: .utf8)
+        if let folder {
+            // The folder, then the pids that named it (one line, space-separated).
+            let text = folder + "\n" + naming.map { String($0.pid) }.joined(separator: " ") + "\n"
+            try? text.write(to: out.appendingPathComponent("endpoint-\(phase).txt"), atomically: true, encoding: .utf8)
+        }
         NSApp.terminate(nil)
+    }
+
+    /// Every process whose arguments mention `text`, other than this one: its pid and its first
+    /// argument. From `ps`, as the script reads them.
+    private static func processesNaming(_ text: String) -> [(pid: Int32, name: String)] {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axww", "-o", "pid=", "-o", "args="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        ps.standardError = FileHandle.nullDevice
+        guard (try? ps.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        ps.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard fields.count == 2, let pid = Int32(fields[0]), pid != getpid(), fields[1].contains(text) else { return nil }
+            return (pid, String(fields[1].split(separator: " ").first ?? ""))
+        }
     }
 
     // MARK: Phase: close quits

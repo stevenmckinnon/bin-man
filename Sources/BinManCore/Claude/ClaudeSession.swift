@@ -12,12 +12,24 @@ import os
 ///
 /// Both of the child's output pipes are read continuously on their own threads, so a long reply
 /// or a chatty stderr can never fill a pipe and stall the CLI.
+///
+/// Tools: each turn gets a fresh `TurnTicket`. `claude`'s MCP config names the relay
+/// (`BinMan --mcp <socket> <ticket>`); once `claude` has been started and checked, and before it's
+/// let go, the turn is registered with `tools` (its pid and exactly the arguments it was started
+/// with), so the relay it starts finds it waiting. The turn is ended as soon as `claude`'s output
+/// ends (it has nothing more to say, so it needs no more tools), before it's waited for, and again
+/// however the run ends: done, failed, cancelled. That matters because on macOS 14.4 and later
+/// Foundation reaps `claude` the moment it exits, and its pid may then be given to another process
+/// (the endpoint also checks `claude`'s start time, so that pid alone gets nothing). If the
+/// endpoint can't be set up, the turn fails with `ChatFailure.toolsUnavailable` and `claude` isn't
+/// started; there's no other way to the tools.
 public final class ClaudeSession: @unchecked Sendable {
     public struct Configuration: Sendable {
         public var systemPrompt: String
-        /// The program the CLI starts as our MCP server, and its arguments.
-        public var mcpCommand: String
-        public var mcpArguments: [String]
+        /// The program the CLI starts as the relay to `tools`: this app's own executable.
+        public var relayCommand: String
+        /// Where tool calls are answered: the app's endpoint.
+        public var tools: any TurnEndpoint
         /// Where the CLI runs and keeps this app's conversations. Must stay the same across turns.
         public var workingDirectory: URL
         public var model: String?
@@ -32,12 +44,12 @@ public final class ClaudeSession: @unchecked Sendable {
         /// Developer aid: every byte the CLI prints on stdout is appended here (`--chat-probe --raw`).
         public var rawTranscript: URL?
 
-        public init(systemPrompt: String = HeadOffice.systemPrompt, mcpCommand: String, mcpArguments: [String] = ["--mcp"],
+        public init(systemPrompt: String = HeadOffice.systemPrompt, relayCommand: String, tools: any TurnEndpoint,
                     workingDirectory: URL = HeadOffice.workingDirectory, model: String? = nil, maxTurns: Int = 16,
                     maxBudgetUSD: Double? = 1, cli: ClaudeCLI? = nil, environment: [String: String]? = nil) {
             self.systemPrompt = systemPrompt
-            self.mcpCommand = mcpCommand
-            self.mcpArguments = mcpArguments
+            self.relayCommand = relayCommand
+            self.tools = tools
             self.workingDirectory = workingDirectory
             self.model = model
             self.maxTurns = maxTurns
@@ -55,6 +67,10 @@ public final class ClaudeSession: @unchecked Sendable {
         var child: ChildProcess?
         var cancelled = false
         var exited = false
+        /// This run's turn and where it's registered, once there is one, so a cancel can end it
+        /// at once. Like the fields above, read and written under the session's lock.
+        var ticket: TurnTicket?
+        var tools: (any TurnEndpoint)?
         init(continuation: AsyncThrowingStream<ChatEvent, Error>.Continuation) { self.continuation = continuation }
     }
 
@@ -111,6 +127,9 @@ public final class ClaudeSession: @unchecked Sendable {
             execute(run, text: text)
         }
         thread.name = "head-office run"
+        // It parses `claude`'s output, which is recursive; `JSONValue` refuses deep nesting before
+        // it starts, and this is room to spare besides.
+        thread.stackSize = MCPEndpoint.serviceStackSize
         thread.start()
         return stream
     }
@@ -132,12 +151,16 @@ public final class ClaudeSession: @unchecked Sendable {
     }
 
     private func cancel(_ run: Run) {
-        let child: ChildProcess? = state.withLock { _ in
-            guard !run.cancelled, !run.exited else { return nil }
+        let (child, turn): (ChildProcess?, (TurnTicket, any TurnEndpoint)?) = state.withLock { _ in
+            guard !run.cancelled, !run.exited else { return (nil, nil) }
             run.cancelled = true
-            return run.child
+            let turn = run.ticket.flatMap { ticket in run.tools.map { (ticket, $0) } }
+            return (run.child, turn)
         }
         run.continuation.finish(throwing: ChatFailure.cancelled)
+        // The relay's connection is cut now, not when the process tree has gone. (If the turn is
+        // registered after this, while `claude` is still being started, the run ends it itself.)
+        if let (ticket, tools) = turn { tools.end(ticket) }
         guard let child else { return }
         log.notice("Cancelling head office run \(child.pid)")
         child.terminateGroup(signal: SIGTERM)
@@ -171,27 +194,57 @@ public final class ClaudeSession: @unchecked Sendable {
             chosen = look.found
         }
         guard let cli = chosen else { return complete(run, failure: .notInstalled) }
+
+        // The app's end of the tools first: without it there's no turn, and nothing else is tried.
+        let socketPath: String
+        do {
+            socketPath = try config.tools.prepare()
+        } catch {
+            log.error("Head office's tools couldn't be set up: \(String(describing: error), privacy: .private)")
+            return complete(run, failure: .toolsUnavailable(String(describing: error)))
+        }
+        let ticket = TurnTicket()
+        state.withLock { _ in
+            run.ticket = ticket
+            run.tools = config.tools
+        }
+        let outcome = converse(run, text: text, cli: cli, config: config, socketPath: socketPath, ticket: ticket)
+        // However it went, the turn is over before anyone hears so.
+        config.tools.end(ticket)
+        complete(run, failure: outcome)
+    }
+
+    /// One `claude` run, from starting it to reaping it. Returns how it failed, if it did.
+    private func converse(_ run: Run, text: String, cli: ClaudeCLI, config: Configuration,
+                          socketPath: String, ticket: TurnTicket) -> ChatFailure? {
         let conversation: ClaudeCLI.Conversation = state.withLock { s in
             if s.resumable, let id = s.conversationID { return .resume(id: id) }
             let id = UUID().uuidString.lowercased()
             s.conversationID = id
             return .start(id: id)
         }
-        let options = ClaudeCLI.RunOptions(systemPrompt: config.systemPrompt, mcpCommand: config.mcpCommand,
-                                           mcpArguments: config.mcpArguments, conversation: conversation,
+        let options = ClaudeCLI.RunOptions(systemPrompt: config.systemPrompt, relayCommand: config.relayCommand,
+                                           socketPath: socketPath, ticket: ticket, conversation: conversation,
                                            model: config.model, maxTurns: config.maxTurns, maxBudgetUSD: config.maxBudgetUSD)
         try? FileManager.default.createDirectory(at: config.workingDirectory, withIntermediateDirectories: true)
         var env = cli.environment()
         config.environment?.forEach { env[$0.key] = $0.value }
 
+        let executable = cli.executable.path
+        let arguments = ClaudeCLI.arguments(options)
         let child: ChildProcess
         do {
-            child = try ChildProcess.spawn(executable: cli.executable.path, arguments: ClaudeCLI.arguments(options),
-                                           environment: env, directory: config.workingDirectory.path, trust: config.trust)
+            // Registered while `claude` is held, with exactly what it was started with (the
+            // endpoint checks it again by `CLITrust.allows` when the relay connects).
+            child = try ChildProcess.spawn(executable: executable, arguments: arguments, environment: env,
+                                           directory: config.workingDirectory.path, trust: config.trust) { pid in
+                config.tools.begin(MCPEndpoint.Turn(ticket: ticket, claudePID: pid, claudeArguments: [executable] + arguments,
+                                                    trust: config.trust))
+            }
         } catch is ChildProcess.NotTrusted {
-            return complete(run, failure: .notTrusted(cli.executable.path))
+            return .notTrusted(cli.executable.path)
         } catch {
-            return complete(run, failure: .cliError((error as? ChildProcess.SpawnError)?.description ?? error.localizedDescription))
+            return .cliError((error as? ChildProcess.SpawnError)?.description ?? error.localizedDescription)
         }
         // Cancelled while starting: stop it now rather than let it run.
         let cancelledEarly = state.withLock { _ -> Bool in
@@ -262,6 +315,9 @@ public final class ClaudeSession: @unchecked Sendable {
         }
         deliver(parser.flush())
         close(child.stdout)
+        // Nothing more is coming from `claude`, so it needs no more tools: the turn ends now, not
+        // once it's been reaped (Foundation may have done that already, freeing its pid).
+        config.tools.end(ticket)
 
         let status = child.wait()
         state.withLock { _ in run.exited = true }
@@ -274,6 +330,6 @@ public final class ClaudeSession: @unchecked Sendable {
 
         let outcome = parser.finish(exitStatus: status, stderr: stderr, cancelled: cancelled) ?? failure
         if outcome != nil, !cancelled, !stderr.isEmpty { log.error("claude stderr: \(stderr.suffix(2000), privacy: .private)") }
-        complete(run, failure: outcome)
+        return outcome
     }
 }

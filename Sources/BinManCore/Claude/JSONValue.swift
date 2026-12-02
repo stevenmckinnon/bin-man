@@ -48,8 +48,51 @@ public enum JSONValue: Sendable, Equatable, Hashable {
 
     // MARK: Parsing and writing
 
+    /// The deepest nesting of arrays and objects `parse` takes. Decoding is recursive, about 2 KB of
+    /// stack a level, and a thread that isn't the main one has 512 KB unless it asks for more:
+    /// a few hundred levels end the app. Nothing real comes near 64: an MCP request is about 5
+    /// deep (`propose_cleanup`'s items inside its arguments inside its params), the CLI's events
+    /// about 8, plus a tool's input inside one. 64 is several times that, and about a quarter of
+    /// the smallest stack it might run on.
+    public static let maxDepth = 64
+
+    /// Nested deeper than `maxDepth`.
+    public struct TooDeep: Error, Equatable {}
+
+    /// Parses JSON text. Anything nested deeper than `maxDepth` is refused before decoding starts.
     public static func parse(_ data: Data) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: data)
+        guard depth(of: data, limit: maxDepth) <= maxDepth else { throw TooDeep() }
+        return try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    /// How deeply arrays and objects nest in `data`, counted in one pass with no recursion and
+    /// stopping as soon as it passes `limit` (so it may return `limit + 1` for anything deeper).
+    /// Brackets inside strings don't count. It doesn't check the text is JSON: the decoder does.
+    static func depth(of data: Data, limit: Int) -> Int {
+        data.withUnsafeBytes { bytes in
+            var depth = 0, deepest = 0
+            var inString = false, escaped = false
+            for byte in bytes {
+                if inString {
+                    if escaped { escaped = false }
+                    else if byte == UInt8(ascii: "\\") { escaped = true }
+                    else if byte == UInt8(ascii: "\"") { inString = false }
+                    continue
+                }
+                switch byte {
+                case UInt8(ascii: "\""): inString = true
+                case UInt8(ascii: "["), UInt8(ascii: "{"):
+                    depth += 1
+                    if depth > deepest {
+                        deepest = depth
+                        if deepest > limit { return deepest }
+                    }
+                case UInt8(ascii: "]"), UInt8(ascii: "}"): depth = max(0, depth - 1)
+                default: break
+                }
+            }
+            return deepest
+        }
     }
 
     public static func parse(_ text: String) throws -> JSONValue {

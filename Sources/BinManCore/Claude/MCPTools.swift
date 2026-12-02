@@ -1,7 +1,8 @@
 import Foundation
 
-/// The tools head office may call through `BinMan --mcp`. All of them only look: they read names,
-/// sizes, dates and kinds, never what's inside a file, and none of them changes anything on disk.
+/// The tools head office may call, answered by the app itself (`MCPEndpoint`). All of them only
+/// look: they read names, sizes, dates and kinds, never what's inside a file, and none of them
+/// changes anything on disk.
 /// `propose_cleanup` included: it checks and measures, and the app shows the result as a card.
 ///
 /// Every path goes through `PathPolicy` with the keep list read fresh from disk. Every walk is

@@ -178,7 +178,7 @@ final class ChatStore {
             let look = live ? ClaudeCLI.look() : (found: nil, turnedDown: nil)
             isAvailable = look.found != nil
             turnedDownCLI = look.turnedDown
-            self.transport = live ? HeadOfficeLauncher.mcpExecutable().map { HeadOfficeTransport.live(mcpCommand: $0) } : nil
+            self.transport = live ? HeadOfficeLauncher.relayExecutable().map { HeadOfficeTransport.live(relayCommand: $0) } : nil
         }
     }
 
@@ -248,10 +248,23 @@ final class ChatStore {
         turnedDownCLI = look.turnedDown
     }
 
-    /// For app quit: nothing of ours outlives the app.
+    /// For app quit: nothing of ours outlives the app, and head office's socket and its folder are
+    /// removed. Only when the app is really going (`applicationWillTerminate`, the smoke run's
+    /// end): after this no turn can get its tools.
     func shutdown() {
         transport?.shutdown()
     }
+
+    /// For an update that's about to be installed: the turn that's running is stopped, with its
+    /// CLI and relay, and waited for. The endpoint stays, so if the install is held back or fails
+    /// head office still works; it goes when the app actually quits (`shutdown`).
+    func stopForUpdate() {
+        guard let transport else { return }
+        if let stopAndWait = transport.stopAndWait { stopAndWait() } else { transport.cancel() }
+    }
+
+    /// Where head office's socket is, once a turn has made it (for the UI smoke run).
+    var endpointFolder: String? { transport?.endpointFolder() }
 
     /// "Ask the Bin Man about this" on a file row: opens the pane and asks.
     func askAbout(_ item: ScanItem, in category: CleanupCategory) {
@@ -628,15 +641,34 @@ struct HeadOfficeTransport {
     var cancel: () -> Void
     var reset: () -> Void
     var setModel: (String?) -> Void
+    /// The app is quitting: stop everything, the endpoint included.
     var shutdown: () -> Void
+    /// Stops the running turn and waits for it, leaving the transport usable (before an update is
+    /// installed). Nil: `cancel` does.
+    var stopAndWait: (() -> Void)? = nil
+    /// The head-office endpoint's socket folder, once it has one (the UI smoke run checks it's
+    /// gone after quitting).
+    var endpointFolder: () -> String? = { nil }
 
-    static func live(mcpCommand: String) -> HeadOfficeTransport {
-        // An isolated (`--data-dir`) app hands its folders on, so head office's tools read the
-        // test records, never the real ones.
-        let session = ClaudeSession(configuration: .init(mcpCommand: mcpCommand, mcpArguments: ["--mcp"] + AppPaths.childArguments))
+    /// The real CLI, with the app answering its tools itself. The endpoint is this transport's,
+    /// for the app's whole life: made on the first turn (`HeadOfficeEndpoint`), stopped on quit.
+    /// The tools run in this process, so an isolated (`--data-dir`) app's head office sees its
+    /// own records and stand-in home and never the real ones.
+    static func live(relayCommand: String) -> HeadOfficeTransport {
+        // Which build this is, read now, while it's the copy that was launched (see `AppVersion`).
+        let version = AppVersion.current
+        let endpoint = HeadOfficeEndpoint.live(version: version)
+        // Socket folders a crashed copy left in the temporary folder; never one of a copy still running.
+        DispatchQueue.global(qos: .utility).async { MCPEndpoint.sweepLeftovers() }
+        let session = ClaudeSession(configuration: .init(relayCommand: relayCommand, tools: endpoint))
         return HeadOfficeTransport(isContinuing: { session.isContinuing }, send: { session.send($0) },
                                    cancel: { session.cancel() }, reset: { session.reset() },
                                    setModel: { session.configuration.model = $0 },
-                                   shutdown: { session.cancelAndWait(timeout: 2) })
+                                   shutdown: {
+                                       session.cancelAndWait(timeout: 2)
+                                       endpoint.stop()
+                                   },
+                                   stopAndWait: { session.cancelAndWait(timeout: 2) },
+                                   endpointFolder: { endpoint.folder })
     }
 }

@@ -29,11 +29,14 @@ import Testing
         #expect(Voice.toolRunning("find_dev_leftovers", input: [:]) == "Looking for builder's rubble in ~…")
         #expect(Voice.toolRunning("something_new", input: [:]) == "Using something new…")
         for failure: ChatFailure in [.notInstalled, .notTrusted("/x/claude"), .notSignedIn, .rateLimited(resetsAt: nil), .rateLimited(resetsAt: Date()),
-                                     .cancelled, .cliTooOld("x"), .busy, .cliError("boom")] {
+                                     .cancelled, .cliTooOld("x"), .busy, .cliError("boom"), .toolsUnavailable("x")] {
             #expect(!Voice.headOfficeFailure(failure).isEmpty)
             #expect(!failure.detail.isEmpty)
         }
         #expect(Voice.headOfficeFailure(.notSignedIn).contains("sign in"))
+        // Plain words for him; the reason is for the log and the details.
+        #expect(!Voice.headOfficeFailure(.toolsUnavailable("socket path too long")).contains("socket"))
+        #expect(ChatFailure.toolsUnavailable("socket path too long").detail.contains("socket path too long"))
     }
 
     @Test func proposalItemsAreFiledLikeDropsWithTheirOwnOrigin() throws {
