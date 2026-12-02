@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Lost property: a row of pegs under the shelf, each with something he can wear hanging on it.
 /// Click one and it goes on him, there and then (he looks up at it); click it again and it comes
-/// off. Whatever he's wearing leaves its peg empty. Locked ones are an empty peg with a hint, the
+/// off. Whatever he's wearing stays on its peg, faded, so the board still says what's where. Locked ones are an empty peg with a hint, the
 /// way locked trophies are. A box has an honesty box beside it (`HonestyBox`): a link and
 /// "I have", nothing more, and never anywhere else in the app.
 struct PegBoard: View {
@@ -97,7 +97,6 @@ struct PegBoard: View {
     }
 
     private func peg(_ kit: Kit, available: Bool, worn: Bool) -> some View {
-        let hanging = available && !worn
         let caption = worn ? Voice.onHisHead : available ? kit.name : kit.trophy == nil ? kit.name : "?"
         return Button {
             picked = kit
@@ -107,7 +106,8 @@ struct PegBoard: View {
         } label: {
             VStack(spacing: 2) {
                 ZStack(alignment: .top) {
-                    PegSprite(kit: kit, hanging: hanging, dim: !available)
+                    PegSprite(kit: kit, hanging: available, dim: !available)
+                        .opacity(worn ? 0.4 : 1)
                         .frame(width: 48, height: 30)
                 }
                 .padding(.vertical, 2)
