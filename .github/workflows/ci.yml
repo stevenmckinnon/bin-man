@@ -61,8 +61,12 @@ jobs:
               Package.swift|Package.resolved) run_it "$f" ;;
               # Code only a release build compiles or ships: -DBINMAN_RELEASED and the Sparkle wrapper.
               Sources/BinMan/Launcher.swift|Sources/BinManCore/ReleaseFlags.swift|Sources/BinManUpdates/*) run_it "$f" ;;
-              # What release.sh runs the built app as (head office's relay), and the version it says.
+              # What release.sh runs the built app as (head office's relay), the version it says, and
+              # the app's end of the same handshake (the socket, the peer checks, the ticket, the endpoint).
               Sources/BinManCore/Claude/MCPRelay.swift|Sources/BinManCore/AppVersion.swift) run_it "$f" ;;
+              Sources/BinManCore/Claude/HeadOfficeSocket.swift|Sources/BinManCore/Claude/PeerVerifier.swift) run_it "$f" ;;
+              Sources/BinManCore/Claude/TurnTicket.swift|Sources/BinManCore/Claude/MCPEndpoint.swift) run_it "$f" ;;
+              Sources/BinManCore/Claude/HeadOfficeEndpoint.swift) run_it "$f" ;;
             esac
           done <<< "$files"
           echo "release-check: no (nothing release-related changed)"

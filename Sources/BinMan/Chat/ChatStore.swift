@@ -248,9 +248,19 @@ final class ChatStore {
         turnedDownCLI = look.turnedDown
     }
 
-    /// For app quit: nothing of ours outlives the app.
+    /// For app quit: nothing of ours outlives the app, and head office's socket and its folder are
+    /// removed. Only when the app is really going (`applicationWillTerminate`, the smoke run's
+    /// end): after this no turn can get its tools.
     func shutdown() {
         transport?.shutdown()
+    }
+
+    /// For an update that's about to be installed: the turn that's running is stopped, with its
+    /// CLI and relay, and waited for. The endpoint stays, so if the install is held back or fails
+    /// head office still works; it goes when the app actually quits (`shutdown`).
+    func stopForUpdate() {
+        guard let transport else { return }
+        if let stopAndWait = transport.stopAndWait { stopAndWait() } else { transport.cancel() }
     }
 
     /// Where head office's socket is, once a turn has made it (for the UI smoke run).
@@ -631,7 +641,11 @@ struct HeadOfficeTransport {
     var cancel: () -> Void
     var reset: () -> Void
     var setModel: (String?) -> Void
+    /// The app is quitting: stop everything, the endpoint included.
     var shutdown: () -> Void
+    /// Stops the running turn and waits for it, leaving the transport usable (before an update is
+    /// installed). Nil: `cancel` does.
+    var stopAndWait: (() -> Void)? = nil
     /// The head-office endpoint's socket folder, once it has one (the UI smoke run checks it's
     /// gone after quitting).
     var endpointFolder: () -> String? = { nil }
@@ -654,6 +668,7 @@ struct HeadOfficeTransport {
                                        session.cancelAndWait(timeout: 2)
                                        endpoint.stop()
                                    },
+                                   stopAndWait: { session.cancelAndWait(timeout: 2) },
                                    endpointFolder: { endpoint.folder })
     }
 }

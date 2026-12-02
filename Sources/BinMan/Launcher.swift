@@ -9,6 +9,12 @@ import ServiceManagement
 @main
 enum Launcher {
     static func main() {
+        // First of all, in every mode: writing to a pipe or socket whose other end has gone is an
+        // error each writer handles, never a signal that ends the app (macOS won't set
+        // `SO_NOSIGPIPE` on a socket whose peer has already closed, so per-socket options can't
+        // be relied on alone). Children don't inherit it: Foundation's `Process` resets every
+        // signal to the default, and `ChildProcess.spawnStopped` resets SIGPIPE itself.
+        signal(SIGPIPE, SIG_IGN)
         let args = CommandLine.arguments
         // Before anything reads a flag. Refused, not ignored: a released copy that quietly dropped
         // `--data-dir` would carry on into the real records. (It looks at the arguments and nothing

@@ -61,6 +61,14 @@ public enum HeadOfficeSocket {
         return pid
     }
 
+    /// The pid in the folder name of a socket path, or nil if it isn't of our shape. Only the
+    /// spelling: `isSocketPath` says whether it's in the right place.
+    static func pid(inSocketPath path: String) -> pid_t? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 2, parts[parts.count - 1] == socketName else { return nil }
+        return pid(inFolderName: String(parts[parts.count - 2]))
+    }
+
     /// Whether `path` is exactly `<temporaryFolder>/BinMan-<pid>-XXXXXXXX/s`, with the temporary
     /// folder resolved: no other folder, no `..`, no extra slashes, nothing longer than a socket's
     /// path can be. Only the spelling; `checkOnDisk` looks at what's there.

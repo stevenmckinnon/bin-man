@@ -95,17 +95,31 @@ for phase in "${PHASES[@]}"; do
   set -e
   if [[ "$phase" == quit-real ]]; then
     sleep 1
-    # The turn's claude (its working folder is in $DATA) and the relay it started, which names the
-    # endpoint's socket: the app wrote that folder down, and stopping the endpoint removes it.
-    folder="$(cat "$OUT/endpoint-quit-real.txt" 2>/dev/null || true)"
+    # The app wrote down its endpoint's socket folder and the pids of the processes whose arguments
+    # named it just before it quit: the turn's claude (the folder is in its MCP config) and the
+    # relay it started. If the app saw none, this check would prove nothing, so that fails too.
+    # Afterwards nothing may name the folder (ps sees every process, with its whole command line),
+    # and the folder itself must be gone.
+    folder="$(sed -n 1p "$OUT/endpoint-quit-real.txt" 2>/dev/null || true)"
+    pids="$(sed -n 2p "$OUT/endpoint-quit-real.txt" 2>/dev/null || true)"
+    left=""
+    if [[ -n "$folder" ]]; then
+      # Plain substring matching in bash: the folder path isn't a pattern, and nothing here (this
+      # shell, ps) has it in its own arguments.
+      while read -r p args; do
+        if [[ "$args" == *"$folder"* ]]; then left+="$p $args"$'\n'; fi
+      done < <(ps -axww -o pid= -o args=)
+    fi
     if [[ -z "$folder" ]]; then
       echo "ui-smoke: quit-real FAILED: the app didn't say where head office's socket was"; status=1
-    elif pgrep -fl "BinMan --mcp $folder/" || pgrep -fl "claude -p.*$DATA"; then
-      echo "ui-smoke: quit-real FAILED: head office processes outlived the app"; status=1
+    elif [[ -z "$pids" ]]; then
+      echo "ui-smoke: quit-real FAILED: the app saw no claude or relay naming its socket, so this check would prove nothing"; status=1
+    elif [[ -n "$left" ]]; then
+      echo "ui-smoke: quit-real FAILED: head office processes outlived the app:"; printf '%s' "$left"; status=1
     elif [[ -e "$folder" ]]; then
       echo "ui-smoke: quit-real FAILED: head office's socket folder outlived the app: $folder"; status=1
     else
-      echo "ui-smoke: quit-real: no claude or relay left running, and the socket folder is gone"
+      echo "ui-smoke: quit-real: none of $pids (claude and its relay) left running, nothing names the socket, and its folder is gone"
     fi
   fi
   tail -1 "$OUT/log-$phase.txt" || true

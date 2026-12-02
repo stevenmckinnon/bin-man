@@ -409,14 +409,16 @@ final class AppModel {
     }
 
     /// The updater will quit the app to install. Collections are waited for (see
-    /// `mustFinishBeforeUpdating`); a head-office run is stopped now, with its CLI and relay, and the
-    /// endpoint's socket is removed, rather than at the last moment (a relay started from the new
-    /// copy would be turned away anyway: its version isn't ours). Everything else is already on
-    /// disk: the kerb, keep list and history are saved on every change, and the single-instance
-    /// lock goes with the process.
+    /// `mustFinishBeforeUpdating`); a head-office run is stopped now, with its CLI and relay, rather
+    /// than at the last moment (a relay started from the new copy would be turned away anyway: its
+    /// version isn't ours). Head office's endpoint stays: if the install is held back or fails, the
+    /// app carries on and the next chat turn still has its tools. Its socket and folder go when the
+    /// app really quits (`applicationWillTerminate`). Everything else is already on disk: the kerb,
+    /// keep list and history are saved on every change, and the single-instance lock goes with the
+    /// process.
     func prepareForUpdate() {
         if mustFinishBeforeUpdating { model.speech = Voice.updateWaitsForLorry }
-        chat.shutdown()
+        chat.stopForUpdate()
     }
 
     /// Sparkle asks before relaunching: a collection, put-back or emptying of the Trash finishes first.

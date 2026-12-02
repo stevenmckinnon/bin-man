@@ -195,7 +195,8 @@ import Testing
             #expect(try attempt(path, checks: .inFolder(folder.path)) == .notTheSocketFolder, "\(path)")
         }
         // Nor anything when there's no temporary folder to compare with.
-        #expect(try attempt(good.socketPath, checks: MCPRelay.Checks(temporaryFolder: { nil }, listenerIsOurs: { _ in true }))
+        #expect(try attempt(good.socketPath, checks: MCPRelay.Checks(temporaryFolder: { nil }, app: { getpid() },
+                                                                     listener: { PeerToken.read(socket: $0) }, isOurCode: { _ in true }))
                 == .notTheSocketFolder)
         // None of them was even connected to.
         for socket in [good, outside, oddName, longer, other] {
@@ -243,12 +244,13 @@ import Testing
     @Test func aListenerThatIsntOurCodeHearsNothing() throws {
         let folder = try ShortTempDir()
         let app = try ListeningSocket(in: folder.path)
-        let asked = OSAllocatedUnfairLock(initialState: [Int32]())
-        let checks = MCPRelay.Checks(temporaryFolder: { folder.path },
-                                     listenerIsOurs: { fd in asked.withLock { $0.append(fd) }; return false })
+        let asked = OSAllocatedUnfairLock(initialState: [pid_t]())
+        let checks = MCPRelay.Checks(temporaryFolder: { folder.path }, app: { getpid() }, listener: { PeerToken.read(socket: $0) },
+                                     isOurCode: { token in asked.withLock { $0.append(PeerToken.pid(token)) }; return false })
         #expect(try attempt(app.socketPath, checks: checks) == .notTheApp)
-        // Asked once, about a connected socket, which it then closed with nothing sent: not even the hello.
-        #expect(asked.withLock { $0.count } == 1)
+        // Asked once, about the listener (this process), which it then closed with nothing sent:
+        // not even the hello.
+        #expect(asked.withLock { $0 } == [getpid()])
         let connection = try #require(app.accept())
         defer { close(connection) }
         #expect(readExactly(connection, 1 << 20).isEmpty)
@@ -260,7 +262,7 @@ import Testing
         let (claudeWrites, relayReads) = try pipePair()
         let (relayWrites, claudeReads) = try pipePair()
         defer { [relayReads, relayWrites, claudeReads].forEach { close($0) } }
-        let checks = MCPRelay.Checks(temporaryFolder: { folder.path }, listenerIsOurs: MCPRelay.Checks.live.listenerIsOurs)
+        let checks = MCPRelay.Checks.real(in: folder.path)
         let ticket = TurnTicket()
         let run = RelayRun(socketPath: app.socketPath, ticket: ticket.value, input: relayReads, output: relayWrites, checks: checks)
         let connection = try #require(app.accept())
@@ -294,26 +296,89 @@ import Testing
         }
         #expect(waitUntil(5) { var info = stat(); return lstat(socketPath, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK })
 
-        let checks = MCPRelay.Checks(temporaryFolder: { folder.path }, listenerIsOurs: MCPRelay.Checks.live.listenerIsOurs)
-        #expect(try attempt(socketPath, checks: checks) == .notTheApp)
+        #expect(try attempt(socketPath, checks: .real(in: folder.path)) == .notTheApp)
         // nc prints whatever it's sent: nothing.
         kill(nc.processIdentifier, SIGTERM)
         nc.waitUntilExit()
         #expect(try Data(contentsOf: heard).isEmpty)
     }
 
+    @Test(.enabled(if: runBySwiftTest)) func aListenerRunningOurCodeThatIsntTheAppHearsNothing() throws {
+        // The attack the pid check is for: another process listening where the app's socket
+        // should be, running this very program's code (here, this test runner started again).
+        // Its audit token passes the code check; it isn't the app that started the relay's claude.
+        let folder = try ShortTempDir()
+        let socketFolder = folder.path + "/BinMan-\(getpid())-lstn0000"
+        #expect(mkdir(socketFolder, 0o700) == 0)
+        let impostor = try ListenerProcess(socketPath: socketFolder + "/s")
+        #expect(waitUntil(30) { var info = stat(); return lstat(socketFolder + "/s", &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK },
+                "\(impostor.errors)")
+
+        // What the code check alone would have said: the listener is our code.
+        let probe = try #require(try? HeadOfficeSocket.connect(socketFolder + "/s").get())
+        let token = try #require(PeerToken.read(socket: probe))
+        close(probe)
+        #expect(PeerToken.pid(token) == impostor.pid)
+        #expect(OwnCode.matches(token))
+
+        #expect(try attempt(socketFolder + "/s", checks: .real(in: folder.path)) == .notTheApp)
+        // It heard nothing: not the hello, nor anything after it.
+        #expect(impostor.finish().isEmpty, "\(impostor.errors)")
+    }
+
+    @Test func aRelayNotStartedByTheAppThatMadeTheSocketConnectsToNothing() throws {
+        let folder = try ShortTempDir()
+        let app = try ListeningSocket(in: folder.path)
+        for parentsParent in [pid_t?.none, 1, getpid() + 1] {
+            let checks = MCPRelay.Checks(temporaryFolder: { folder.path }, app: { parentsParent },
+                                         listener: { PeerToken.read(socket: $0) }, isOurCode: { _ in true })
+            #expect(try attempt(app.socketPath, checks: checks) == .notStartedByTheApp, "\(String(describing: parentsParent))")
+        }
+        // Not even connected to.
+        #expect(app.accept(timeout: 0) == nil)
+    }
+
+    @Test func theAppMustStillBeThereOnceTheListenerHasBeenChecked() throws {
+        // The relay's parent went (or its parent did) while the listener was being looked at: what
+        // the token named can't be trusted to have been the app, so nothing is sent.
+        let folder = try ShortTempDir()
+        let app = try ListeningSocket(in: folder.path)
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let checks = MCPRelay.Checks(temporaryFolder: { folder.path },
+                                     app: { asked.withLock { $0 += 1; return $0 == 1 ? getpid() : nil } },
+                                     listener: { PeerToken.read(socket: $0) }, isOurCode: { _ in true })
+        #expect(try attempt(app.socketPath, checks: checks) == .notStartedByTheApp)
+        #expect(asked.withLock { $0 } == 2)
+        let connection = try #require(app.accept())
+        defer { close(connection) }
+        #expect(readExactly(connection, 1 << 20).isEmpty)
+    }
+
+    @Test func theAppIsTheRelaysParentsParent() {
+        #expect(PeerToken.grandparent() == PeerToken.parent(of: getppid()))
+        #expect(PeerToken.grandparent() != nil)
+    }
+
+    @Test func theSocketPathsPidIsTheFolders() {
+        #expect(HeadOfficeSocket.pid(inSocketPath: "/var/x/BinMan-123-abcdEFGH/s") == 123)
+        #expect(HeadOfficeSocket.pid(inSocketPath: "/var/x/BinMan-123-abcdEFGH/t") == nil)
+        #expect(HeadOfficeSocket.pid(inSocketPath: "BinMan-123-abcdEFGH") == nil)
+        #expect(HeadOfficeSocket.pid(inSocketPath: "/var/x/BinMan-12x-abcdEFGH/s") == nil)
+    }
+
     // MARK: As its own process
 
     @Test(.enabled(if: runBySwiftTest)) func endsAtOnceOnSIGINTOrSIGTERM() throws {
         let mac = try FakeMac()
+        let folder = try ShortTempDir()
         for signal in [SIGINT, SIGTERM] {
             let events = Events()
             let endpoint = try MCPEndpoint(server: MCPServer(tools: mac.tools(), version: AppVersion.current), version: AppVersion.current,
-                                           verifier: Trusting(), report: { events.add($0) })
+                                           verifier: Trusting(), parent: folder.path, report: { events.add($0) })
             defer { endpoint.stop() }
             let ticket = TurnTicket()
             endpoint.begin(MCPEndpoint.Turn(ticket: ticket, claudePID: getpid(), claudeArguments: ["claude"], trust: .any))
-            let relay = try RelayProcess(socketPath: endpoint.socketPath, ticket: ticket.value)
+            let relay = try RelayProcess(socketPath: endpoint.socketPath, ticket: ticket.value, folder: folder.path)
             relay.send(#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#)
             let reply = relay.lines.next(timeout: 30)
             #expect(reply.flatMap { try? JSONValue.parse($0) }?["id"] == "p", "\(reply ?? "nothing"): \(relay.errors)")
@@ -330,15 +395,16 @@ import Testing
 
     @Test(.enabled(if: runBySwiftTest)) func endsWhenEitherSideCloses() throws {
         let mac = try FakeMac()
+        let folder = try ShortTempDir()
         let events = Events()
         let endpoint = try MCPEndpoint(server: MCPServer(tools: mac.tools(), version: AppVersion.current), version: AppVersion.current,
-                                       verifier: Trusting(), report: { events.add($0) })
+                                       verifier: Trusting(), parent: folder.path, report: { events.add($0) })
         defer { endpoint.stop() }
 
         // claude closes its end.
         let first = TurnTicket()
         endpoint.begin(MCPEndpoint.Turn(ticket: first, claudePID: getpid(), claudeArguments: ["claude"], trust: .any))
-        let one = try RelayProcess(socketPath: endpoint.socketPath, ticket: first.value)
+        let one = try RelayProcess(socketPath: endpoint.socketPath, ticket: first.value, folder: folder.path)
         one.send(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
         #expect(one.lines.next(timeout: 30) != nil, "\(one.errors)")
         one.closeInput()
@@ -349,7 +415,7 @@ import Testing
         // The app ends the turn.
         let second = TurnTicket()
         endpoint.begin(MCPEndpoint.Turn(ticket: second, claudePID: getpid(), claudeArguments: ["claude"], trust: .any))
-        let two = try RelayProcess(socketPath: endpoint.socketPath, ticket: second.value)
+        let two = try RelayProcess(socketPath: endpoint.socketPath, ticket: second.value, folder: folder.path)
         two.send(#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#)
         #expect(two.lines.next(timeout: 30) != nil, "\(two.errors)")
         endpoint.end(second)
@@ -410,6 +476,39 @@ import Testing
         }
     }
 
+    @Test func theProgramIgnoresSIGPIPEBeforeAnythingElse() throws {
+        // In every mode (the relay, the probes, the app), before any socket or pipe is written to.
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let launcher = try String(contentsOf: sources.appendingPathComponent("BinMan/Launcher.swift"), encoding: .utf8)
+        let main = try #require(launcher.range(of: "static func main() {"))
+        let ignore = try #require(launcher.range(of: "signal(SIGPIPE, SIG_IGN)"))
+        let firstCode = launcher[main.upperBound...].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix("//") }
+        #expect(firstCode == "signal(SIGPIPE, SIG_IGN)")
+        #expect(ignore.lowerBound < (try #require(launcher.range(of: "ToolServerCommandLine.check(args)"))).lowerBound)
+    }
+
+    @Test func anUpdateStopsTheTurnButLeavesTheEndpoint() throws {
+        // If the install is held back or fails, the app carries on: head office must still work.
+        // Only quitting stops the endpoint (and removes its socket and folder).
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/BinMan")
+        let model = try String(contentsOf: sources.appendingPathComponent("AppModel.swift"), encoding: .utf8)
+        let start = try #require(model.range(of: "func prepareForUpdate() {"))
+        let rest = model[start.upperBound...]
+        let body = rest[..<(try #require(rest.range(of: "\n    }"))).lowerBound]
+        #expect(body.contains("chat.stopForUpdate()"))
+        #expect(!body.contains("shutdown"))
+        // Who does stop it: quitting, and the smoke run's own end.
+        var callers: [String] = []
+        for file in try FileManager.default.subpathsOfDirectory(atPath: sources.path) where file.hasSuffix(".swift") {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            if text.contains("chat.shutdown()") { callers.append(file) }
+        }
+        #expect(callers.sorted() == ["BinManApp.swift", "Dev/UISmoke.swift"])
+    }
+
     @Test func theVersionComesFromTheBundleOrTheBuild() {
         #expect(AppVersion.describe(info: ["CFBundleShortVersionString": "0.16.0", "CFBundleVersion": "0.16.0"], binaryID: "U")
                 == "0.16.0 (0.16.0)")
@@ -425,14 +524,20 @@ import Testing
 
     // MARK: Helpers
 
-    /// What the relay says to `path`, which mustn't get as far as relaying.
+    /// What the relay says to `path`, which mustn't get as far as relaying. A relay that does go
+    /// ahead (a test failing) is ended, by claude closing its side, rather than left waiting.
     func attempt(_ path: String, checks: MCPRelay.Checks) throws -> MCPRelay.Refusal? {
         let (claudeWrites, relayReads) = try pipePair()
         let (relayWrites, claudeReads) = try pipePair()
-        defer { close(relayReads) }
-        let result = MCPRelay.relay(socketPath: path, ticket: TurnTicket().value, version: Self.version,
-                                    input: relayReads, output: relayWrites, checks: checks)
+        let run = RelayRun(socketPath: path, ticket: TurnTicket().value, input: relayReads, output: relayWrites, checks: checks)
+        var result = run.wait(timeout: 10)
         close(claudeWrites)
+        if result == nil { result = run.wait(timeout: 10) }
+        guard let result else {
+            Issue.record("the relay neither refused nor finished")
+            return nil
+        }
+        close(relayReads)
         close(relayWrites)
         // Nothing reached claude. (Read to the end, which closes it.)
         #expect(ChildProcess.readAll(claudeReads).isEmpty)
@@ -446,15 +551,24 @@ import Testing
 /// normal test run.
 @Suite struct RelayStandIn {
     static let variables = ["BINMAN_TEST_RELAY_1", "BINMAN_TEST_RELAY_2", "BINMAN_TEST_RELAY_3"]
+    /// When set, the endpoint is in this folder rather than the user's temporary folder, and the
+    /// test that started the relay (its parent, not its parent's parent) plays the app. Unset (the
+    /// end-to-end tests, where a fake `claude` sits between them), every check is the real one.
+    static let folderVariable = "BINMAN_TEST_RELAY_FOLDER"
     static let testName = "actsAsTheRelayWhenAskedTo"
 
     @Test func actsAsTheRelayWhenAskedTo() {
         let environment = ProcessInfo.processInfo.environment
         let given = Self.variables.compactMap { environment[$0] }
         guard given.count == Self.variables.count else { return }
+        var checks = MCPRelay.Checks.live
+        if let folder = environment[Self.folderVariable] {
+            checks.temporaryFolder = { folder }
+            checks.app = { getppid() }
+        }
         switch ToolServerCommandLine.check(["BinMan"] + given) {
         case .relay(let socketPath, let ticket):
-            exit(MCPRelay.run(socketPath: socketPath, ticket: ticket))
+            exit(MCPRelay.run(socketPath: socketPath, ticket: ticket, checks: checks))
         case .refused, .notRequested:
             FileHandle.standardError.write(Data("stand-in relay: refused \(given)\n".utf8))
             exit(64)
@@ -478,6 +592,39 @@ import Testing
     }
 }
 
+/// Run on its own by `ListenerProcess`: listens on the socket path it's given (in a folder the
+/// test made), accepts one connection, and writes everything it hears to stdout. Plays a program
+/// that isn't the app but runs the app's code. Does nothing in a normal test run.
+@Suite struct ListenerStandIn {
+    static let variable = "BINMAN_TEST_LISTEN_AT"
+    static let testName = "listensWhenAskedTo"
+
+    @Test func listensWhenAskedTo() {
+        guard let path = ProcessInfo.processInfo.environment[Self.variable] else { return }
+        signal(SIGPIPE, SIG_IGN)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0, var address = HeadOfficeSocket.address(path) else { exit(70) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard bound == 0, listen(fd, 8) == 0 else { exit(71) }
+        // The test connects once to look at the token, then the relay connects: hear both out.
+        for _ in 0..<2 {
+            let connection = accept(fd, nil, nil)
+            guard connection >= 0 else { exit(72) }
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let n = read(connection, &buffer, buffer.count)
+                if n < 0, errno == EINTR { continue }
+                if n <= 0 { break }
+                _ = MCPServer.write(Data(buffer[..<n]), to: STDOUT_FILENO)
+            }
+            close(connection)
+        }
+        exit(0)
+    }
+}
+
 // MARK: Helpers
 
 /// Whether this is `swift test`'s runner, which a test can start again as the relay (see `RelayStandIn`).
@@ -498,6 +645,10 @@ final class ListeningSocket {
         guard mkdir(folder, 0o700) == 0, chmod(folder, mode) == 0 else { throw failed("mkdir") }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, var address = HeadOfficeSocket.address(socketPath) else { throw failed("socket") }
+        // On the listener, so every accepted socket has it from the start (setting it later fails
+        // once the other end has closed, and a write would then raise SIGPIPE).
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
@@ -524,8 +675,6 @@ final class ListeningSocket {
         guard poll(&ready, 1, Int32(timeout * 1000)) == 1 else { return nil }
         let connection = Darwin.accept(fd, nil, nil)
         guard connection >= 0 else { return nil }
-        var one: Int32 = 1
-        setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         return connection
     }
 }
@@ -561,10 +710,13 @@ final class RelayProcess {
     private let exited = DispatchSemaphore(value: 0)
     private let errorsFile: TempDir
 
-    init(socketPath: String, ticket: String) throws {
+    /// `folder`: where the endpoint is, instead of the user's temporary folder, with this test
+    /// process playing the app (see `RelayStandIn.folderVariable`).
+    init(socketPath: String, ticket: String, folder: String? = nil) throws {
         let (executable, arguments, base) = try RelayStandIn.command()
         var environment = base
         for (name, value) in zip(RelayStandIn.variables, ["--mcp", socketPath, ticket]) { environment[name] = value }
+        if let folder { environment[RelayStandIn.folderVariable] = folder }
         errorsFile = try TempDir()
         let errors = errorsFile.path("stderr")
         FileManager.default.createFile(atPath: errors.path, contents: nil)
@@ -645,10 +797,61 @@ final class Received: Sendable {
 }
 
 extension MCPRelay.Checks {
-    /// The real code check never comes into it: endpoint folders are in `folder`, and every listener is ours.
+    /// The real code check never comes into it: endpoint folders are in `folder`, this test
+    /// process is the app (as the stand-in listeners named for it are), and its code is ours.
     static func inFolder(_ folder: String) -> MCPRelay.Checks {
-        MCPRelay.Checks(temporaryFolder: { folder }, listenerIsOurs: { _ in true })
+        MCPRelay.Checks(temporaryFolder: { folder }, app: { getpid() }, listener: { PeerToken.read(socket: $0) }, isOurCode: { _ in true })
     }
+
+    /// The real checks on the listener (the kernel's token, our own code), with endpoint folders
+    /// in `folder` and this test process as the app.
+    static func real(in folder: String) -> MCPRelay.Checks {
+        MCPRelay.Checks(temporaryFolder: { folder }, app: { getpid() }, listener: MCPRelay.Checks.live.listener,
+                        isOurCode: MCPRelay.Checks.live.isOurCode)
+    }
+}
+
+/// `ListenerStandIn` as its own process: this test runner started again, listening on `socketPath`.
+final class ListenerProcess {
+    let process = Process()
+    private let output = Pipe()
+    private let errorsFile: TempDir
+
+    init(socketPath: String) throws {
+        let (executable, _, base) = try RelayStandIn.command()
+        var environment = base
+        environment[ListenerStandIn.variable] = socketPath
+        let args = ProcessInfo.processInfo.arguments
+        guard let flag = args.firstIndex(of: "--test-bundle-path"), flag + 1 < args.count else { throw POSIXError(.EINVAL) }
+        let bundle = args[flag + 1]
+        errorsFile = try TempDir()
+        FileManager.default.createFile(atPath: errorsFile.path("stderr").path, contents: nil)
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["--test-bundle-path", bundle, bundle, "--testing-library", "swift-testing", "--filter", ListenerStandIn.testName]
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = try FileHandle(forWritingTo: errorsFile.path("stderr"))
+        try process.run()
+    }
+
+    deinit {
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+    }
+
+    var pid: pid_t { process.processIdentifier }
+
+    /// Everything it heard, once it has finished (or been ended after 30 seconds).
+    func finish() -> Data {
+        let deadline = Date().addingTimeInterval(30)
+        while process.isRunning, Date() < deadline { usleep(10_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+        return output.fileHandleForReading.readDataToEndOfFile()
+    }
+
+    var errors: String { (try? String(contentsOf: errorsFile.path("stderr"), encoding: .utf8)) ?? "" }
 }
 
 func pipePair() throws -> (write: Int32, read: Int32) {

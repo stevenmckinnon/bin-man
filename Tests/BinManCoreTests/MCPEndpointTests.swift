@@ -29,6 +29,14 @@ import Testing
         MCPEndpoint.Turn(ticket: TurnTicket(), claudePID: claudePID, claudeArguments: arguments, trust: trust)
     }
 
+    /// A turn whose `claude` started at `started` (for the verifier's made-up facts).
+    func turn(claudePID: pid_t, started: ProcessStart?, arguments: [String] = ["/usr/local/bin/claude", "-p"],
+              trust: CLITrust = .any) -> MCPEndpoint.Turn {
+        MCPEndpoint.Turn(ticket: TurnTicket(), claudePID: claudePID, claudeArguments: arguments, trust: trust, claudeStarted: started)
+    }
+
+    static let claudeStart = ProcessStart(seconds: 1_800_000_000, microseconds: 123_456)
+
     static let initialize = #"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#
     static let ping = #"{"jsonrpc":"2.0","id":"p","method":"ping"}"#
 
@@ -175,17 +183,20 @@ import Testing
         #expect(events.wait(for: .refused(.badHello)), "\(events.all)")
     }
 
-    @Test(arguments: [PeerRefusal.notOurCode, .wrongParent, .claudeNotTrusted, .unknownPeer])
+    @Test(arguments: [PeerRefusal.notOurCode, .wrongParent, .claudeGone, .claudeNotTrusted, .unknownPeer])
     func theVerifiersRefusalsCloseTheConnection(_ refusal: PeerRefusal) throws {
         // The real verifier's decisions, with the system's answers made up.
         let claude: pid_t = 4242
         let facts = SystemPeerVerifier.Facts(
             token: { _ in refusal == .unknownPeer ? nil : Self.token(pid: 777) },
             parent: { _ in refusal == .wrongParent ? 1 : claude },
+            // The pid now names a process that started later: the turn's claude was reaped and
+            // its pid given to something else.
+            started: { _ in refusal == .claudeGone ? ProcessStart(seconds: Self.claudeStart.seconds + 5, microseconds: 0) : Self.claudeStart },
             isOurCode: { _ in refusal != .notOurCode },
             claudeTrusted: { _, _, _ in refusal != .claudeNotTrusted })
         let endpoint = try endpoint(verifier: SystemPeerVerifier(facts: facts))
-        let turn = turn(claudePID: claude)
+        let turn = turn(claudePID: claude, started: Self.claudeStart)
         endpoint.begin(turn)
         let client = try Client(endpoint.socketPath)
         client.hello(turn.ticket)
@@ -196,17 +207,57 @@ import Testing
 
     @Test func theRealDecisionLetsInOnlyWhatPassesEveryCheck() {
         let claude: pid_t = 4242
-        let turn = turn(claudePID: claude, arguments: ["/c", "-p"], trust: .anthropic)
+        let turn = turn(claudePID: claude, started: Self.claudeStart, arguments: ["/c", "-p"], trust: .anthropic)
         let asked = Asked()
         let facts = SystemPeerVerifier.Facts(
             token: { _ in Self.token(pid: 777) },
             parent: { pid in asked.note("parent \(pid)"); return claude },
+            started: { pid in asked.note("started \(pid)"); return Self.claudeStart },
             isOurCode: { token in asked.note("code \(PeerToken.pid(token))"); return true },
             claudeTrusted: { pid, arguments, trust in
                 asked.note("claude \(pid) \(arguments) \(trust)"); return true })
         #expect(SystemPeerVerifier(facts: facts).verify(socket: -1, turn: turn) == nil)
-        // The parent by pid first, then the code by token (which fails if that pid has since been reused).
-        #expect(asked.all == ["parent 777", "code 777", "claude 4242 [\"/c\", \"-p\"] anthropic"])
+        // The parent by pid first, then that the pid is still the turn's claude (after, so a match
+        // means it was when the parent was read), then the code by token (which fails if that pid
+        // has since been reused).
+        #expect(asked.all == ["parent 777", "started 4242", "code 777", "claude 4242 [\"/c\", \"-p\"] anthropic"])
+
+        // A turn whose claude's start couldn't be read lets nothing in.
+        let unknown = self.turn(claudePID: claude, started: nil, arguments: ["/c", "-p"], trust: .anthropic)
+        #expect(SystemPeerVerifier(facts: facts).verify(socket: -1, turn: unknown) == .claudeGone)
+    }
+
+    @Test func aTurnKnowsWhenItsClaudeStarted() throws {
+        // Read when the turn is made (the session makes it while claude is held).
+        let mine = turn(claudePID: getpid())
+        let started = try #require(mine.claudeStarted)
+        #expect(started == ProcessStart.of(getpid()))
+        #expect(ProcessStart.of(getppid()) != nil && ProcessStart.of(getppid()) != started)
+        // No such process: nothing to compare with, so nothing gets in.
+        #expect(turn(claudePID: 99_999_999).claudeStarted == nil)
+    }
+
+    @Test func aReapedClaudesPidGetsNothing() throws {
+        // A real child of this process, reaped as Foundation's Process reaps claude, whose pid is
+        // then compared with what the turn recorded: whatever has that pid now (nothing, or a
+        // process that started later) isn't it.
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        let pid = child.processIdentifier
+        let turn = turn(claudePID: pid)
+        #expect(turn.claudeStarted != nil)
+        #expect(ProcessStart.of(pid) == turn.claudeStarted)
+        child.terminate()
+        child.waitUntilExit()
+        #expect(ProcessStart.of(pid) != turn.claudeStarted)
+        // The verifier, told the relay's parent is that pid (as a relay orphaned at that moment
+        // would have read it) and that its code is ours, still refuses.
+        let facts = SystemPeerVerifier.Facts(token: { _ in Self.token(pid: 777) }, parent: { _ in pid },
+                                             started: { ProcessStart.of($0) }, isOurCode: { _ in true },
+                                             claudeTrusted: { _, _, _ in true })
+        #expect(SystemPeerVerifier(facts: facts).verify(socket: -1, turn: turn) == .claudeGone)
     }
 
     @Test func anImpostorTurnedAwayDoesNotSpendTheTurn() throws {
@@ -292,16 +343,22 @@ import Testing
     }
 
     @Test func aQuietConnectionTimesOut() throws {
-        let endpoint = try endpoint(limits: .init(idleTimeout: 0.2))
+        // The endpoint is held at the door until the hello and the ping are both in its socket, so
+        // however slowly this test is scheduled, the only wait of 0.2 s is the one after the reply.
+        let door = Latch()
+        let endpoint = try endpoint(verifier: door, limits: .init(idleTimeout: 0.2))
         let turn = turn()
         endpoint.begin(turn)
         let client = try Client(endpoint.socketPath)
         client.hello(turn.ticket)
         client.send(Self.ping)
+        #expect(door.waitUntilKnocked())
+        door.open()
         #expect(client.receive()?["id"] == "p")
         let started = Date()
+        // It closes by itself, well before the client's own 30 s would have given up.
         #expect(client.closedWithoutReply())
-        #expect(Date().timeIntervalSince(started) < 4)
+        #expect(Date().timeIntervalSince(started) < 20)
         #expect(events.wait(for: .finished(.idle)), "\(events.all)")
     }
 
@@ -312,6 +369,134 @@ import Testing
         let client = try Client(endpoint.socketPath)
         #expect(client.closedWithoutReply())
         #expect(events.wait(for: .refused(.badHello)), "\(events.all)")
+    }
+
+    // MARK: Connections that can't be used
+
+    @Test func aConnectionWhoseOtherEndHasAlreadyGoneIsNotUsed() throws {
+        // The first connection holds the door (its check waits); meanwhile a second connects and
+        // closes. By the time it's accepted its other end has gone, its options can't be set (so
+        // it could raise SIGPIPE), and it's refused as unusable, not served or even checked.
+        let door = Latch()
+        let endpoint = try endpoint(verifier: door)
+        let turn = turn()
+        endpoint.begin(turn)
+        let first = try Client(endpoint.socketPath)
+        #expect(door.waitUntilKnocked())
+        let gone = try #require(try? HeadOfficeSocket.connect(endpoint.socketPath).get())
+        close(gone)
+        door.open()
+        #expect(events.wait(for: .refused(.unusable)), "\(events.all)")
+        #expect(door.knocks == 1)
+        // The first carries on.
+        first.hello(turn.ticket)
+        first.send(Self.ping)
+        #expect(first.receive()?["id"] == "p")
+    }
+
+    @Test func socketsAcceptedFromTheListenerCantRaiseSIGPIPE() throws {
+        // What the endpoint relies on, from the kernel: an accepted socket has the listener's
+        // SO_NOSIGPIPE from the start, and the option can't be set once the other end has closed.
+        let place = try ShortTempDir()
+        let path = place.path + "/s"
+        let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(listener) }
+        var one: Int32 = 1
+        #expect(setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0)
+        var address = try #require(HeadOfficeSocket.address(path))
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        #expect(bound == 0 && listen(listener, 4) == 0)
+        let client = try #require(try? HeadOfficeSocket.connect(path).get())
+        let accepted = accept(listener, nil, nil)
+        #expect(accepted >= 0)
+        var value: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        #expect(getsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &value, &size) == 0 && value != 0)
+        close(client)
+        // Now its other end has gone: setting an option fails.
+        #expect(waitUntil(5) { setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) != 0 })
+        // And writing to it is an error, not a signal.
+        var byte: UInt8 = 0
+        #expect(write(accepted, &byte, 1) < 0)
+        close(accepted)
+    }
+
+    // MARK: Nesting
+
+    @Test func deeplyNestedJSONIsRefusedWithoutCrashing() {
+        // On a thread with the default 512 KiB stack, as the endpoint's and the session's threads
+        // were: a few hundred levels used to end the process.
+        func nested(_ depth: Int, object: Bool) -> Data {
+            object ? Data((String(repeating: #"{"a":"#, count: depth) + "1" + String(repeating: "}", count: depth)).utf8)
+                   : Data((String(repeating: "[", count: depth) + String(repeating: "]", count: depth)).utf8)
+        }
+        let results = OSAllocatedUnfairLock(initialState: [String]())
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            for object in [false, true] {
+                for depth in [1, JSONValue.maxDepth - 1, JSONValue.maxDepth, JSONValue.maxDepth + 1, 300, 100_000] {
+                    let outcome: String
+                    do {
+                        _ = try JSONValue.parse(nested(depth, object: object))
+                        outcome = "parsed"
+                    } catch is JSONValue.TooDeep {
+                        outcome = "too deep"
+                    } catch {
+                        outcome = "error"
+                    }
+                    results.withLock { $0.append("\(object ? "object" : "array") \(depth) \(outcome)") }
+                }
+            }
+            // Brackets in strings don't count, escaped quotes included.
+            let quoted = #"{"a":"\"[[[[[[[[[[\\"# + String(repeating: "[", count: 500) + #"","b":[1]}"#
+            results.withLock { $0.append("in a string: \((try? JSONValue.parse(quoted))?["b"]?[0] == 1)") }
+            done.signal()
+        }
+        thread.start()
+        #expect(done.wait(timeout: .now() + 60) == .success)
+        let limit = JSONValue.maxDepth
+        var expected: [String] = []
+        for kind in ["array", "object"] {
+            expected += ["\(kind) 1 parsed", "\(kind) \(limit - 1) parsed", "\(kind) \(limit) parsed",
+                         "\(kind) \(limit + 1) too deep", "\(kind) 300 too deep", "\(kind) 100000 too deep"]
+        }
+        expected.append("in a string: true")
+        #expect(results.withLock { $0 } == expected)
+    }
+
+    @Test func aDeeplyNestedRequestGetsAParseErrorAndTheTurnCarriesOn() throws {
+        let endpoint = try endpoint()
+        let turn = turn()
+        endpoint.begin(turn)
+        let client = try Client(endpoint.socketPath)
+        client.hello(turn.ticket)
+        let deep = String(repeating: "[", count: 100_000) + String(repeating: "]", count: 100_000)
+        client.send(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"measure","arguments":{"q":"# + deep + "}}}")
+        let reply = try #require(client.receive())
+        #expect(reply["error"]?["code"] == -32700)
+        client.send(Self.ping)
+        #expect(client.receive()?["id"] == "p")
+    }
+
+    @Test func claudesStreamWithDeepNestingDoesntCrashTheSession() {
+        // The session parses claude's output on a thread of its own; a tool's input is whatever the
+        // model wrote, so it can be nested as deeply as anything.
+        let done = DispatchSemaphore(value: 0)
+        let count = OSAllocatedUnfairLock(initialState: -1)
+        let thread = Thread {
+            var parser = ClaudeStreamParser()
+            let deep = String(repeating: "[", count: 100_000) + String(repeating: "]", count: 100_000)
+            let line = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"x","input":{"q":"# + deep + "}}]}}\n"
+            let outputs = parser.consume(Data(line.utf8)) + parser.consume(Data(#"{"type":"system","subtype":"init","session_id":"s"}"#.utf8 + [0x0A]))
+            count.withLock { $0 = outputs.count }
+            done.signal()
+        }
+        thread.start()
+        #expect(done.wait(timeout: .now() + 60) == .success)
+        // The deep line is skipped; the next one still comes through.
+        #expect(count.withLock { $0 } >= 1)
     }
 
     // MARK: Ending
@@ -390,6 +575,50 @@ import Testing
         #expect(info.st_mode & S_IFMT == S_IFSOCK)
         #expect((endpoint.socketPath as NSString).deletingLastPathComponent == endpoint.directory)
         #expect(endpoint.directory.hasPrefix(folder.path + "/BinMan-"))
+    }
+
+    @Test func aFolderSwappedForALinkBeforeStoppingLeavesWhereItLeadsAlone() throws {
+        let endpoint = try endpoint()
+        // Somewhere else, with a file called `s` in it.
+        let victim = folder.path + "/victim"
+        #expect(mkdir(victim, 0o755) == 0)
+        #expect(FileManager.default.createFile(atPath: victim + "/s", contents: Data("keep me".utf8)))
+        // The endpoint's folder moved away and a link to that put in its place.
+        let moved = endpoint.directory + "-moved"
+        #expect(rename(endpoint.directory, moved) == 0)
+        #expect(symlink(victim, endpoint.directory) == 0)
+
+        endpoint.stop()
+        // Nothing through the link was touched.
+        #expect(FileManager.default.contents(atPath: victim + "/s") == Data("keep me".utf8))
+        var info = stat()
+        #expect(lstat(victim, &info) == 0 && info.st_mode & 0o777 == 0o755)
+        #expect(lstat(endpoint.directory, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK)
+        // Its own socket went, from the folder it made, wherever that is now.
+        #expect(lstat(moved + "/s", &info) != 0)
+        #expect(lstat(moved, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR)
+    }
+
+    @Test func aFolderSwappedForALinkWhileBeingSetUpIsRefusedAndWhereItLeadsIsLeftAlone() throws {
+        let victim = folder.path + "/victim"
+        #expect(mkdir(victim, 0o755) == 0)
+        let moved = OSAllocatedUnfairLock<String?>(initialState: nil)
+        #expect(throws: MCPEndpoint.SetupError.self) {
+            try MCPEndpoint(server: server, version: "9.9.9", verifier: Trusting(), limits: .init(), parent: folder.path,
+                            report: { _ in }, onceFolderIsMade: { made in
+                                #expect(rename(made, made + "-moved") == 0)
+                                #expect(symlink(victim, made) == 0)
+                                moved.withLock { $0 = made + "-moved" }
+                            })
+        }
+        // Its mode wasn't changed through the link, and no socket was made in it.
+        var info = stat()
+        #expect(lstat(victim, &info) == 0 && info.st_mode & 0o777 == 0o755)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: victim).isEmpty)
+        // The folder it made is still private, and empty.
+        let made = try #require(moved.withLock { $0 })
+        #expect(lstat(made, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: made).isEmpty)
     }
 
     @Test func eachEndpointHasItsOwnFolder() throws {
@@ -561,6 +790,25 @@ struct Trusting: PeerVerifier {
     func verify(socket: Int32, turn: MCPEndpoint.Turn) -> PeerRefusal? { nil }
 }
 
+/// Lets everyone in, but each check waits until `open()`: holds the endpoint's door (its accept
+/// queue) so a test can line things up before anything is read.
+final class Latch: PeerVerifier {
+    private let opened = DispatchSemaphore(value: 0)
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+
+    func verify(socket: Int32, turn: MCPEndpoint.Turn) -> PeerRefusal? {
+        count.withLock { $0 += 1 }
+        opened.wait()
+        opened.signal()
+        return nil
+    }
+
+    /// How many checks have started.
+    var knocks: Int { count.withLock { $0 } }
+    func waitUntilKnocked(timeout: TimeInterval = 30) -> Bool { waitUntil(timeout) { knocks > 0 } }
+    func open() { opened.signal() }
+}
+
 /// Says whatever it's been told to, and can be told otherwise.
 final class Gate: PeerVerifier {
     private let answer: OSAllocatedUnfairLock<PeerRefusal?>
@@ -576,9 +824,9 @@ final class Events: Sendable {
     var all: [MCPEndpoint.Event] { list.withLock { $0 } }
 
     /// Whether `event` turns up in time. The endpoint reports before it closes the socket, so after
-    /// a client has seen the close it's normally there already. Generous, because the endpoint's
-    /// threads run at utility priority: with several copies of the suite at once they have been
-    /// seen to wait more than 5 s for a core. Only a failing test waits that long.
+    /// a client has seen the close it's normally there already. Generous, because with several copies
+    /// of the suite at once the endpoint's threads have been seen to wait seconds for a core. Only a
+    /// failing test waits that long.
     func wait(for event: MCPEndpoint.Event, timeout: TimeInterval = 30) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -619,6 +867,13 @@ final class Client {
     init(_ socketPath: String) throws {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.EIO) }
+        // Before connecting: macOS won't set it once the other end has closed (and the endpoint
+        // may close at once), and a write after that would end the test run with SIGPIPE.
+        var one: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            close(fd)
+            throw POSIXError(.EIO)
+        }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let path = Array(socketPath.utf8)
@@ -633,8 +888,6 @@ final class Client {
             close(fd)
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        var one: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         // A test that would otherwise hang fails instead (not too soon: see `Events.wait`).
         var timeout = timeval(tv_sec: 30, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))

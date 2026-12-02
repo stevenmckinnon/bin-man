@@ -3,12 +3,20 @@ import Foundation
 /// A child process in a process group of its own, so the whole tree it starts (the CLI and the
 /// `BinMan --mcp` relay under it) can be stopped with one `killpg`.
 ///
-/// From macOS 14.4 it's started with a launch requirement: the kernel won't run anything but what
-/// `trust` asks for. Before that, with `posix_spawn`, stopped, and let go once it's been checked; a
-/// program running as the same user could let it go sooner, so that's the weaker of the two. Either
-/// way what was started is checked again, arguments and all (`CLITrust.allows`), and `whileHeld`
-/// is told its pid before it's let go (head office registers the turn then, so the relay it starts
-/// finds the turn waiting).
+/// From macOS 14.4 (`launch`) it's started by Foundation's `Process` with a launch requirement, so
+/// the kernel won't run anything but what `trust` asks for; it's then running, and is stopped with
+/// SIGSTOP straight after (it may have run a little by then) while it's looked at, then let go with
+/// SIGCONT. Before that (`spawnStopped`) it's started by `posix_spawn` already suspended, from its
+/// first instruction, checked, and let go; a program running as the same user could let it go
+/// sooner, so that's the weaker of the two. Either way what was started is checked again,
+/// arguments and all (`CLITrust.allows`), and `whileHeld` is told its pid before it's let go (head
+/// office registers the turn then, so the relay it starts finds the turn waiting).
+///
+/// Reaping: `Process` reaps the child as soon as it exits, by itself, so from 14.4 its pid can be
+/// free before `wait()` is called. `posix_spawn`'s child is only reaped by `wait()`. Neither
+/// disposition of ours reaches the child: `Process` resets every signal to the default (checked:
+/// SIGPIPE ignored here is SIG_DFL there), and `spawnStopped` resets SIGPIPE, SIGINT, SIGTERM and
+/// SIGHUP explicitly.
 ///
 /// A test's `claude` (`CLITrust.any`, a script) is always started the second way, suspended by the
 /// kernel from its first instruction, so `whileHeld` runs before any line of the script does, on

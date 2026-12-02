@@ -13,10 +13,26 @@ import os
 /// home folder or tools: everything here is sockets and bytes, plus the version string and the
 /// code-signing check below. `MCPRelayTests` holds it to that by reading this file.
 ///
-/// It checks the other end too: the socket must be in an endpoint's folder in this user's own
-/// temporary folder, and whoever is listening on it must be running this app's code (its audit
-/// token, from the kernel), so a socket another program put there can't pass itself off as the
-/// app to `claude`. Any of that failing ends it at once, having relayed nothing.
+/// It checks the other end too, so that a socket another program put in the app's place can't pass
+/// itself off as the app to `claude`:
+///
+/// 1. The socket must be in an endpoint's folder in this user's own temporary folder, a private
+///    folder of ours holding a socket of ours, named for the pid of the app that made it.
+/// 2. That pid must be this relay's parent's parent: the app that started the `claude` that
+///    started it. The app is alive while its `claude` is its child, so the pid can't have been
+///    given to anything else meanwhile.
+/// 3. Once connected, the kernel's audit token for the other end (`LOCAL_PEERTOKEN`) must name
+///    that same process, and that process must be running this app's code. The token names
+///    whichever process last used the listening socket, not necessarily who holds it now: a
+///    program can make a socket, hand it to a child, then replace itself with Bin Man's own code,
+///    and the token names a genuine Bin Man. The pid is what stops that: it has to be the app
+///    that started this turn, which only uses sockets it made itself.
+/// 4. The parent's parent is looked up again after the token, and must be unchanged: so the app
+///    was alive, and the pid was its, all the while.
+///
+/// Any of that failing ends it at once, having relayed nothing. Started by anything but the app's
+/// own `claude`, step 2 fails; and what a relay started some other way is connected to doesn't
+/// matter, as it carries nothing the app gave it.
 ///
 /// `claude` 2.1 gives its stdio servers Unix sockets on fds 0, 1 and 2, not pipes, and ends them
 /// with SIGINT; pipes work the same here (tests use them, and another version might).
@@ -27,16 +43,21 @@ public enum MCPRelay {
     public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         /// The path isn't `<this user's temporary folder>/BinMan-<pid>-XXXXXXXX/s`.
         case notTheSocketFolder
+        /// The app named in the folder isn't the one that started this relay's `claude` (its
+        /// parent's parent), or that couldn't be told.
+        case notStartedByTheApp
         /// What's at the path isn't a private folder of ours holding a socket of ours.
         case notAnEndpoint
         case couldNotConnect(HeadOfficeSocket.Errno)
-        /// The program listening isn't running this app's code.
+        /// The program listening isn't the app that started this relay's `claude`, running this
+        /// app's code.
         case notTheApp
         case helloNotSent
 
         public var description: String {
             switch self {
             case .notTheSocketFolder: "the socket isn't in head office's folder in this user's temporary folder"
+            case .notStartedByTheApp: "it wasn't started by the claude of the Bin Man that made that socket"
             case .notAnEndpoint: "there's no private head-office socket of this user's there"
             case .couldNotConnect(let error): "couldn't connect to the app: \(error)"
             case .notTheApp: "whatever is listening there isn't Bin Man"
@@ -61,17 +82,26 @@ public enum MCPRelay {
     public struct Checks: Sendable {
         /// The folder endpoints' folders must be in.
         public var temporaryFolder: @Sendable () -> String?
-        /// Whether whoever listens on the other end of this connected socket is running our code.
-        public var listenerIsOurs: @Sendable (Int32) -> Bool
+        /// The app this relay is for: its parent's parent, or nil if that can't be told for sure.
+        public var app: @Sendable () -> pid_t?
+        /// The audit token of the process at the other end of a connected socket.
+        public var listener: @Sendable (Int32) -> audit_token_t?
+        /// Whether the process a token names is running our code.
+        public var isOurCode: @Sendable (audit_token_t) -> Bool
 
-        public init(temporaryFolder: @escaping @Sendable () -> String?, listenerIsOurs: @escaping @Sendable (Int32) -> Bool) {
+        public init(temporaryFolder: @escaping @Sendable () -> String?, app: @escaping @Sendable () -> pid_t?,
+                    listener: @escaping @Sendable (Int32) -> audit_token_t?, isOurCode: @escaping @Sendable (audit_token_t) -> Bool) {
             self.temporaryFolder = temporaryFolder
-            self.listenerIsOurs = listenerIsOurs
+            self.app = app
+            self.listener = listener
+            self.isOurCode = isOurCode
         }
 
         public static let live = Checks(
             temporaryFolder: { HeadOfficeSocket.userTemporaryDirectory() },
-            listenerIsOurs: { socket in PeerToken.read(socket: socket).map(OwnCode.matches) ?? false })
+            app: { PeerToken.grandparent() },
+            listener: { PeerToken.read(socket: $0) },
+            isOurCode: { OwnCode.matches($0) })
     }
 
     private static let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "relay")
@@ -80,11 +110,16 @@ public enum MCPRelay {
 
     /// The whole of `BinMan --mcp <socket> <ticket>`, from `Launcher`. Returns the exit status.
     public static func run(socketPath: String, ticket: String) -> Int32 {
+        run(socketPath: socketPath, ticket: ticket, checks: .live)
+    }
+
+    /// The same, with other checks: only tests' stand-in relays pass anything but `.live`.
+    static func run(socketPath: String, ticket: String, checks: Checks) -> Int32 {
         prepareSignals()
         leaveIfOrphaned()
         let version = AppVersion.current
         switch relay(socketPath: socketPath, ticket: ticket, version: version, input: STDIN_FILENO, output: STDOUT_FILENO,
-                     checks: .live, waitForBoth: false) {
+                     checks: checks, waitForBoth: false) {
         case .failure(let refusal):
             log.error("Head office relay refused: \(refusal.description, privacy: .public) (\(socketPath, privacy: .private))")
             FileHandle.standardError.write(Data("BinMan \(version): head office's relay didn't start: \(refusal)\n".utf8))
@@ -145,18 +180,25 @@ public enum MCPRelay {
         return .success(ending)
     }
 
-    /// The socket at `socketPath`, connected, once everything about it checks out.
+    /// The socket at `socketPath`, connected, once everything about it checks out (see the type's
+    /// documentation for why each step, and why in this order).
     static func connect(socketPath: String, checks: Checks) -> Result<Int32, Refusal> {
         guard let temporary = checks.temporaryFolder(),
-              HeadOfficeSocket.isSocketPath(socketPath, temporaryFolder: temporary) else { return .failure(.notTheSocketFolder) }
+              HeadOfficeSocket.isSocketPath(socketPath, temporaryFolder: temporary),
+              let named = HeadOfficeSocket.pid(inSocketPath: socketPath) else { return .failure(.notTheSocketFolder) }
+        guard let app = checks.app(), app == named else { return .failure(.notStartedByTheApp) }
         guard HeadOfficeSocket.checkOnDisk(socketPath: socketPath) else { return .failure(.notAnEndpoint) }
         switch HeadOfficeSocket.connect(socketPath) {
         case .failure(let error):
             return .failure(.couldNotConnect(error))
         case .success(let fd):
-            guard checks.listenerIsOurs(fd) else {
+            guard let token = checks.listener(fd), PeerToken.pid(token) == app, checks.isOurCode(token) else {
                 close(fd)
                 return .failure(.notTheApp)
+            }
+            guard checks.app() == app else {
+                close(fd)
+                return .failure(.notStartedByTheApp)
             }
             return .success(fd)
         }

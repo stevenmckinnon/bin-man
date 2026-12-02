@@ -173,10 +173,11 @@ final class Watched: TurnEndpoint {
         inner.begin(turn)
     }
 
+    /// Noted once per ticket, however many times it's ended.
     func end(_ ticket: TurnTicket) {
         inner.end(ticket)
         state.withLock { s in
-            s.ended.append(ticket)
+            if !s.ended.contains(ticket) { s.ended.append(ticket) }
             s.live.remove(ticket)
         }
     }

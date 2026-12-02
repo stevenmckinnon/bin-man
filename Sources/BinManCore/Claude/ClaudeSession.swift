@@ -16,9 +16,13 @@ import os
 /// Tools: each turn gets a fresh `TurnTicket`. `claude`'s MCP config names the relay
 /// (`BinMan --mcp <socket> <ticket>`); once `claude` has been started and checked, and before it's
 /// let go, the turn is registered with `tools` (its pid and exactly the arguments it was started
-/// with), so the relay it starts finds it waiting. The turn is ended however the run ends: done,
-/// failed, cancelled. If the endpoint can't be set up, the turn fails with
-/// `ChatFailure.toolsUnavailable` and `claude` isn't started; there's no other way to the tools.
+/// with), so the relay it starts finds it waiting. The turn is ended as soon as `claude`'s output
+/// ends (it has nothing more to say, so it needs no more tools), before it's waited for, and again
+/// however the run ends: done, failed, cancelled. That matters because on macOS 14.4 and later
+/// Foundation reaps `claude` the moment it exits, and its pid may then be given to another process
+/// (the endpoint also checks `claude`'s start time, so that pid alone gets nothing). If the
+/// endpoint can't be set up, the turn fails with `ChatFailure.toolsUnavailable` and `claude` isn't
+/// started; there's no other way to the tools.
 public final class ClaudeSession: @unchecked Sendable {
     public struct Configuration: Sendable {
         public var systemPrompt: String
@@ -123,6 +127,9 @@ public final class ClaudeSession: @unchecked Sendable {
             execute(run, text: text)
         }
         thread.name = "head-office run"
+        // It parses `claude`'s output, which is recursive; `JSONValue` refuses deep nesting before
+        // it starts, and this is room to spare besides.
+        thread.stackSize = MCPEndpoint.serviceStackSize
         thread.start()
         return stream
     }
@@ -308,6 +315,9 @@ public final class ClaudeSession: @unchecked Sendable {
         }
         deliver(parser.flush())
         close(child.stdout)
+        // Nothing more is coming from `claude`, so it needs no more tools: the turn ends now, not
+        // once it's been reaped (Foundation may have done that already, freeing its pid).
+        config.tools.end(ticket)
 
         let status = child.wait()
         state.withLock { _ in run.exited = true }

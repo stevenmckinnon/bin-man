@@ -171,6 +171,34 @@ import Testing
     }
 
     /// Both ways of starting it: the kernel's refusal, and the older check before it's let go.
+    @Test(.timeLimit(.minutes(1))) func claudeGetsTheDefaultSIGPIPEEvenThoughTheAppIgnoresIt() throws {
+        // The app ignores SIGPIPE from its first line (`Launcher`); an ignored signal is inherited
+        // across exec unless whoever starts the child resets it, and claude (and what it runs)
+        // expects the default. Ignored here too, as in the app: for the rest of this test run.
+        signal(SIGPIPE, SIG_IGN)
+        #expect(Self.ignores(SIGPIPE, getpid()) == true)
+        let env = ["PATH": "/usr/bin:/bin"], place = dir.url.path
+        var children = [try ChildProcess.spawnStopped(executable: "/bin/sleep", arguments: ["5"], environment: env, directory: place, trust: .any)]
+        if #available(macOS 14.4, *) {
+            children.append(try ChildProcess.launch(executable: "/bin/sleep", arguments: ["5"], environment: env, directory: place, trust: .any))
+        }
+        for child in children {
+            #expect(Self.ignores(SIGPIPE, child.pid) == false, "\(child.pid)")
+            child.terminateGroup(signal: SIGKILL)
+            _ = child.wait()
+            [child.stdin, child.stdout, child.stderr].forEach { close($0) }
+        }
+    }
+
+    /// Whether the kernel has `signal` as ignored for `pid` (`p_sigignore`), or nil if it can't say.
+    static func ignores(_ signal: Int32, _ pid: pid_t) -> Bool? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_proc.p_sigignore & (UInt32(1) << UInt32(signal - 1)) != 0
+    }
+
     @Test(.timeLimit(.minutes(1))) func neitherWayOfStartingItRunsAnImpostor() throws {
         typealias Start = (String, [String], CLITrust) throws -> ChildProcess
         let env = ["PATH": "/usr/bin:/bin"], place = dir.url.path
@@ -274,6 +302,24 @@ import Testing
         #expect(turns.ended.count == 2)
     }
 
+    @Test(.timeLimit(.minutes(1))) func theTurnEndsWhenClaudesOutputEndsNotWhenItsReaped() async throws {
+        // On macOS 14.4 and later Foundation reaps claude the moment it exits, freeing its pid
+        // while the turn could still be live. The turn ends as soon as claude has nothing more to
+        // say: here, while it's still there.
+        let pidFile = dir.path("pid").path
+        turns.onEnd = { _ in
+            guard let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
+                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return kill(pid, 0) == 0
+        }
+        let started = Date()
+        let result = await collect(try session(mode: "linger").send("hi"))
+        #expect(result.failure == nil)
+        #expect(Date().timeIntervalSince(started) >= 1.5)   // the run did wait for claude to go
+        #expect(turns.aliveAtEnd == [true])
+        #expect(turns.ended.count == 1 && turns.live.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func noEndpointMeansNoTurnAndNoClaude() async throws {
         turns.failure = "The path for head office's socket would be too long"
         let session = try session(mode: "fixture", fixture: "stream-tools-proposal")
@@ -357,6 +403,13 @@ enum FakeClaude {
         echo '{"type":"system","subtype":"init","session_id":"s-crash"}'
         echo "Segmentation fault" >&2
         exit 139 ;;
+      linger)
+        # Says all it has to say, closes its output, and only then goes, a while later.
+        echo $$ > "$FAKE_DIR/pid"
+        echo '{"type":"system","subtype":"init","session_id":"s-linger"}'
+        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s-linger","num_turns":1}'
+        exec 1>&- 2>&-
+        sleep 2 ;;
       relay)
         # As the real one does: start the MCP server the config names, as a direct child, and talk
         # JSON-RPC to it, one request and its reply at a time. Here over pipes (FIFOs).
@@ -398,6 +451,8 @@ final class Turns: TurnEndpoint {
         var failure: String?
         var onBegin: (@Sendable (MCPEndpoint.Turn) -> Bool)?
         var ranEarly: [Bool] = []
+        var onEnd: (@Sendable (TurnTicket) -> Bool)?
+        var aliveAtEnd: [Bool] = []
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -416,6 +471,12 @@ final class Turns: TurnEndpoint {
         get { state.withLock { $0.onBegin } }
         set { state.withLock { $0.onBegin = newValue } }
     }
+    /// Asked the first time each turn is ended; what it said, in order.
+    var onEnd: (@Sendable (TurnTicket) -> Bool)? {
+        get { state.withLock { $0.onEnd } }
+        set { state.withLock { $0.onEnd = newValue } }
+    }
+    var aliveAtEnd: [Bool] { state.withLock { $0.aliveAtEnd } }
 
     func prepare() throws -> String {
         if let failure { throw MCPEndpoint.SetupError(description: failure) }
@@ -432,10 +493,16 @@ final class Turns: TurnEndpoint {
         }
     }
 
+    /// Each ticket is noted once, however many times it's ended (the session ends a turn as soon
+    /// as `claude`'s output ends, and again when the run is over).
     func end(_ ticket: TurnTicket) {
+        let check = onEnd
+        let first = state.withLock { s in !s.ended.contains(ticket) }
+        let alive = first ? check?(ticket) : nil
         state.withLock { s in
-            s.ended.append(ticket)
+            if !s.ended.contains(ticket) { s.ended.append(ticket) }
             s.live.remove(ticket)
+            if let alive { s.aliveAtEnd.append(alive) }
         }
     }
 }

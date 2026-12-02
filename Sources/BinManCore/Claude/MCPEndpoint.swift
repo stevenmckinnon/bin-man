@@ -24,9 +24,21 @@ import os
 /// Support might not be. The 0700 mode only keeps other users out; programs running as this user
 /// are kept out by the peer check. A crash leaves the folder behind; `sweepLeftovers` tidies those.
 ///
+/// Programs running as this user can also rename, replace or link things in that folder and in the
+/// temporary folder above it, so the endpoint never trusts a path twice: it holds descriptors to
+/// both folders from the moment it makes its own, sets the mode and removes things through them
+/// (`fchmod`, `unlinkat`), never by following a path that might now lead somewhere else; and
+/// `bind`, which only takes a path, is checked before and after against the folder it holds, with
+/// anything else a failure to set up.
+///
 /// Threads: connections are accepted and checked on one serial queue, which never waits on a
-/// client; each admitted connection is then served on a thread of its own (at most one at a time,
-/// since only one is admitted per turn). Nothing here touches the main actor.
+/// client; each admitted connection is then served on a thread of its own, at the priority of
+/// work the user is waiting for, with a stack well beyond what parsing a request needs. Only one
+/// connection is admitted per turn, but one isn't always alone: a connection cut while it's inside
+/// a tool call finishes that call (each has a time budget, `ToolEnvironment.timeBudget`) and its
+/// reply goes nowhere, so for that long the next turn's calls can run beside it. That's safe:
+/// `MCPTools` is a value with no shared state, and its calls only read. Nothing here touches the
+/// main actor.
 public final class MCPEndpoint: Sendable {
     /// What one turn's connection may use. Over a limit, the connection ends or the request gets a
     /// JSON-RPC error with a plain sentence the model can pass on.
@@ -66,12 +78,23 @@ public final class MCPEndpoint: Sendable {
         /// with `CLITrust.allows` when the relay connects.
         public let claudeArguments: [String]
         public let trust: CLITrust
+        /// When that `claude` started, read when the turn is made (while it's held, so it's
+        /// certainly that process): the pid alone can name another process once it's been reaped.
+        /// Nil if it couldn't be read, and then no relay is let in.
+        public let claudeStarted: ProcessStart?
 
+        /// Reads `claude`'s start time now: make it while `claude` is held.
         public init(ticket: TurnTicket, claudePID: pid_t, claudeArguments: [String], trust: CLITrust = .anthropic) {
+            self.init(ticket: ticket, claudePID: claudePID, claudeArguments: claudeArguments, trust: trust,
+                      claudeStarted: ProcessStart.of(claudePID))
+        }
+
+        public init(ticket: TurnTicket, claudePID: pid_t, claudeArguments: [String], trust: CLITrust, claudeStarted: ProcessStart?) {
             self.ticket = ticket
             self.claudePID = claudePID
             self.claudeArguments = claudeArguments
             self.trust = trust
+            self.claudeStarted = claudeStarted
         }
     }
 
@@ -85,6 +108,9 @@ public final class MCPEndpoint: Sendable {
         case badHello
         case wrongTicket
         case versionMismatch
+        /// The accepted socket couldn't be set up as it must be (not to raise SIGPIPE, timeouts):
+        /// typically its other end had already closed.
+        case unusable
     }
 
     /// What became of a connection, for the log and for tests.
@@ -111,8 +137,12 @@ public final class MCPEndpoint: Sendable {
     let report: @Sendable (Event) -> Void
 
     private let listener: Int32
+    /// The temporary folder and the endpoint's own folder in it, held from the moment it's made, and
+    /// the folder's name in it: everything done to them after that is done through these.
+    private let place: Place
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let door = DispatchQueue(label: "uk.co.stevenmckinnon.binman.endpoint", qos: .utility)
+    /// The user is waiting on whatever comes through here: not a background queue.
+    private let door = DispatchQueue(label: "uk.co.stevenmckinnon.binman.endpoint", qos: .userInitiated)
     private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "endpoint")
 
     private struct State {
@@ -136,8 +166,16 @@ public final class MCPEndpoint: Sendable {
 
     /// Starts listening. `version` is the app's, which the relay's hello must match. `parent` is
     /// where the per-launch folder goes (the user's temporary folder unless a test says otherwise).
-    public init(server: MCPServer, version: String, verifier: any PeerVerifier = SystemPeerVerifier(),
-                limits: Limits = Limits(), parent: String? = nil, report: @escaping @Sendable (Event) -> Void = { _ in }) throws {
+    public convenience init(server: MCPServer, version: String, verifier: any PeerVerifier = SystemPeerVerifier(),
+                            limits: Limits = Limits(), parent: String? = nil, report: @escaping @Sendable (Event) -> Void = { _ in }) throws {
+        try self.init(server: server, version: version, verifier: verifier, limits: limits, parent: parent, report: report,
+                      onceFolderIsMade: nil)
+    }
+
+    /// `onceFolderIsMade` (tests only) is called with the folder's path once it has been made and
+    /// opened, before anything else is done to it: a test moves it there.
+    init(server: MCPServer, version: String, verifier: any PeerVerifier, limits: Limits, parent: String?,
+         report: @escaping @Sendable (Event) -> Void, onceFolderIsMade: ((String) -> Void)?) throws {
         self.server = server
         self.version = version
         self.verifier = verifier
@@ -154,18 +192,16 @@ public final class MCPEndpoint: Sendable {
         guard HeadOfficeSocket.fits(socketPath: template + "/" + HeadOfficeSocket.socketName) else {
             throw SetupError(description: "The path for head office's socket would be too long: \(template)")
         }
-        var bytes = Array(template.utf8CString)
-        guard mkdtemp(&bytes) != nil else {
-            throw SetupError(description: "Couldn't make a folder for head office's socket: \(String(cString: strerror(errno)))")
-        }
-        directory = String(cString: bytes)
+        place = try Place.make(in: resolved)
+        directory = resolved + "/" + place.name
         socketPath = directory + "/" + HeadOfficeSocket.socketName
+        onceFolderIsMade?(directory)
 
         do {
-            listener = try Self.listen(directory: directory, socketPath: socketPath)
+            listener = try Self.listen(place: place, directory: directory, socketPath: socketPath)
         } catch {
-            unlink(socketPath)
-            rmdir(directory)
+            place.remove()
+            place.close()
             throw error
         }
 
@@ -217,10 +253,10 @@ public final class MCPEndpoint: Sendable {
         guard let source else { return }
         source.cancel()
         connection?.cut()
-        unlink(socketPath)
-        if rmdir(directory) != 0 {
-            log.error("Couldn't remove head office's socket folder: \(String(cString: strerror(errno)), privacy: .public)")
+        if !place.remove() {
+            log.error("Couldn't remove head office's socket folder: it isn't where it was made, or isn't empty")
         }
+        place.close()
     }
 
     /// Whether `stop()` has been called.
@@ -241,7 +277,15 @@ public final class MCPEndpoint: Sendable {
                 if errno == EINTR || errno == ECONNABORTED { continue }
                 return
             }
-            admit(Connection(fd: fd, idleTimeout: limits.idleTimeout))
+            guard let connection = Connection(fd: fd, idleTimeout: limits.idleTimeout) else {
+                // Typically the other end had already gone (the kernel won't change a socket's
+                // options then). Writing to it could raise SIGPIPE, so it isn't used at all.
+                Darwin.close(fd)
+                log.notice("Head office endpoint refused a connection: \(String(describing: Refusal.unusable), privacy: .public)")
+                report(.refused(.unusable))
+                continue
+            }
+            admit(connection)
         }
     }
 
@@ -271,7 +315,11 @@ public final class MCPEndpoint: Sendable {
         guard claimed else { return refuse(connection, .turnTaken) }
         let thread = Thread { [self] in serve(connection, turn: turn) }
         thread.name = "head-office endpoint"
-        thread.qualityOfService = .utility
+        // The user is waiting on every call.
+        thread.qualityOfService = .userInitiated
+        // Parsing is recursive. `JSONValue` refuses deep nesting before it starts, so this is a
+        // second line: 8 MiB, as a main thread has (reserved, not used, until it's needed).
+        thread.stackSize = Self.serviceStackSize
         thread.start()
     }
 
@@ -314,32 +362,135 @@ public final class MCPEndpoint: Sendable {
 
     // MARK: Setting up
 
-    /// Makes sure the folder is ours and 0700, then binds and listens. Returns the listening socket,
-    /// set not to block (it's read from a dispatch source).
-    private static func listen(directory: String, socketPath: String) throws -> Int32 {
+    /// The serving thread's stack.
+    static let serviceStackSize = 8 << 20
+
+    /// Binds and listens in the folder `place` holds. Returns the listening socket, set not to
+    /// block (it's read from a dispatch source), and not to raise SIGPIPE, which the sockets it
+    /// accepts inherit.
+    private static func listen(place: Place, directory: String, socketPath: String) throws -> Int32 {
         func failure(_ what: String) -> SetupError {
             SetupError(description: "\(what) for head office's socket: \(String(cString: strerror(errno)))")
         }
-        guard chmod(directory, 0o700) == 0 else { throw failure("Couldn't set the folder's mode") }
-        var info = stat()
-        guard lstat(directory, &info) == 0 else { throw failure("Couldn't check the folder") }
-        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o7777 == 0o700 else {
-            throw SetupError(description: "The folder for head office's socket isn't private")
-        }
-
         guard var address = HeadOfficeSocket.address(socketPath) else {
             throw SetupError(description: "The path for head office's socket is too long")
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw failure("Couldn't make a socket") }
+        // At once: a child started from another thread meanwhile mustn't inherit it.
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var one: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            let e = failure("Couldn't set up the socket"); close(fd); throw e
+        }
+        // `bind` only takes a path, which could have been pointed elsewhere since the folder was
+        // made: it must still lead to the folder held, and nothing be called `s` in it yet.
+        guard place.isAt(directory), !place.hasSocket else {
+            close(fd)
+            throw SetupError(description: "The folder for head office's socket was moved or changed before it could be used")
+        }
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard bound == 0 else { let e = failure("Couldn't bind"); close(fd); throw e }
+        // And it landed there: a socket of ours, in the folder held, still at that path.
+        guard place.hasSocket, place.isAt(directory) else {
+            close(fd)
+            throw SetupError(description: "The folder for head office's socket was moved while the socket was made")
+        }
         guard Darwin.listen(fd, 8) == 0 else { let e = failure("Couldn't listen"); close(fd); throw e }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         return fd
+    }
+}
+
+/// The endpoint's folder, as descriptors: the temporary folder it's in, and the folder itself,
+/// opened (never through a link) the moment it was made. Its mode is set, and the socket and the
+/// folder removed, through these, so nothing put at the folder's path since (a link to somewhere
+/// else, another folder) is ever changed or removed instead.
+final class Place: Sendable {
+    let parent: Int32
+    let folder: Int32
+    /// The folder's name in `parent`.
+    let name: String
+    private let closed = OSAllocatedUnfairLock(initialState: false)
+
+    private init(parent: Int32, folder: Int32, name: String) {
+        self.parent = parent
+        self.folder = folder
+        self.name = name
+    }
+
+    /// Makes `BinMan-<pid>-XXXXXXXX` in `parentPath` (already resolved), mode 0700, ours.
+    static func make(in parentPath: String) throws -> Place {
+        func failure(_ what: String) -> MCPEndpoint.SetupError {
+            MCPEndpoint.SetupError(description: "\(what) for head office's socket: \(String(cString: strerror(errno)))")
+        }
+        let parent = open(parentPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard parent >= 0 else { throw failure("Couldn't open the temporary folder") }
+        let template = HeadOfficeSocket.folderPrefix + String(getpid()) + "-" + String(repeating: "X", count: HeadOfficeSocket.randomLength)
+        var bytes = Array(template.utf8CString)
+        guard mkdtempat_np(parent, &bytes) != nil else {
+            let e = failure("Couldn't make a folder")
+            Darwin.close(parent)
+            throw e
+        }
+        let name = String(cString: bytes)
+        let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else {
+            let e = failure("Couldn't open the folder it made")
+            // Only if what's there now is still an empty folder (rmdir never follows a link).
+            unlinkat(parent, name, AT_REMOVEDIR)
+            Darwin.close(parent)
+            throw e
+        }
+        let place = Place(parent: parent, folder: folder, name: name)
+        var info = stat()
+        guard fchmod(folder, 0o700) == 0, fstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_uid == getuid(), info.st_mode & 0o7777 == 0o700 else {
+            place.remove()
+            place.close()
+            throw MCPEndpoint.SetupError(description: "The folder for head office's socket isn't private")
+        }
+        return place
+    }
+
+    /// Whether `path` leads to the folder held: the same file, reached without following a link
+    /// at the end.
+    func isAt(_ path: String) -> Bool {
+        var held = stat(), there = stat()
+        guard fstat(folder, &held) == 0, lstat(path, &there) == 0 else { return false }
+        return there.st_mode & S_IFMT == S_IFDIR && there.st_dev == held.st_dev && there.st_ino == held.st_ino
+    }
+
+    /// Whether the folder held has a socket of ours called `s` in it.
+    var hasSocket: Bool {
+        var info = stat()
+        return fstatat(folder, HeadOfficeSocket.socketName, &info, AT_SYMLINK_NOFOLLOW) == 0
+            && info.st_mode & S_IFMT == S_IFSOCK && info.st_uid == getuid()
+    }
+
+    /// Removes the socket from the folder held (only a socket of ours), then the folder, by its
+    /// name in the temporary folder held, only if that name is still this folder. True if the
+    /// folder went.
+    @discardableResult
+    func remove() -> Bool {
+        if hasSocket { unlinkat(folder, HeadOfficeSocket.socketName, 0) }
+        var held = stat(), named = stat()
+        guard fstat(folder, &held) == 0, fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+              named.st_mode & S_IFMT == S_IFDIR, named.st_dev == held.st_dev, named.st_ino == held.st_ino else { return false }
+        return unlinkat(parent, name, AT_REMOVEDIR) == 0
+    }
+
+    /// Closes both descriptors, once.
+    func close() {
+        let first = closed.withLock { done -> Bool in
+            defer { done = true }
+            return !done
+        }
+        guard first else { return }
+        Darwin.close(folder)
+        Darwin.close(parent)
     }
 }
 
@@ -350,18 +501,28 @@ final class Connection: Sendable {
     let fd: Int32
     private let status = OSAllocatedUnfairLock(initialState: (open: true, cut: false))
 
-    init(fd: Int32, idleTimeout: TimeInterval) {
+    /// Sets the accepted socket up, or nil (and the caller closes it) if any of that can't be done.
+    /// macOS refuses to change the options of a socket whose other end has already closed, so a
+    /// connection that's gone by then fails here rather than being used.
+    init?(fd: Int32, idleTimeout: TimeInterval) {
         self.fd = fd
-        // Accepted sockets inherit the listener's non-blocking flag; this one blocks, with timeouts.
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        var one: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // Inherited from the listener; if it somehow isn't, set it, and if that can't be done a
+        // write could end the app with SIGPIPE (were it not ignored): refused.
+        var noSigpipe: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        if getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, &size) != 0 || noSigpipe == 0 {
+            var one: Int32 = 1
+            guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return nil }
+        }
+        // Accepted sockets inherit the listener's non-blocking flag; this one blocks, with timeouts.
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else { return nil }
         let whole = max(0, idleTimeout)
         var timeout = timeval(tv_sec: Int(whole), tv_usec: Int32((whole - whole.rounded(.down)) * 1_000_000))
         if timeout.tv_sec == 0, timeout.tv_usec == 0 { timeout.tv_usec = 1 }   // zero would mean "never"
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else { return nil }
     }
 
     /// Ends the conversation from outside: the serving thread's next read sees end of input.
