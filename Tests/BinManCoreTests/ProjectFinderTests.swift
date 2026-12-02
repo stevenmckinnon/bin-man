@@ -152,6 +152,13 @@ import Testing
         #expect(roots == ["Developer", "src", "clients"])
     }
 
+    @Test func aTildeInTheUsersOwnFoldersIsTheHomeBeingSearched() throws {
+        try home.dir("Elsewhere/clients")
+        let roots = ProjectFinder.roots(home: home.url, extra: ["~/Elsewhere/clients"], policy: policy)
+        #expect(roots.map(\.lastPathComponent) == ["clients"])
+        #expect(roots.first.map { $0.path.hasSuffix("/Elsewhere/clients") } == true)
+    }
+
     @Test func rootsNeverIncludeHomeOrPrivatePlaces() throws {
         try home.dir(".ssh")
         try home.dir(".cursor/extensions")

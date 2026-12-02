@@ -4,6 +4,8 @@ All notable changes to Bin Man. Versions follow `VERSION`. Release builds use th
 
 ## Unreleased
 
+- Fixed: Bin Man's idea of your home folder could be moved by whoever started it, through the environment. It now always comes from your account, so the private places stay private wherever it's started from.
+- Fixed: head office's tool server took extra arguments it never needs. It now only starts exactly as Bin Man starts it, and released copies no longer contain the developer's test modes at all.
 - Fixed: an app calling itself `com.apple` (or `COM.Apple.`, or the like) got past the check for Apple's own apps, and uninstalling it offered Apple's settings as its own. It's refused now, and nothing of Apple's is ever offered with an uninstall.
 - Fixed: an app's bundle id was taken at its word. One with an id like `com`, `com.google` or `Signal` could claim other apps' settings, launch agents and data, ticked. Now only an id of three parts or more counts for things that start with it; a two-part id only matches exactly (and not when anything else from that maker is installed); a one-word id is just a name.
 - Fixed: something another installed app also has was offered, mostly ticked, as the uninstalled app's own: a helper both carry, an App Group only another app's extension uses, an id a background tool, helper tool or plug-in outside the Applications folders goes by, or a copy elsewhere that macOS knows about. It's left alone now, and the card says with whom.

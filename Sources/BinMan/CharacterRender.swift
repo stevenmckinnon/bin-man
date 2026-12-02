@@ -544,7 +544,7 @@ enum CharacterRender {
 
     static func find(to url: URL) {
         let app = AppModel(persist: false)
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = AppPaths.realHome
         let item = ScanItem(url: home.appendingPathComponent("Downloads/Thesis final FINAL (2).docx"), bytes: 2_340_000,
                             modified: Calendar.current.date(from: DateComponents(year: 2021, month: 3, day: 14)), sourceID: "downloads.old")
         let found = RummageFind(item: item, binID: "downloads", reason: .funnyName)
@@ -624,7 +624,7 @@ enum CharacterRender {
     static func shelf(to url: URL) {
         let none = AppModel(persist: false)
         let some = AppModel(persist: false)
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = AppPaths.realHome.path
         let cal = Calendar.current
         func day(_ m: Int, _ d: Int, _ h: Int = 10) -> Date { cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: h))! }
         func haul(_ sizes: [Int64], _ date: Date, _ trigger: Haul.Trigger = .manual, bin: String = "caches") -> Haul {

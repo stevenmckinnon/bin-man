@@ -12,29 +12,46 @@ enum Launcher {
         // Before anything reads a flag. Refused, not ignored: a released copy that quietly dropped
         // `--data-dir` would carry on into the real records.
         #if BINMAN_RELEASED
+        let released = true
         if let flag = ReleaseFlags.refused(args) {
             FileHandle.standardError.write(Data("BinMan: \(flag) isn't available in a released copy\n".utf8))
             exit(64)
         }
+        #else
+        let released = false
         #endif
+        // `--mcp` only as the app itself starts it (`ToolServerCommandLine`), and before any path is
+        // worked out or any store opened: nothing else on the line gets a say in what the server sees.
+        let toolServer = ToolServerCommandLine.check(args, isolationAllowed: !released)
+        if toolServer == .refused {
+            FileHandle.standardError.write(Data("BinMan: --mcp is only for head office, started as Bin Man starts it\n".utf8))
+            exit(64)
+        }
+        #if !BINMAN_RELEASED
         // First of all, before any store can open a file: `--data-dir` (and `--home`) point every
-        // record and preference at a throwaway folder. See `AppPaths`.
+        // record and preference at a throwaway folder. See `AppPaths`. Not in a released copy at all
+        // (which has already refused the flags above).
         do {
             try AppPaths.applyCommandLine(args)
         } catch {
             FileHandle.standardError.write(Data("BinMan: \(error)\n".utf8))
             exit(64)
         }
+        #endif
         // `BinMan --login-item-status`: read-only; prints what macOS says about "open at login" for
         // this copy (0 not registered, 1 enabled, 2 requires approval, 3 not found). Changes nothing.
+        // (A released copy refuses the flag above; the mode itself is left in, being read-only.)
         if args.contains("--login-item-status") {
             print("SMAppService.mainApp.status = \(SMAppService.mainApp.status.rawValue) · bundle \(Bundle.main.bundleURL.path)")
             exit(0)
         }
-        if args.contains("--mcp") {
+        if toolServer == .accepted {
             MCPServer(tools: MCPTools(environment: .live())).serveStandardIO()
             exit(0)
         }
+        // The developer's modes below aren't compiled into a released copy at all: refusing their
+        // flags is one guard, not having the code is another.
+        #if !BINMAN_RELEASED
         // `BinMan --chat-probe "prompt" ["follow-up" …]`: a developer check of the whole head-office
         // loop without a screen. Prints every event of each turn; `--cancel-after SECONDS` stops the
         // last turn part-way.
@@ -56,6 +73,7 @@ enum Launcher {
                 exit(64)
             }
         }
+        #endif
         migrateOldBundleDefaults()
         BinManApp.main()
     }

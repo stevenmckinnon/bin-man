@@ -41,6 +41,41 @@ import Testing
         #expect(ok.home == nil)
     }
 
+    /// Whoever starts Bin Man chooses its environment, and Foundation's home follows
+    /// `CFFIXED_USER_HOME`. Bin Man's must not: it comes from the account database. Run in a fresh
+    /// process, because the home is worked out once per process and the variable is set before that.
+    @Test func theEnvironmentCantMoveTheHomeFolder() async {
+        await #expect(processExitsWith: .success) {
+            // A pretend home with a `claude` in it, where head office would look first.
+            let fake = NSTemporaryDirectory() + "binman-not-the-home-\(getpid())"
+            let bin = fake + "/.local/bin"
+            guard (try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)) != nil,
+                  FileManager.default.createFile(atPath: bin + "/claude", contents: Data("#!/bin/sh\n".utf8),
+                                                 attributes: [.posixPermissions: 0o755]) else { exit(1) }
+            defer { try? FileManager.default.removeItem(atPath: fake) }
+            setenv("CFFIXED_USER_HOME", fake, 1)
+            setenv("HOME", fake, 1)
+            // The override is live in this process (otherwise this test would prove nothing).
+            guard FileManager.default.homeDirectoryForCurrentUser.path == fake else { exit(2) }
+            guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { exit(3) }
+            let account = String(cString: dir)
+            guard account != fake, AppPaths.accountHomePath() == account else { exit(4) }
+            guard AppPaths.realHome.path == account else { exit(5) }
+            guard AppPaths.home.path == (PathPolicy.realPath(account) ?? account) else { exit(6) }
+            let data = account + "/Library/Application Support/BinMan"
+            guard AppPaths.realDataDirectory.path == data, SupportFiles.defaultDirectory.path == data else { exit(7) }
+            // The `claude` head office starts gets the real home too, and is looked for there.
+            guard ClaudeCLI(executable: URL(fileURLWithPath: "/x")).environment(base: ["HOME": fake])["HOME"] == account else { exit(8) }
+            guard ClaudeCLI.look(environment: [:], trust: .any).found?.executable.path.hasPrefix(fake) != true else { exit(9) }
+        }
+    }
+
+    @Test func aTildeInAnIsolationFlagIsTheRealHome() {
+        #expect(AppPaths.expandingTilde("~") == AppPaths.realHome.path)
+        #expect(AppPaths.expandingTilde("~/binman-e2e-x/home") == AppPaths.realHome.path + "/binman-e2e-x/home")
+        #expect(AppPaths.expandingTilde("/abs/~/x") == "/abs/~/x")
+    }
+
     @Test func noFlagsMeansNoIsolation() throws {
         #expect(try AppPaths.applyCommandLine(["BinMan", "--fake-chat"]) == nil)
     }
@@ -301,5 +336,40 @@ import Testing
             #expect(ReleaseFlags.refused([flag, "x"]) == flag)
             #expect(ReleaseFlags.refused([flag, "--mcp"]) == flag)
         }
+    }
+
+    @Test func theToolServerStartsOnlyAsTheAppStartsIt() {
+        let program = "/Applications/Bin Man.app/Contents/MacOS/BinMan"
+        for released in [true, false] {
+            let isolationAllowed = !released
+            #expect(ToolServerCommandLine.check([program], isolationAllowed: isolationAllowed) == .notRequested)
+            #expect(ToolServerCommandLine.check([program, "--chat-probe", "hi"], isolationAllowed: isolationAllowed) == .notRequested)
+            #expect(ToolServerCommandLine.check([program, "--mcp"], isolationAllowed: isolationAllowed) == .accepted)
+            // The one shape the app starts it with: what `ClaudeCLI` puts in the server's config.
+            let config = ClaudeCLI.mcpConfig(command: program, arguments: ToolServerCommandLine.arguments(dataDirectory: nil, home: nil))
+            #expect(config.contains(#""args":["--mcp"]"#))
+            for shape: [String] in [
+                ["--mcp", "x"], ["--mcp", "--mcp"], ["x", "--mcp"], ["--login-item-status", "--mcp"], ["--mcp", "--login-item-status"],
+                ["--chat-probe", "hi", "--mcp"], ["--mcp", "--chat-probe", "hi"], ["--mcp", "-ApplePersistenceIgnoreState", "YES"],
+                ["--mcp", "--data-dir"], ["--mcp", "--data-dir", "relative"], ["--mcp", "--home", "/Users/x/h"],
+                ["--mcp", "--data-dir", "/tmp/d", "--home"], ["--mcp", "--data-dir", "/tmp/d", "--home", "/Users/x/h", "--fake-chat"],
+                ["--mcp", "--home", "/Users/x/h", "--data-dir", "/tmp/d"], ["--data-dir", "/tmp/d", "--mcp"],
+                ["--mcp", "--data-dir", "/tmp/d", "--data-dir", "/tmp/e"], ["--mcp", "--data-dir", "--mcp"],
+            ] {
+                #expect(ToolServerCommandLine.check([program] + shape, isolationAllowed: isolationAllowed) == .refused, "\(shape)")
+            }
+            // The program's own name, which whoever starts it chooses.
+            #expect(ToolServerCommandLine.check(["--mcp"], isolationAllowed: isolationAllowed) == .refused)
+            #expect(ToolServerCommandLine.check(["--mcp", "--mcp"], isolationAllowed: isolationAllowed) == .refused)
+            #expect(ToolServerCommandLine.check(["--x", "--mcp"], isolationAllowed: isolationAllowed) == .refused)
+            #expect(ToolServerCommandLine.check([], isolationAllowed: isolationAllowed) == .notRequested)
+        }
+        // A development build running isolated hands its isolation on, and only that.
+        for (data, home) in [("/tmp/d", nil), ("/tmp/d", "/Users/x/h")] as [(String, String?)] {
+            let args = [program] + ToolServerCommandLine.arguments(dataDirectory: data, home: home)
+            #expect(ToolServerCommandLine.check(args, isolationAllowed: true) == .accepted, "\(args)")
+            #expect(ToolServerCommandLine.check(args, isolationAllowed: false) == .refused, "\(args)")
+        }
+        #expect(ToolServerCommandLine.arguments(dataDirectory: nil, home: "/Users/x/h") == ["--mcp"])
     }
 }

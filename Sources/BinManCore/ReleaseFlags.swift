@@ -19,3 +19,48 @@ public enum ReleaseFlags {
         return arguments.first { $0.hasPrefix("--") && !allowed.contains($0) }
     }
 }
+
+/// `BinMan --mcp`, head office's tool server, is taken only in the one shape the app itself starts it
+/// with (`ClaudeCLI.mcpConfig`): the program, then `--mcp`, then, in a development build running
+/// isolated, the isolation it hands on (`AppPaths.childArguments`). Anything else that asks for
+/// `--mcp` is refused before a path is worked out or a record is opened, so the tool server can't
+/// be steered by extra arguments that some other mode would have read.
+public enum ToolServerCommandLine {
+    public enum Verdict: Equatable, Sendable {
+        /// Not a tool-server run at all.
+        case notRequested
+        case accepted
+        case refused
+    }
+
+    public static let flag = "--mcp"
+
+    /// `isolationAllowed` is false in a released copy, which never runs isolated.
+    public static func check(_ arguments: [String], isolationAllowed: Bool) -> Verdict {
+        guard arguments.contains(flag) else { return .notRequested }
+        guard arguments.count >= 2, !arguments[0].hasPrefix("--"), arguments[1] == flag else { return .refused }
+        let rest = Array(arguments.dropFirst(2))
+        if rest.isEmpty { return .accepted }
+        guard isolationAllowed else { return .refused }
+        func isPath(_ value: String) -> Bool { value.hasPrefix("/") }
+        switch rest.count {
+        case 2 where rest[0] == "--data-dir" && isPath(rest[1]):
+            return .accepted
+        case 4 where rest[0] == "--data-dir" && isPath(rest[1]) && rest[2] == "--home" && isPath(rest[3]):
+            return .accepted
+        default:
+            return .refused
+        }
+    }
+
+    /// What follows the program's name when the app starts its tool server: the arguments
+    /// `check` accepts, built in one place so the two can't drift apart.
+    public static func arguments(dataDirectory: String?, home: String?) -> [String] {
+        var args = [flag]
+        if let dataDirectory {
+            args += ["--data-dir", dataDirectory]
+            if let home { args += ["--home", home] }
+        }
+        return args
+    }
+}

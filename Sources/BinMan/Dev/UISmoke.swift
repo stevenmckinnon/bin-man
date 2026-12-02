@@ -16,7 +16,7 @@ import SwiftUI
 /// `close-quits` (with bin day and the menu bar icon off, closing the window quits).
 @MainActor
 final class UISmoke {
-    static var requested: Bool { CommandLine.arguments.contains("--ui-smoke") }
+    static var requested: Bool { AppModel.developerFlag("--ui-smoke") }
 
     private static var current: UISmoke?
 
@@ -66,7 +66,7 @@ final class UISmoke {
     /// Once the app has finished launching.
     static func startIfRequested() {
         let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--ui-smoke"), i + 1 < args.count else { return }
+        guard requested, let i = args.firstIndex(of: "--ui-smoke"), i + 1 < args.count else { return }
         let out = URL(fileURLWithPath: args[i + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let smoke = UISmoke(out: out, phase: phase)

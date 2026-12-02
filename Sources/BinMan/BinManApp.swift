@@ -7,6 +7,10 @@ struct BinManApp: App {
     @State private var app: AppModel
 
     init() {
+        // The developer's renders, checks and probes: not compiled into a released copy, which
+        // refuses their flags anyway (`ReleaseFlags`). `build-app.sh --release` draws the icon with a
+        // development build for this reason.
+        #if !BINMAN_RELEASED
         // `BinMan --render-icon out.png` writes the app icon, used by scripts/build-app.sh.
         let args = CommandLine.arguments
         AlmanacOverride.apply(args)
@@ -146,6 +150,7 @@ struct BinManApp: App {
             exit(0)
         }
         if Probes.handle(args) { exit(0) }
+        #endif
         // One Bin Man per data folder: a second copy brings the first forward and leaves.
         SingleInstance.claim()
         // `--ui-smoke`: the pretend home is built before any store looks at it.

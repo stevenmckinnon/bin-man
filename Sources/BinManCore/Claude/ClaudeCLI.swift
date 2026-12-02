@@ -50,14 +50,14 @@ public struct ClaudeCLI: Sendable, Equatable {
 
     /// The first `claude` in the usual places, then anywhere on PATH, that's Anthropic's.
     public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
-                              home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                              home: String = AppPaths.realHome.path,
                               trust: CLITrust = .anthropic) -> ClaudeCLI? {
         look(environment: environment, home: home, trust: trust).found
     }
 
     /// The same, and the first one that was there but isn't signed by Anthropic, when none will do.
     public static func look(environment: [String: String] = ProcessInfo.processInfo.environment,
-                            home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                            home: String = AppPaths.realHome.path,
                             trust: CLITrust = .anthropic) -> (found: ClaudeCLI?, turnedDown: String?) {
         let pathDirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen = Set<String>()
@@ -80,7 +80,7 @@ public struct ClaudeCLI: Sendable, Equatable {
     /// everything it needs, `node` included.) Session variables from a Claude Code that launched *us*
     /// (when developing) aren't passed either, so the child doesn't think it's nested.
     public func environment(base: [String: String] = ProcessInfo.processInfo.environment,
-                            home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [String: String] {
+                            home: String = AppPaths.realHome.path) -> [String: String] {
         var env = base.filter { Self.passedOn.contains($0.key) || $0.key.hasPrefix("LC_") || $0.key.hasPrefix("ANTHROPIC_") }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env["HOME"] = home

@@ -294,7 +294,12 @@ public struct ProjectFinder: Sendable {
     /// that sit inside another (it's searched already). Only folders `PathPolicy` lets us list.
     public static func roots(home: URL, extra: [String], policy: PathPolicy) -> [URL] {
         var candidates = conventionalRoots.map { home.appendingPathComponent($0, isDirectory: true).path }
-        candidates += extra.map { ($0 as NSString).expandingTildeInPath }
+        // `~` is the home being searched, not Foundation's idea of it (which the environment can move).
+        candidates += extra.map { path in
+            if path == "~" { return home.path }
+            if path.hasPrefix("~/") { return home.appendingPathComponent(String(path.dropFirst(2))).path }
+            return path
+        }
         var resolved: [String] = []
         for path in candidates {
             guard case .allowed(let url) = policy.mayList(URL(fileURLWithPath: path)),

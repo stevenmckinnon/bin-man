@@ -54,11 +54,10 @@ final class AppModel {
         loginItem = LoginItem()
         // `--fake-chat`: head office replaced by a scripted turn, for working on the chat for free.
         chat = ChatStore(model: model, settings: settings, live: persist,
-                         transport: persist && CommandLine.arguments.contains("--fake-chat") ? FakeHeadOffice.transport() : nil)
+                         transport: persist && Self.developerFlag("--fake-chat") ? FakeHeadOffice.transport() : nil)
         // Real figures on a real run; a pretend Mac (and a terminator that only pretends) for renders,
         // the smoke run and `--memory-fixture`. Any isolated run gets the pretend terminator anyway.
-        let args = CommandLine.arguments
-        let fixture = !persist || UISmoke.requested || args.contains("--memory-fixture") ? MemoryFixtureWorld() : nil
+        let fixture = !persist || UISmoke.requested || Self.developerFlag("--memory-fixture") ? MemoryFixtureWorld() : nil
         memoryFixture = fixture
         memory = MemoryStore(sources: fixture.map(MemorySources.fixture) ?? .live())
         survey = SurveyStore(model: model)
@@ -102,7 +101,7 @@ final class AppModel {
         started = true
         applyDebugFlags()
         // `--no-welcome`: skip it this time without remembering (for measuring and screenshots).
-        if !settings.character.onboarded, !CommandLine.arguments.contains("--no-welcome") {
+        if !settings.character.onboarded, !Self.developerFlag("--no-welcome") {
             model.holdFirstScan = true
             welcomeStep = .hello
         }
@@ -427,6 +426,7 @@ final class AppModel {
     /// to put bin day just ahead, `--debug-now-offset SECONDS` to shift the clock, and
     /// `--debug-binday-auto` to try the automatic path (still a dry run).
     private func applyDebugFlags() {
+        #if !BINMAN_RELEASED
         let args = CommandLine.arguments
         guard args.contains("--debug-binday") else { return }
         func number(_ flag: String) -> Double? {
@@ -450,5 +450,15 @@ final class AppModel {
                 self.log.notice("Debug: after close, policy \(NSApp.activationPolicy().rawValue), windowOpen \(self.mainWindowOpen)")
             }
         }
+        #endif
+    }
+
+    /// A developer's flag on the command line. Never in a released copy, whose code doesn't look.
+    nonisolated static func developerFlag(_ flag: String) -> Bool {
+        #if BINMAN_RELEASED
+        return false
+        #else
+        return CommandLine.arguments.contains(flag)
+        #endif
     }
 }

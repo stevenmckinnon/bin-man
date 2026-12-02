@@ -9,7 +9,7 @@ enum DevRender {
     static func settings(to url: URL) {
         let app = AppModel(persist: false)
         app.settings.binDay.enabled = true
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = AppPaths.realHome
         // In-memory keep list (the model isn't persisted), so nothing real changes.
         app.model.kerb.keep(home.appendingPathComponent("Downloads/Taxes 2019"))
         app.model.kerb.keep(home.appendingPathComponent("Movies/Wedding raw footage"))
