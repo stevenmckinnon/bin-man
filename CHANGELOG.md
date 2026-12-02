@@ -2,6 +2,17 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## Unreleased
+
+- Fixed: an app calling itself `com.apple` (or `COM.Apple.`, or the like) got past the check for Apple's own apps, and uninstalling it offered Apple's settings as its own. It's refused now, and nothing of Apple's is ever offered with an uninstall.
+- Fixed: an app's bundle id was taken at its word. One with an id like `com`, `com.google` or `Signal` could claim other apps' settings, launch agents and data, ticked. Now only an id of three parts or more counts for things that start with it; a two-part id only matches exactly (and not when anything else from that maker is installed); a one-word id is just a name.
+- Fixed: something another installed app also has was offered, mostly ticked, as the uninstalled app's own: a helper both carry, an App Group only another app's extension uses, an id a background tool, helper tool or plug-in outside the Applications folders goes by, or a copy elsewhere that macOS knows about. It's left alone now, and the card says with whom.
+- Fixed: a Group Container counted as the app's because the app said so. Now it's only ticked by "Also remove its data" when the signature checks out for its team and the group is named for the app or its team; otherwise it's shown unticked as "might be this app's".
+- Fixed: a launch agent named after the app but starting something outside it was ticked. It's unticked now, and one that starts another app is left alone.
+- Fixed: a container or Group Container on the kerb could be collected on the strength of who the kerb file said owned it. The lorry now works that out again from the app itself; when it can't (the app went some other way), the container stays, and he says why.
+- Fixed: head office's look for removed apps' leftovers followed a link inside an app's container and told Claude the names of what was there, private places included.
+- Changed: fewer things are ticked when you uninstall. An app with a two-part id, a helper from the same maker that other apps carry too, or an app whose signature doesn't check out gets fewer leftovers ticked. Anything still listed can be ticked by hand.
+
 ## 0.14.4 (2026-12-01)
 
 - Fixed: released copies could still be given a developer flag as the program's own name, which whoever starts a program chooses.

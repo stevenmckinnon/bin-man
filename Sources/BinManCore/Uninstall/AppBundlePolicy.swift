@@ -224,7 +224,9 @@ public struct AppBundlePolicy: Sendable {
             || ownBundlePath.map({ $0.lowercased() == canonical.lowercased() }) == true {
             return .failure(.binMan)
         }
-        if info.bundleID.lowercased().hasPrefix("com.apple.") || info.signing.isApple { return .failure(.apple) }
+        // Apple's namespace however the id is spelled (`com.apple` alone, `COM.Apple.`, `com..apple`):
+        // an app calling itself that would otherwise claim Apple's own things in ~/Library.
+        if AppLeftovers.isAppleID(info.bundleID) || info.signing.isApple { return .failure(.apple) }
         if keep.entry(coveringResolved: canonical) != nil { return .failure(.kept(info.name)) }
         if let entry = keep.entry(insideResolved: canonical) { return .failure(.kept(entry.name)) }
         // Moving a folder to another folder needs write access to where it is and to the folder

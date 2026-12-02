@@ -76,7 +76,8 @@ import Testing
         let allowed: [String: Int] = [
             "QuietFolder.swift": 1, "BulkDirectory.swift": 1, "FileWalker.swift": 1, "Scanner.swift": 1, // reported
             "Movability.swift": 1,            // the Full Disk Access check, in PRIVACY.md
-            "Rummage.swift": 1, "InstalledWorld.swift": 5, "AppLeftovers.swift": 8, "UninstallPlanner.swift": 1, "AppBundle.swift": 1, // apps and plug-ins
+            "Rummage.swift": 1, "InstalledWorld.swift": 5, "AppLeftovers.swift": 8, "AppBundle.swift": 1, // apps and plug-ins
+            "UninstallPlanner.swift": 3, // Applications, and background items and helper tools outside home
         ]
         var found: [String: Int] = [:]
         let calls = ["contentsOfDirectory(", "enumerator(at", "opendir(", "fts_open(", "getattrlistbulk(fd", "subpathsOfDirectory", "subpaths(atPath"]

@@ -12,17 +12,29 @@ public struct AppSigning: Sendable, Equatable {
     /// The App Groups it's entitled to (`com.apple.security.application-groups`): the names of
     /// its Group Containers.
     public var appGroups: [String]
+    /// The signature checks out against Apple's chain for that team (Developer ID, or the App
+    /// Store's own signing). Only then are the team and the groups more than the app's own say-so:
+    /// anyone can write any team or group into a signature that nothing vouches for.
+    public var verified: Bool
 
-    public init(teamID: String? = nil, isApple: Bool = false, appGroups: [String] = []) {
+    public init(teamID: String? = nil, isApple: Bool = false, appGroups: [String] = [], verified: Bool = false) {
         self.teamID = teamID
         self.isApple = isApple
         self.appGroups = appGroups
+        self.verified = verified
     }
 }
 
 /// Reads a bundle's signature. Injectable so tests can give fixture apps a team and groups.
 public protocol SigningReader: Sendable {
     func signing(ofBundleAt path: String) -> AppSigning
+    /// Only the groups a bundle claims, for asking every other app and extension who uses a group.
+    /// Nothing is verified: a claim is enough to leave a group alone.
+    func appGroups(ofBundleAt path: String) -> [String]
+}
+
+extension SigningReader {
+    public func appGroups(ofBundleAt path: String) -> [String] { signing(ofBundleAt: path).appGroups }
 }
 
 public struct SystemSigningReader: SigningReader {
@@ -30,25 +42,48 @@ public struct SystemSigningReader: SigningReader {
 
     public func signing(ofBundleAt path: String) -> AppSigning {
         var out = AppSigning()
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code else { return out }
-        var info: CFDictionary?
-        if SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-           let dict = info as? [String: Any] {
+        guard let code = Self.code(path) else { return out }
+        if let dict = Self.information(code) {
             out.teamID = dict[kSecCodeInfoTeamIdentifier as String] as? String
-            if let entitlements = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
-               let groups = entitlements["com.apple.security.application-groups"] as? [String] {
-                out.appGroups = groups
-            }
+            out.appGroups = Self.groups(dict)
         }
         // Only the signature's own structure is checked against the requirement (not every
         // resource file): quick even for a huge app, and enough to tell whose it is.
-        var requirement: SecRequirement?
-        if SecRequirementCreateWithString("anchor apple" as CFString, [], &requirement) == errSecSuccess, let requirement {
-            let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
-            out.isApple = SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
+        func satisfies(_ text: String) -> Bool {
+            var requirement: SecRequirement?
+            guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
+            return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+        }
+        out.isApple = satisfies("anchor apple")
+        // The team only counts when Apple's chain says the certificate is that team's (Developer
+        // ID), or the App Store signed it (Apple re-signs what it reviewed, entitlements and all).
+        if let team = out.teamID, AppLeftovers.isTeamID(team) {
+            out.verified = satisfies("anchor apple generic and (certificate leaf[subject.OU] = \"\(team)\" or certificate leaf[field.1.2.840.113635.100.6.1.9])")
         }
         return out
+    }
+
+    public func appGroups(ofBundleAt path: String) -> [String] {
+        guard let code = Self.code(path), let dict = Self.information(code) else { return [] }
+        return Self.groups(dict)
+    }
+
+    private static func code(_ path: String) -> SecStaticCode? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess else { return nil }
+        return code
+    }
+
+    private static func information(_ code: SecStaticCode) -> [String: Any]? {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
+        return info as? [String: Any]
+    }
+
+    private static func groups(_ dict: [String: Any]) -> [String] {
+        guard let entitlements = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else { return [] }
+        return entitlements["com.apple.security.application-groups"] as? [String] ?? []
     }
 }
 
@@ -148,22 +183,28 @@ public enum AppBundleReader {
     /// Bundles inside the app that macOS knows by their own ids: login items, helpers, extensions,
     /// XPC services. Bounded: only the conventional places, two levels deep.
     static func innerIDs(_ app: String) -> [String] {
+        var ids: [String] = []
+        for inner in innerBundles(app) where !ids.contains(inner.id) { ids.append(inner.id) }
+        return ids
+    }
+
+    /// The same bundles, with where each is: asked about every other app too, for the ids and
+    /// groups its parts claim. Links inside the app aren't followed.
+    static func innerBundles(_ app: String) -> [(path: String, id: String)] {
         let places = ["Contents/Library/LoginItems", "Contents/Library/LaunchServices", "Contents/Helpers",
                       "Contents/PlugIns", "Contents/XPCServices", "Contents/Frameworks", "Contents/Library/SystemExtensions"]
-        var ids: [String] = []
+        var out: [(path: String, id: String)] = []
         for place in places {
             let folder = (app as NSString).appendingPathComponent(place)
             guard let children = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for child in children.prefix(200) {
                 let ext = (child as NSString).pathExtension.lowercased()
                 guard ["app", "appex", "xpc", "systemextension"].contains(ext) else { continue }
-                if let id = infoPlist((folder as NSString).appendingPathComponent(child))?["CFBundleIdentifier"] as? String,
-                   !id.isEmpty, !ids.contains(id) {
-                    ids.append(id)
-                }
+                let path = (folder as NSString).appendingPathComponent(child)
+                if !KerbStore.isSymlink(path), let id = infoPlist(path)?["CFBundleIdentifier"] as? String, !id.isEmpty { out.append((path, id)) }
             }
         }
-        return ids
+        return out
     }
 
     /// When the app was last opened, as Spotlight recorded it. Nil when it doesn't know.

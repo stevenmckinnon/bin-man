@@ -67,7 +67,10 @@ public struct Lorry: Sendable {
     /// Uninstall groups go first, each through its own entry: the app (`Collector.trashApp`),
     /// then, only if the app went, its leftovers (`Collector.trashLeftover`). An app that's open
     /// again or has changed stays on the kerb with the reason, and so does everything of its
-    /// group, so nobody is left with an installed app whose settings were binned.
+    /// group, so nobody is left with an installed app whose settings were binned. A whole container
+    /// or group container goes only when the app itself (as it was checked just before it went, or
+    /// as it is, for a leftovers-only tidy) says it's its own, and no other installed app uses the
+    /// group; the owners recorded on the kerb only narrow that. Can't tell: it stays.
     public func run(_ items: [KerbItem], trigger: Haul.Trigger, now: Date = Date()) -> Trip {
         var targets: [Collector.Target] = []
         var failed: [Failure] = []
@@ -75,17 +78,56 @@ public struct Lorry: Sendable {
         var haulItems: [Haul.Item] = []
         let uninstalls = items.filter { $0.uninstall != nil }
         var appGone: [String: Bool] = [:]
+        // Whose containers a group may take, worked out from the app itself: as it was checked
+        // right before it went, or, for a leftovers-only tidy, as it is now. What the kerb recorded
+        // only narrows this: a record on disk is not authority.
+        var appOwners: [String: Set<String>] = [:]
+        var underivable = Set<String>()
+        func ownersNow(_ tag: UninstallTag) -> Set<String>? {
+            if let found = appOwners[tag.group] { return found }
+            guard !underivable.contains(tag.group), tag.isLeftoversOnly, let appPath = tag.appPath, let signing = collector.apps?.signing,
+                  case .success(let info) = AppBundleReader.read(appPath, signing: signing), info.bundleID == tag.bundleID else {
+                underivable.insert(tag.group)
+                return nil
+            }
+            let owners = UninstallPlanner.containerOwners(of: info)
+            appOwners[tag.group] = owners
+            return owners
+        }
+        // What the apps still installed claim (their ids, their parts' ids, and, only if a group
+        // container is going, their groups), looked up once and only when a container is going.
+        var installedApps: [InstalledApp]?
+        var idClaims: [(app: InstalledApp, ids: Set<String>)]?
+        var groupClaims: [(app: InstalledApp, groups: Set<String>)]?
+        func apps() -> [InstalledApp] {
+            if let installedApps { return installedApps }
+            let roots = (collector.apps?.roots ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
+            let found = AppLeftovers.installed(appFolders: UninstallPlanner.appFolders(roots: roots), commandFolders: []).apps
+            installedApps = found
+            return found
+        }
+        func claimedByAnother(_ owner: String, group: Bool, besides appPath: String?) -> Bool {
+            func other(_ app: InstalledApp) -> Bool { appPath.map { !PathPolicy.samePath($0, app.path) } ?? true }
+            if group {
+                if groupClaims == nil { groupClaims = UninstallPlanner.groupClaims(of: apps(), signing: collector.apps?.signing ?? NoSigningReader()) }
+                return groupClaims?.contains { other($0.app) && $0.groups.contains(owner) } == true
+            }
+            if idClaims == nil { idClaims = UninstallPlanner.idClaims(of: apps()) }
+            return idClaims?.contains { other($0.app) && $0.ids.contains(owner) } == true
+        }
         for item in uninstalls where item.uninstall?.role == .app {
             guard let tag = item.uninstall, let approved = tag.approved else { continue }
             let report = collector.trashAppReport(approved)
             switch report.outcome {
             case .trashed(let to):
                 appGone[tag.group] = true
+                if let info = report.app { appOwners[tag.group] = UninstallPlanner.containerOwners(of: info) }
                 collected.append(item)
                 haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
                                            uninstall: Haul.Uninstall(tag)))
             case .deleted:
                 appGone[tag.group] = true
+                if let info = report.app { appOwners[tag.group] = UninstallPlanner.containerOwners(of: info) }
                 collected.append(item)
             case .refused(let why), .failed(let why):
                 appGone[tag.group] = false
@@ -111,7 +153,20 @@ public struct Lorry: Sendable {
                 failed.append(Failure(item: item, problem: CollectProblem(code: .running, message: "\(tag.app) is open. Quit it, then collect again.")))
                 continue
             }
-            let report = collector.trashLeftoverReport(item.url, owners: tag.owners)
+            var owners: [String] = []
+            if LeftoverPolicy.isContainer(item.url, policy: collector.policy) {
+                guard let derived = ownersNow(tag) else {
+                    failed.append(Failure(item: item, problem: CollectProblem(code: .refused,
+                                                                              message: "Bin Man can't check whose this is any more, so it stays.")))
+                    continue
+                }
+                owners = tag.owners.map { $0.lowercased() }.filter { derived.contains($0) }
+                // An id or group another installed app claims too isn't this one's to take, whatever
+                // was recorded.
+                let group = item.url.deletingLastPathComponent().lastPathComponent.lowercased() == "group containers"
+                owners = owners.filter { !claimedByAnother($0, group: group, besides: tag.isLeftoversOnly ? tag.appPath : nil) }
+            }
+            let report = collector.trashLeftoverReport(item.url, owners: owners)
             switch report.outcome {
             case .trashed(let to):
                 collected.append(item)
