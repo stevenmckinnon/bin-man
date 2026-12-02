@@ -31,17 +31,29 @@ struct PegBoard: View {
                     .environment(\.wornHat, onHead)
                     .frame(width: 78, height: 64)
                     .accessibilityLabel(onHead.map { "Bin Man the crab, wearing the \($0.name.lowercased())" } ?? "Bin Man the crab")
-                HStack(alignment: .bottom, spacing: 10) {
-                    rail(found, almanac: almanac, onHead: onHead)
-                    ForEach(LostProperty.boxes) { box in
-                        VStack(alignment: .leading, spacing: 2) {
+                // Three rows, so every rail hangs at the same height: a box's name above its
+                // rail, the rails, then a box's honesty box below.
+                Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 2) {
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        ForEach(LostProperty.boxes) { box in
                             Text(box.name)
                                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Color.white.opacity(0.7))
                                 .lineLimit(1)
                                 .padding(.leading, 4)
                                 .help(box.line)
+                        }
+                    }
+                    GridRow {
+                        rail(found, almanac: almanac, onHead: onHead)
+                        ForEach(LostProperty.boxes) { box in
                             rail(box.items, almanac: almanac, onHead: onHead)
+                        }
+                    }
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        ForEach(LostProperty.boxes) { box in
                             honestyBox(box)
                         }
                     }
