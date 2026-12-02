@@ -627,7 +627,7 @@ else
   [[ $rc == 64 && "$out" == *"only for head office"* ]] || fail "the release build takes a bare --mcp ($rc: $out)"
   rc=0
   out="$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-    | "$APP/Contents/MacOS/BinMan" --mcp "$WORK/BinMan-1-aaaaaaaa/s" AAAAAAAAAAAAAAAAAAAAAA 2> "$WORK/relay.log")" || rc=$?
+    | "$APP/Contents/MacOS/BinMan" --mcp "$PWD/$WORK/BinMan-1-aaaaaaaa/s" AAAAAAAAAAAAAAAAAAAAAA 2> "$WORK/relay.log")" || rc=$?
   [[ $rc == 69 && -z "$out" ]] || fail "the release build's relay didn't refuse a socket that isn't the app's ($rc: $out)"
   grep -qF "BinMan $VERSION ($VERSION): head office's relay didn't start" "$WORK/relay.log" \
     || fail "the release build's relay didn't say why, or its version: $(cat "$WORK/relay.log")"
