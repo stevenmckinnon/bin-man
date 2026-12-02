@@ -87,7 +87,15 @@ import Testing
         #expect(child.isolation == .withBinMansAccess(.notConfirmed(other)))
         #expect(try String(contentsOfFile: note, encoding: .utf8) == "ran\n")   // once: the first never ran
         #expect(held == [child.pid])
-        // A child macOS can't say anything about (0) is taken at its word.
+        // -1, macOS couldn't say: not confirmed, so the same.
+        held = []
+        let couldntSay = try ChildProcess.spawn(executable: script.path, arguments: [], environment: env, directory: dir.url.path,
+                                                trust: .any, responsibility: Self.saysYes(responsible: { _ in -1 })) { held.append($0) }
+        #expect(run(couldntSay) == ("hello\n", 0))
+        #expect(couldntSay.isolation == .withBinMansAccess(.notConfirmed(-1)))
+        #expect(try String(contentsOfFile: note, encoding: .utf8) == "ran\nran\n")
+        #expect(held == [couldntSay.pid])
+        // A child macOS gives 0 for is taken at its word.
         let unsure = try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "echo hello"], environment: env, directory: dir.url.path,
                                             trust: .any, responsibility: Self.saysYes(responsible: { _ in 0 }))
         #expect(run(unsure) == ("hello\n", 0))
@@ -111,6 +119,103 @@ import Testing
                 #expect(!dir.exists("ran"), "\(program)")
             }
         }
+    }
+
+    /// A start that fails on its own (anything another program could bring about, such as the file
+    /// coming and going) is an error, and isn't tried again the old way.
+    @Test(.timeLimit(.minutes(1))) func aStartThatFailsIsntTriedAgainTheOldWay() throws {
+        // Missing.
+        let calls = Calls()
+        #expect(throws: ChildProcess.SpawnError.self) {
+            try ChildProcess.spawn(executable: dir.path("nothing").path, arguments: [], environment: env, directory: dir.url.path,
+                                   trust: .any, responsibility: Self.saysYes(calls))
+        }
+        #expect(calls.flags.count == 1)
+        // A start that would work the old way but fails this way (the stand-in asks for a process
+        // group that doesn't exist, so `posix_spawn` refuses): an error, not a second start.
+        var group: pid_t = 0
+        for candidate in stride(from: pid_t(99_991), to: 50_000, by: -7) where kill(candidate, 0) != 0 && killpg(candidate, 0) != 0 {
+            group = candidate
+            break
+        }
+        try #require(group > 0)
+        let failing = Responsibility(setDisclaim: { [group] attributes in posix_spawnattr_setpgroup(attributes, group) },
+                                     responsiblePID: nil)
+        var held = false
+        #expect(throws: ChildProcess.SpawnError.self) {
+            try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "echo hello"], environment: env, directory: dir.url.path,
+                                   trust: .any, responsibility: failing) { _ in held = true }
+        }
+        #expect(!held)
+    }
+
+    // MARK: Run before it was checked
+
+    /// A run check that lets the child go for a moment (as another program of the user's could),
+    /// stops it again, then reads the real counts. Records the pid it saw.
+    static func letGoEarly(_ seen: OSAllocatedUnfairLock<pid_t>) -> RunCheck {
+        RunCheck(counters: { pid in
+            seen.withLock { $0 = pid }
+            kill(pid, SIGCONT)
+            usleep(100_000)
+            kill(pid, SIGSTOP)
+            return RunCheck.systemCalls(of: pid)
+        }, isAvailable: { true })
+    }
+
+    /// One that has run anything before it's let go is refused and ended, on its own or the old
+    /// way, and `whileHeld` never hears of it.
+    @Test(.timeLimit(.minutes(1))) func aChildThatRanBeforeItWasCheckedIsRefused() throws {
+        for responsibility in [Self.saysYes(), Responsibility.unavailable] {
+            let seen = OSAllocatedUnfairLock<pid_t>(initialState: 0)
+            var held = false
+            #expect(throws: ChildProcess.NotTrusted.self) {
+                try ChildProcess.spawn(executable: "/bin/sleep", arguments: ["30"], environment: env, directory: dir.url.path,
+                                       trust: .any, responsibility: responsibility, runCheck: Self.letGoEarly(seen)) { _ in held = true }
+            }
+            #expect(!held)
+            // Killed and reaped: there's no such process now.
+            let pid = seen.withLock { $0 }
+            #expect(pid > 0 && kill(pid, 0) != 0 && errno == ESRCH)
+        }
+        // Counts that can't be read, where they should be readable: refused too.
+        let unreadable = RunCheck(counters: { _ in nil }, isAvailable: { true })
+        #expect(throws: ChildProcess.NotTrusted.self) {
+            try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "echo hello"], environment: env, directory: dir.url.path,
+                                   trust: .any, responsibility: Self.saysYes(), runCheck: unreadable)
+        }
+        // Untouched, the real counts are 0 and 0 on a Mac where the check is made at all.
+        if RunCheck.live.isAvailable() {
+            let child = try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "echo hello"], environment: env,
+                                               directory: dir.url.path, trust: .any, responsibility: Self.saysYes())
+            #expect(run(child) == ("hello\n", 0))
+            #expect(child.checkedUnrun)
+        }
+    }
+
+    /// Where this Mac can't tell (an untouched suspended start doesn't read 0 and 0), the check is
+    /// skipped rather than turning everything away, and the child says it wasn't made.
+    @Test(.timeLimit(.minutes(1))) func whereThisMacCantTellTheCheckIsSkipped() throws {
+        let busy = RunCheck(counters: { _ in (unix: 7, mach: 7) }, isAvailable: { false })
+        let child = try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "echo hello"], environment: env,
+                                           directory: dir.url.path, trust: .any, responsibility: Self.saysYes(), runCheck: busy)
+        #expect(run(child) == ("hello\n", 0))
+        #expect(!child.checkedUnrun)
+        #expect(child.isolation == .onItsOwn)
+
+        // Calibration: a system program started suspended, read, then killed and reaped.
+        let seen = OSAllocatedUnfairLock<[pid_t]>(initialState: [])
+        func counting(_ counts: (unix: Int32, mach: Int32)?) -> (pid_t) -> (unix: Int32, mach: Int32)? {
+            { pid in seen.withLock { $0.append(pid) }; return counts }
+        }
+        #expect(!RunCheck.calibrate(counters: counting((unix: 1, mach: 0))))
+        #expect(!RunCheck.calibrate(counters: counting((unix: 0, mach: 1))))
+        #expect(!RunCheck.calibrate(counters: counting(nil)))
+        #expect(RunCheck.calibrate(counters: counting((unix: 0, mach: 0)), responsibility: .unavailable))
+        // The real reading agrees with what `live` decided.
+        #expect(RunCheck.calibrate(counters: { RunCheck.systemCalls(of: $0) }) == RunCheck.live.isAvailable())
+        for pid in seen.withLock({ $0 }) { #expect(pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) }
+        #expect(seen.withLock { $0.count } == 4)
     }
 
     @Test(.timeLimit(.minutes(1)),
@@ -139,6 +244,14 @@ import Testing
         #expect(ask(counted.pid) != counted.pid)
     }
 
+    /// Both calls are taken only from the system's own library; on a Mac that has them, that's
+    /// where they are.
+    @Test func theCallsComeFromTheSystemsLibrary() {
+        let everywhere = UnsafeMutableRawPointer(bitPattern: -2)
+        #expect((dlsym(everywhere, "responsibility_spawnattrs_setdisclaim") != nil) == (Responsibility.live.setDisclaim != nil))
+        #expect((dlsym(everywhere, "responsibility_get_pid_responsible_for_pid") != nil) == (Responsibility.live.responsiblePID != nil))
+    }
+
     // MARK: The status line
 
     @Test func theStatusSaysWhichPlainly() {
@@ -148,20 +261,38 @@ import Testing
         #expect(Set(lines).count == lines.count)
         for line in lines { #expect(line.count < 140 && line.hasSuffix("."), "\(line)") }
         #expect(lines[0].contains("on its own") && lines[2].contains("with the access you've given Bin Man"))
-        #expect(HeadOfficeIsolation.withBinMansAccess(.startFailed(EPERM)).description.contains("Operation not permitted"))
+        #expect(HeadOfficeIsolation.withBinMansAccess(.notConfirmed(-1)).description.contains("couldn't confirm"))
+        #expect(!HeadOfficeIsolation.withBinMansAccess(.notConfirmed(-1)).description.contains("-1"))
     }
 
-    /// A Claude Code folder macOS keeps `claude` out of is said plainly, with the CLI's words after.
+    /// A Claude Code folder macOS keeps `claude` out of is said plainly, with the CLI's words after,
+    /// and nobody is told to give `claude` access.
     @Test func aRefusalFromMacOSReachesTheUserAsASentence() {
-        let parser = ClaudeStreamParser()
         let stderr = "Error: EPERM: operation not permitted, open '/Users/x/Documents/claude-home/settings.json'\n    at stack"
-        guard case .cliError(let message) = parser.finish(exitStatus: 1, stderr: stderr, cancelled: false) else {
+        guard case .cliError(let message) = ClaudeStreamParser().finish(exitStatus: 1, stderr: stderr, cancelled: false) else {
             Issue.record("expected cliError"); return
         }
-        #expect(message.hasPrefix("macOS didn't let the claude command open something it needs."))
-        #expect(message.contains("System Settings › Privacy & Security"))
+        #expect(message.hasPrefix("macOS wouldn't let Claude Code into a folder it needs: it no longer borrows Bin Man's access."))
+        #expect(message.contains("somewhere outside those"))
+        #expect(!message.contains("System Settings") && !message.contains("allow"))
+        #expect(!message.contains("—"))
         #expect(message.hasSuffix("It said: Error: EPERM: operation not permitted, open '/Users/x/Documents/claude-home/settings.json'"))
         #expect(!message.contains("at stack"))
+
+        // Either of macOS's own wordings, on its own.
+        for said in ["cat: x: Operation not permitted", "Error: EPERM: open '/x'"] {
+            guard case .cliError(let m) = ClaudeStreamParser().finish(exitStatus: 1, stderr: said, cancelled: false) else {
+                Issue.record("expected cliError"); continue
+            }
+            #expect(m.hasPrefix("macOS wouldn't let Claude Code") && m.hasSuffix("It said: \(said)"), "\(said)")
+        }
+        // Not just the letters somewhere.
+        for said in ["keeperminutes went wrong", "eperm", "Error: EPERM"] {
+            guard case .cliError(let m) = ClaudeStreamParser().finish(exitStatus: 1, stderr: said, cancelled: false) else {
+                Issue.record("expected cliError"); continue
+            }
+            #expect(!m.hasPrefix("macOS"), "\(said)")
+        }
     }
 
     // MARK: The probe

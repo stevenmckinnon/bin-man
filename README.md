@@ -56,7 +56,7 @@ If you've installed [Claude Code](https://claude.com/claude-code) and signed in 
 - **Notifications (optional):** for bin day.
 - **Open at login (optional):** so bin day still happens after a restart.
 
-Bin Man is not sandboxed: it needs to look across your home folder and to start your `claude` command. It runs with the hardened runtime and asks for no other entitlements. Where macOS allows it (tested on macOS 27.2; Settings › Head office says whether it does on your Mac), head office's `claude` gets none of the permissions above: Bin Man starts it on its own, so macOS treats it as Claude Code, not as Bin Man, and Bin Man answers its questions itself.
+Bin Man is not sandboxed: it needs to look across your home folder and to start your `claude` command. It runs with the hardened runtime and asks for no other entitlements. Where macOS allows it (tested on macOS 27.2; Settings › Head office says whether it does on your Mac), head office's `claude` gets none of the permissions above: Bin Man starts it on its own, so macOS treats it as Claude Code, not as Bin Man, and Bin Man answers its questions itself. On macOS 27.2, from a build with Full Disk Access, a program started this way was kept out of a place only Full Disk Access reaches, while one started as Bin Man got in. Only where macOS turns this down, or can't confirm it took, is `claude` started the old way, with Bin Man's access.
 
 ## Privacy
 

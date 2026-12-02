@@ -69,7 +69,7 @@ Anthropic's handling of what is sent is covered by the terms and privacy policy 
 
 ## What Claude can and can't do
 
-Claude can only look (names, sizes, dates) and suggest. Where macOS allows it (Settings › Head office says whether it does on your Mac), the `claude` command runs without any of the access you've given Bin Man: it can't open your files through Bin Man's permissions, and what it learns about them comes only from Bin Man's tools, answered by the app. It cannot delete, move, open or change anything, it cannot quit apps, and it cannot change Bin Man's settings, your keep list or the kerb. A suggestion becomes a card in the chat; nothing goes on the kerb until you tick it and press "Put on the kerb", and nothing goes to the Trash until you collect.
+Claude can only look (names, sizes, dates) and suggest. Where macOS allows it (Settings › Head office says whether it does on your Mac), the `claude` command runs without any of the access you've given Bin Man: it can't open your files through Bin Man's permissions, and what it learns about them comes only from Bin Man's tools, answered by the app. Where macOS turns that down or can't confirm it, `claude` is started as before, with Bin Man's access. It cannot delete, move, open or change anything, it cannot quit apps, and it cannot change Bin Man's settings, your keep list or the kerb. A suggestion becomes a card in the chat; nothing goes on the kerb until you tick it and press "Put on the kerb", and nothing goes to the Trash until you collect.
 
 ## Notifications and login
 

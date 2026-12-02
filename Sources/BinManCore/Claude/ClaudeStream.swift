@@ -261,22 +261,27 @@ public struct ClaudeStreamParser: Sendable {
         if lower.contains("not logged in") || lower.contains("/login") { return .notSignedIn }
         if lower.contains("rate limit") || lower.contains("usage limit") { return .rateLimited(resetsAt: rateLimitResetsAt) }
         if let apiError { return .cliError("Head office said: \(apiError)") }
-        if lower.contains("operation not permitted") || lower.contains("eperm") { return .cliError(Self.notPermitted(err)) }
+        if Self.isNotPermitted(err) { return .cliError(Self.notPermitted(err)) }
         let tail = err.split(separator: "\n").suffix(3).joined(separator: "\n")
         return .cliError(tail.isEmpty ? "The claude command stopped unexpectedly (exit \(exitStatus))." : tail)
     }
 
+    /// macOS's own refusal, in the words the CLI (Node) prints it: "operation not permitted", or
+    /// its code as "EPERM:". Not any line that happens to hold the letters.
+    static func isNotPermitted(_ line: some StringProtocol) -> Bool {
+        line.lowercased().contains("operation not permitted") || line.contains("EPERM:")
+    }
+
     /// `claude` runs without the access the user has given Bin Man, so a Claude Code folder kept in
-    /// a private place (`~/.claude` linked into Documents or iCloud Drive, say) is now `claude`'s
-    /// own business with macOS, which may refuse it or ask the user about it by name. Said plainly,
-    /// with the CLI's own words after.
+    /// a protected place (`~/.claude` linked into Documents or iCloud Drive, say) is now `claude`'s
+    /// own business with macOS. Said plainly, with the CLI's own words after. It doesn't tell anyone
+    /// to give `claude` access: that would be Claude Code's, for any program that starts it.
     static func notPermitted(_ stderr: String) -> String {
-        let line = stderr.split(separator: "\n").first { $0.lowercased().contains("not permitted") || $0.lowercased().contains("eperm") }
+        let line = stderr.split(separator: "\n").first { isNotPermitted($0) }
             .map { String($0.trimmingCharacters(in: .whitespaces).prefix(300)) } ?? ""
-        let plain = "macOS didn't let the claude command open something it needs. Bin Man starts it without the access "
-            + "you've given Bin Man, so if Claude Code's folder (~/.claude, or wherever CLAUDE_CONFIG_DIR points) is in "
-            + "Documents, Desktop, Downloads or iCloud Drive, macOS may need you to allow claude there (System Settings › "
-            + "Privacy & Security), or the folder can move somewhere ordinary."
+        let plain = "macOS wouldn't let Claude Code into a folder it needs: it no longer borrows Bin Man's access. "
+            + "If its folder (~/.claude, or wherever CLAUDE_CONFIG_DIR points) is in Documents, Desktop, Downloads "
+            + "or iCloud Drive, keep it somewhere outside those instead."
         return line.isEmpty ? plain : plain + " It said: \(line)"
     }
 

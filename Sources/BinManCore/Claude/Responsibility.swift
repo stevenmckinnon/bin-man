@@ -24,16 +24,24 @@ struct Responsibility: Sendable {
     private typealias SetDisclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
     private typealias ResponsibleFor = @convention(c) (pid_t) -> pid_t
 
-    /// What this Mac offers, looked up once.
+    /// What this Mac offers, looked up once. A symbol only counts if it comes from a system library
+    /// (`/usr/lib/system/`), not from something else loaded into the app under the same name.
     static let live: Responsibility = {
         // `RTLD_DEFAULT`, which Swift doesn't import: search everything already loaded.
         let everywhere = UnsafeMutableRawPointer(bitPattern: -2)
+        func systemSymbol(_ name: String) -> UnsafeMutableRawPointer? {
+            guard let symbol = dlsym(everywhere, name) else { return nil }
+            var info = Dl_info()
+            guard dladdr(symbol, &info) != 0, let file = info.dli_fname,
+                  String(cString: file).hasPrefix("/usr/lib/system/") else { return nil }
+            return symbol
+        }
         var found = Responsibility(setDisclaim: nil, responsiblePID: nil)
-        if let symbol = dlsym(everywhere, "responsibility_spawnattrs_setdisclaim") {
+        if let symbol = systemSymbol("responsibility_spawnattrs_setdisclaim") {
             let call = unsafeBitCast(symbol, to: SetDisclaim.self)
             found.setDisclaim = { attributes in call(attributes, 1) }
         }
-        if let symbol = dlsym(everywhere, "responsibility_get_pid_responsible_for_pid") {
+        if let symbol = systemSymbol("responsibility_get_pid_responsible_for_pid") {
             let call = unsafeBitCast(symbol, to: ResponsibleFor.self)
             found.responsiblePID = { pid in call(pid) }
         }
@@ -47,7 +55,8 @@ struct Responsibility: Sendable {
 /// Whether head office's `claude` holds any of the access the user has given Bin Man, as it
 /// turned out when it was last started. Decided from what happened, not from what was asked for:
 /// it's only `onItsOwn` when the attribute was set, the start succeeded, and macOS (where it can be
-/// asked) names the child as responsible for itself.
+/// asked) names the child as responsible for itself. It falls back to the old way only for what
+/// another program can't cause; a start that fails is an error, not a fallback.
 public enum HeadOfficeIsolation: Sendable, Equatable, CustomStringConvertible {
     /// macOS counts `claude` as itself: it holds none of Bin Man's access.
     case onItsOwn
@@ -59,10 +68,8 @@ public enum HeadOfficeIsolation: Sendable, Equatable, CustomStringConvertible {
         case unavailable
         /// The call was there but turned the request down (its result).
         case refused(Int32)
-        /// Starting `claude` that way failed (`posix_spawn`'s result); it was started the old way.
-        case startFailed(Int32)
-        /// It started, but macOS named another process responsible for it (that pid), so it was
-        /// ended, before it had run, and started the old way.
+        /// It started, but macOS named another process responsible for it (that pid), or couldn't
+        /// say (-1), so it was ended while still suspended and started the old way.
         case notConfirmed(pid_t)
     }
 
@@ -80,8 +87,8 @@ public enum HeadOfficeIsolation: Sendable, Equatable, CustomStringConvertible {
         case .onItsOwn: "on its own (holds none of Bin Man's access)"
         case .withBinMansAccess(.unavailable): "with Bin Man's access (this macOS has no way to start it on its own)"
         case .withBinMansAccess(.refused(let code)): "with Bin Man's access (macOS turned down starting it on its own: \(code))"
-        case .withBinMansAccess(.startFailed(let code)):
-            "with Bin Man's access (starting it on its own failed: \(String(cString: strerror(code))))"
+        case .withBinMansAccess(.notConfirmed(let pid)) where pid < 0:
+            "with Bin Man's access (macOS couldn't confirm it was responsible for itself)"
         case .withBinMansAccess(.notConfirmed(let pid)): "with Bin Man's access (macOS held \(pid) responsible for it)"
         }
     }

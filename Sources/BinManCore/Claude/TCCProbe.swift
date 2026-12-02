@@ -28,7 +28,7 @@ public enum TCCProbe {
         public var exitStatus: Int32
         /// EISDIR, EPERM, EACCES, ENOENT, or "unknown".
         public var errorName: String
-        /// Who macOS held responsible for the child while it was suspended (0 if it couldn't say).
+        /// Who macOS held responsible for the child while it was suspended (0 or -1 if it couldn't say).
         public var responsible: pid_t
         public var child: pid_t
     }
@@ -36,7 +36,7 @@ public enum TCCProbe {
     public struct Report: Sendable {
         public var folder: String
         public var app: pid_t
-        /// Who macOS holds responsible for the app itself (0 if it couldn't say).
+        /// Who macOS holds responsible for the app itself (0 or -1 if it couldn't say).
         public var appResponsible: pid_t
         public var counted: Attempt?
         /// Nil when this macOS can't start a child on its own.
@@ -48,7 +48,10 @@ public enum TCCProbe {
             if let failure { return "Inconclusive: \(failure)" }
             guard let counted else { return "Inconclusive: the first child couldn't be started." }
             var notes: [String] = []
-            if appResponsible > 0, appResponsible != app {
+            // Another process is responsible for the app: it's that one's grants being tested, so
+            // nothing about Bin Man's is proved.
+            let borrowed = appResponsible > 0 && appResponsible != app
+            if borrowed {
                 notes.append("Note: macOS holds pid \(appResponsible), not this app (\(app)), responsible for it, so it's that process's grants being tested, not Bin Man's. Start the app with `open` so it's responsible for itself.")
             }
             let head: String
@@ -65,10 +68,13 @@ public enum TCCProbe {
                     break
                 }
                 switch own.outcome {
+                case .denied where borrowed:
+                    head = "Inconclusive: the child started on its own was kept out, but this app isn't responsible for itself, so Bin Man's own grants weren't what was tested."
                 case .denied where own.responsible == own.child:
                     head = "Proved: a child counted as Bin Man gets Bin Man's Full Disk Access, and one started on its own (responsible for itself) doesn't. Head office's claude, started the same way, holds none of Bin Man's access."
                 case .denied:
-                    head = "Mostly proved: the child started on its own was kept out, but macOS didn't confirm it was responsible for itself (it named \(own.responsible))."
+                    let named = own.responsible <= 0 ? "it couldn't say" : "it named \(own.responsible)"
+                    head = "Mostly proved: the child started on its own was kept out, but macOS didn't confirm it was responsible for itself (\(named))."
                 case .allowed:
                     head = "NOT ISOLATED: the child started on its own still got Full Disk Access. Disclaiming doesn't work on this macOS; head office's claude would hold Bin Man's access."
                 case .missing, .unclear:
@@ -81,13 +87,13 @@ public enum TCCProbe {
         public var text: String {
             var lines = ["Bin Man --tcc-probe", "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                          "Folder tried (opened only, nothing listed or read): \(folder)",
-                         "App pid \(app), macOS holds responsible: \(appResponsible == 0 ? "couldn't say" : String(appResponsible))", ""]
+                         "App pid \(app), macOS holds responsible: \(appResponsible <= 0 ? "couldn't say" : String(appResponsible))", ""]
             func describe(_ label: String, _ attempt: Attempt?) {
                 guard let attempt else {
                     lines.append("\(label): not run")
                     return
                 }
-                let whose = attempt.responsible == 0 ? "couldn't say"
+                let whose = attempt.responsible <= 0 ? "couldn't say"
                     : attempt.responsible == attempt.child ? "itself (\(attempt.child))"
                     : attempt.responsible == app ? "this app (\(app))" : String(attempt.responsible)
                 lines.append("\(label): \(attempt.outcome.rawValue.uppercased()) · exit \(attempt.exitStatus) · \(attempt.errorName) · child \(attempt.child), macOS holds responsible: \(whose)")

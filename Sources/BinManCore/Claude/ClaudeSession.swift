@@ -26,7 +26,8 @@ import os
 ///
 /// `claude` is started on its own where macOS allows (`ChildProcess`, `Responsibility`), so it holds
 /// none of the access the user has given Bin Man; `isolation` says how the last one was started,
-/// and it's logged for every run.
+/// and it's logged for every run, as is a `claude` that couldn't be checked for having run anything
+/// before it was let go (`RunCheck`).
 public final class ClaudeSession: @unchecked Sendable {
     public struct Configuration: Sendable {
         public var systemPrompt: String
@@ -269,6 +270,9 @@ public final class ClaudeSession: @unchecked Sendable {
             log.info("claude \(child.pid) runs \(child.isolation.description, privacy: .public)")
         } else {
             log.notice("claude \(child.pid) runs \(child.isolation.description, privacy: .public)")
+        }
+        if !child.checkedUnrun {
+            log.notice("claude \(child.pid) wasn't checked for having run anything before it was let go (this Mac can't tell, or it was already running)")
         }
 
         // stderr: drained on its own thread, last 32 KB kept for the error message.
