@@ -18,16 +18,20 @@ public struct TurnTicket: Sendable, Hashable, CustomStringConvertible {
     /// Never starting with `-`: it's an argument on the relay's command line, and one starting `--`
     /// would read as a flag (which a released copy refuses).
     public init() {
+        self.value = Self.fresh()
+    }
+
+    // Kept as a plain function with no loop: an optimised build of a `repeat … while` here
+    // crashed the compiler in Xcode 26.6 (CI's). A leading `-` is swapped for a letter instead of
+    // drawn again; the ticket isn't a secret, so the few bits that costs don't matter.
+    private static func fresh() -> String {
         var generator = SystemRandomNumberGenerator()
-        var value: String
-        repeat {
-            let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
-            value = Data(bytes).base64EncodedString()
-                .replacingOccurrences(of: "+", with: "-")
-                .replacingOccurrences(of: "/", with: "_")
-                .replacingOccurrences(of: "=", with: "")
-        } while value.hasPrefix("-")
-        self.value = value
+        let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+        let text = Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return text.hasPrefix("-") ? "A" + text.dropFirst() : text
     }
 
     /// One read back, as the relay passes it on.
