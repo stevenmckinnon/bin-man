@@ -162,8 +162,11 @@ public struct UninstallPlan: Sendable {
 ///   `com.figma.Desktop.helper` for `com.figma.Desktop`); a two-part id matches only exactly, a
 ///   one-word id (`Signal`) only as a name, and Apple's namespace never, however it's spelled.
 /// - Group Containers match when the app is entitled to that group, or the name is its team
-///   prefix plus its bundle id. Confident only when the signature vouches for the team and
-///   groups, and the group is named for this app or its team; otherwise possible.
+///   prefix plus one of its ids. A team names the maker, not the app, and a Developer ID vouches
+///   for the team alone: confident only when the signature checks out and what follows the team
+///   is one of the app's own ids or under a specific one (`TEAMID.com.vendor.app.widgets`,
+///   `teamGroupID`), or, for an App Store app (the only signing that binds an app's names to its
+///   team), a `group.` named for the app or its maker. Anything else it's entitled to is possible.
 /// - Launch agents match by file name, or when the program they run is inside the app. One named
 ///   for the app that runs something outside it is only possible; one running something inside
 ///   another app is that app's.
@@ -241,7 +244,7 @@ public struct UninstallPlanner: Sendable {
         let mainID = AppLeftovers.idParts(app.bundleID).joined(separator: ".")
         let ownIDs = Self.ownIDs(app)
         var claims = Self.claims(app: app, others: others, world: world, home: policy.home.path)
-        var sameAppElsewhere = others.filter { $0.bundleID.map(AppLeftovers.idParts)?.joined(separator: ".") == mainID }.map(Self.name)
+        var sameAppElsewhere = others.filter { $0.bundleID.map(AppLeftovers.idParts)?.joined(separator: ".") == mainID }.map(\.path)
         // What LaunchServices knows by the app's own ids, anywhere else: a copy on another disk, or
         // another program altogether that says it's the same id.
         if let facts = world?.facts {
@@ -253,7 +256,7 @@ public struct UninstallPlanner: Sendable {
                           !others.contains(where: { PathPolicy.samePath($0.path, path) || lower.hasPrefix($0.path.lowercased() + "/") }) else { continue }
                     let who = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
                     if id == mainID {
-                        if !sameAppElsewhere.contains(who) { sameAppElsewhere.append(who) }
+                        if !sameAppElsewhere.contains(where: { PathPolicy.samePath($0, path) }) { sameAppElsewhere.append(path) }
                     } else if claims[id]?.contains(who) != true {
                         claims[id, default: []].append(who)
                     }
@@ -287,7 +290,7 @@ public struct UninstallPlanner: Sendable {
         var groupUsersFound: [String: [String]]?
         func groupUsers() -> [String: [String]] {
             if let groupUsersFound { return groupUsersFound }
-            let found = Self.groupUsers(of: others, signing: signing)
+            let found = Self.groupUsers(of: others, signing: signing, world: world, besides: app.path, home: policy.home.path)
             groupUsersFound = found
             return found
         }
@@ -333,8 +336,9 @@ public struct UninstallPlanner: Sendable {
                 return
             }
             if !sameAppElsewhere.isEmpty, confidence == .confident {
+                let copies = sameAppElsewhere.prefix(3).map { Self.shortened($0, home: policy.home.path) }
                 leftAlone.append(LeftAlone(path: path, kind: kind,
-                                           why: "Shared with \(sameAppElsewhere.joined(separator: ", ")) (another copy of this app).",
+                                           why: "Shared with another copy of this app, at \(copies.joined(separator: " and ")).",
                                            shared: true))
                 return
             }
@@ -368,10 +372,11 @@ public struct UninstallPlanner: Sendable {
             return .mine(mine)
         }
 
-        /// A group named for this app or its team (`TEAMID.…`, `group.<its id>…`, `group.<its maker>.…`).
-        func inNamespace(_ group: String) -> Bool {
-            if let teamPrefix, group.hasPrefix(teamPrefix) { return true }
-            let rest = group.hasPrefix("group.") ? String(group.dropFirst("group.".count)) : group
+        /// A `group.` named for this app or its maker (`group.<its id>…`, `group.<its maker>.…`).
+        /// Only the App Store ties such a name to the app; anyone else can pick it.
+        func namedForApp(_ group: String) -> Bool {
+            guard group.hasPrefix("group.") else { return false }
+            let rest = String(group.dropFirst("group.".count))
             if case .mine = ownMatch(rest) { return true }
             if let vendor, MovedOutRules.maker(of: rest) == vendor { return true }
             return false
@@ -398,7 +403,7 @@ public struct UninstallPlanner: Sendable {
                     let lower = AppLeftovers.idParts(owner).joined(separator: ".")
                     let entitled = app.signing.appGroups.contains { AppLeftovers.idParts($0).joined(separator: ".") == lower }
                     var teamMatch = false
-                    if let teamPrefix, lower.hasPrefix(teamPrefix) {
+                    if Self.teamGroupID(lower, of: app, ownIDs: ownIDs) != nil {
                         switch ownMatch(owner) {
                         case .mine: teamMatch = true
                         case .shared(let who): leaveShared(path, kind, with: who); continue
@@ -412,13 +417,16 @@ public struct UninstallPlanner: Sendable {
                     }
                     if teamMatch {
                         consider(path, kind, .confident, "its team and bundle id", owner: owner)
-                    } else if app.signing.verified, inNamespace(lower) {
-                        consider(path, kind, .confident, "the app is entitled to the group \(owner)", owner: owner)
+                    } else if app.signing.appStore, namedForApp(lower) {
+                        consider(path, kind, .confident, "the App Store vouches for its group \(owner)", owner: owner)
                     } else {
-                        // The app's word alone, or a group named for someone else: shown, never ticked.
-                        consider(path, kind, .possible, app.signing.verified
-                                 ? "the app says it uses the group \(owner), which isn't named after it"
-                                 : "the app says it uses the group \(owner), but its signature doesn't vouch for that", owner: owner)
+                        // The app's word alone, its maker's, or a group named for someone else:
+                        // shown, never ticked.
+                        let why = !app.signing.verified ? "but its signature doesn't vouch for that"
+                            : teamPrefix.map({ lower.hasPrefix($0) }) == true ? "which is its maker's, not named after the app"
+                            : namedForApp(lower) ? "but outside the App Store nothing ties that name to it"
+                            : "which isn't named after it"
+                        consider(path, kind, .possible, "the app says it uses the group \(owner), \(why)", owner: owner)
                     }
                     continue
                 }
@@ -512,8 +520,10 @@ public struct UninstallPlanner: Sendable {
 
     static func name(_ app: InstalledApp) -> String { app.names.first ?? (app.path as NSString).lastPathComponent }
 
-    /// The app's id and the ids of bundles inside it that are clearly its own: under its id (when
-    /// that's specific), or from the same maker (when the maker isn't one many share). Lowercased.
+    /// The app's id and the ids of bundles inside it that are clearly its own: under its id (an
+    /// inner id is specific itself, so `mega.mac.MEGAShellExtFinder` is `mega.mac`'s however short
+    /// that is), or from the same maker (when the maker isn't one many share). Lowercased. Another
+    /// installed thing claiming one still makes it shared.
     /// A one-word id is a name, not an id; Apple's are nobody's here; and a two-part id that's a
     /// shared maker (`com.google`, `com.github`) is everybody's. (Electron's generic
     /// `com.github.Electron.helper` is neither, so it's never this app's.)
@@ -525,24 +535,57 @@ public struct UninstallPlanner: Sendable {
         var out = [id]
         for inner in app.innerBundleIDs.map({ AppLeftovers.idParts($0).joined(separator: ".") })
         where !out.contains(inner) && AppLeftovers.isSpecificID(inner) {
-            let underIt = AppLeftovers.isSpecificID(id) && inner.hasPrefix(id + ".")
+            let underIt = inner.hasPrefix(id + ".")
             let sameMaker = vendor != nil && AppLeftovers.vendor(of: inner) == vendor
             if underIt || sameMaker { out.append(inner) }
         }
         return out
     }
 
-    /// The names whose containers are this app's, from the app alone: its own ids, the groups it
-    /// says it uses, and its ids under its team when the signature vouches for the team. The lorry
-    /// works these out again from the app on disk, so a record can't widen them.
+    /// The names whose containers are this app's, from the app alone: its own ids, and, only when
+    /// the signature checks out, its ids under its team and the groups it's entitled to that the
+    /// signature binds to it (under its team; a `group.` only from the App Store). Groups under
+    /// the team but past its own ids go through `teamGroupID` (`isContainerOwner`). The lorry works
+    /// these out again from the app on disk, so a record can't widen them.
     public static func containerOwners(of app: AppBundleInfo) -> Set<String> {
         let ids = ownIDs(app)
         var out = Set(ids)
-        out.formUnion(app.signing.appGroups.map { AppLeftovers.idParts($0).joined(separator: ".") }.filter { !$0.isEmpty && !AppLeftovers.isApple($0) })
-        if app.signing.verified, let team = app.teamID, AppLeftovers.isTeamID(team) {
-            out.formUnion(ids.map { team.lowercased() + "." + $0 })
-        }
+        guard app.signing.verified, let team = app.teamID, AppLeftovers.isTeamID(team) else { return out }
+        let teamPrefix = team.lowercased() + "."
+        out.formUnion(ids.map { teamPrefix + $0 })
+        out.formUnion(app.signing.appGroups.map { AppLeftovers.idParts($0).joined(separator: ".") }.filter {
+            !$0.isEmpty && !AppLeftovers.isApple($0) && ($0.hasPrefix(teamPrefix) || (app.signing.appStore && $0.hasPrefix("group.")))
+        })
         return out
+    }
+
+    /// A group container named for the app under its team: the signature checks out for the team,
+    /// and what follows it is one of the app's own ids or under a specific one
+    /// (`W5W395V82Y.com.nordvpn.NordVPN.NetworkFilterGroup`). The own id it's under, or nil. A
+    /// team alone names the maker (`S272Y5R93J.group.com.citrix.shared` is Citrix's, not one
+    /// app's). The planner and the lorry both ask this, so they can't drift apart.
+    static func teamGroupID(_ group: String, of app: AppBundleInfo, ownIDs: [String]) -> String? {
+        guard app.signing.verified, let team = app.teamID, AppLeftovers.isTeamID(team) else { return nil }
+        let lower = AppLeftovers.idParts(group).joined(separator: ".")
+        let prefix = team.lowercased() + "."
+        guard lower.hasPrefix(prefix) else { return nil }
+        let rest = String(lower.dropFirst(prefix.count))
+        return ownIDs.filter { rest == $0 || (AppLeftovers.isSpecificID($0) && rest.hasPrefix($0 + ".")) }.max { $0.count < $1.count }
+    }
+
+    /// Whether a container or group container of this name may be the app's, worked out from the
+    /// app alone: `containerOwners`, or a group under its team and its own id (`teamGroupID`).
+    public static func isContainerOwner(_ name: String, of app: AppBundleInfo) -> Bool {
+        let lower = AppLeftovers.idParts(name).joined(separator: ".")
+        if containerOwners(of: app).contains(lower) { return true }
+        return !AppLeftovers.isApple(lower) && teamGroupID(lower, of: app, ownIDs: ownIDs(app)) != nil
+    }
+
+    /// `~/Downloads/Figma.app` for a path in home, otherwise as it is.
+    static func shortened(_ path: String, home: String) -> String {
+        if PathPolicy.samePath(path, home) { return "~" }
+        guard PathText.isInside(path, home) else { return path }
+        return "~/" + path.dropFirst(home.count).drop { $0 == "/" }
     }
 
     /// Who else says an id is theirs, by lowercased id: every other installed app (its own id and
@@ -563,21 +606,14 @@ public struct UninstallPlanner: Sendable {
         }
         guard let world else { return claims }
         let inside = app.path.lowercased() + "/"
-        let fm = FileManager.default
-        for folder in world.launchFolders where !PathText.isInside(folder.path, home) && !PathPolicy.samePath(folder.path, home) {
-            for file in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where file.lowercased().hasSuffix(".plist") {
-                let path = folder.appendingPathComponent(file).path
-                if launchAgentProgram(path)?.lowercased().hasPrefix(inside) == true { continue }
-                let who = "a background item in \(folder.path)"
-                claim(String(file.dropLast(6)), who)
-                if let label = launchAgentLabel(path) { claim(label, who) }
-            }
+        let found = elsewhere(world, home: home)
+        for (folder, path) in found.background {
+            if launchAgentProgram(path)?.lowercased().hasPrefix(inside) == true { continue }
+            let who = "a background item in \(folder.path)"
+            claim(String((path as NSString).lastPathComponent.dropLast(6)), who)
+            if let label = launchAgentLabel(path) { claim(label, who) }
         }
-        for folder in world.helperFolders where !PathText.isInside(folder.path, home) {
-            for file in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !file.hasPrefix(".") {
-                claim(file, "a helper tool in \(folder.path)")
-            }
-        }
+        for (folder, path) in found.helpers { claim((path as NSString).lastPathComponent, "a helper tool in \(folder.path)") }
         for folder in world.pluginFolders {
             var names = Set<String>()
             for id in BundleIndex.pluginIDs(in: folder.path, names: &names) { claim(id, "a plug-in in \(folder.path)") }
@@ -585,14 +621,63 @@ public struct UninstallPlanner: Sendable {
         return claims
     }
 
+    /// The background items (LaunchAgents and LaunchDaemons plists) and privileged helper tools
+    /// outside home, with the folder each is in: what's asked of the rest of the Mac. (The user's
+    /// own LaunchAgents are leftovers themselves, judged one by one.)
+    static func elsewhere(_ world: InstalledWorld, home: String) -> (background: [(folder: URL, path: String)], helpers: [(folder: URL, path: String)]) {
+        let fm = FileManager.default
+        var background: [(folder: URL, path: String)] = [], helpers: [(folder: URL, path: String)] = []
+        for folder in world.launchFolders where !PathText.isInside(folder.path, home) && !PathPolicy.samePath(folder.path, home) {
+            for file in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where file.lowercased().hasSuffix(".plist") {
+                background.append((folder, folder.appendingPathComponent(file).path))
+            }
+        }
+        for folder in world.helperFolders where !PathText.isInside(folder.path, home) && !PathPolicy.samePath(folder.path, home) {
+            for file in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !file.hasPrefix(".") {
+                helpers.append((folder, folder.appendingPathComponent(file).path))
+            }
+        }
+        return (background, helpers)
+    }
+
     /// The groups each other installed app says it uses, its extensions, login items and helpers
     /// included, by lowercased name. Claims, not proof: a claim is enough to leave a group alone.
-    static func groupUsers(of apps: [InstalledApp], signing: SigningReader) -> [String: [String]] {
+    /// Given a world, also what the background items outside home start (the app they're in, and
+    /// its parts, when they're in one: a maker's other programs in /Library/Application Support)
+    /// and the privileged helper tools, unless they're inside `besides`.
+    static func groupUsers(of apps: [InstalledApp], signing: SigningReader, world: InstalledWorld? = nil,
+                           besides appPath: String? = nil, home: String) -> [String: [String]] {
         var users: [String: [String]] = [:]
-        for (app, groups) in groupClaims(of: apps, signing: signing) {
-            let who = name(app)
-            for group in groups where users[group]?.contains(who) != true { users[group, default: []].append(who) }
+        func use(_ groups: [String], _ who: String) {
+            for group in groups {
+                let key = AppLeftovers.idParts(group).joined(separator: ".")
+                if !key.isEmpty, users[key]?.contains(who) != true { users[key, default: []].append(who) }
+            }
         }
+        for (app, groups) in groupClaims(of: apps, signing: signing) { use(Array(groups), name(app)) }
+        guard let world else { return users }
+        let inside = appPath.map { $0.lowercased() + "/" }
+        let found = elsewhere(world, home: home)
+        // Each bundle once: several agents can start the same app.
+        var asked = Set<String>()
+        func ask(_ path: String, _ who: String) {
+            guard asked.insert(path.lowercased()).inserted, inside.map({ !(path.lowercased() + "/").hasPrefix($0) }) ?? true else { return }
+            use(signing.appGroups(ofBundleAt: path), who)
+            if path.lowercased().hasSuffix(".app") {
+                for inner in AppBundleReader.innerBundles(path) { use(signing.appGroups(ofBundleAt: inner.path), who) }
+            }
+        }
+        for (folder, plist) in found.background {
+            guard let program = launchAgentProgram(plist), program.hasPrefix("/") else { continue }
+            // The app it's in, if any, else the program itself.
+            let parts = PathText.parts(program)
+            if let index = parts.firstIndex(where: { $0.lowercased().hasSuffix(".app") }) {
+                ask("/" + parts[...index].joined(separator: "/"), (parts[index] as NSString).deletingPathExtension)
+            } else {
+                ask(program, "a background item in \(folder.path)")
+            }
+        }
+        for (folder, path) in found.helpers { ask(path, "a helper tool in \(folder.path)") }
         return users
     }
 

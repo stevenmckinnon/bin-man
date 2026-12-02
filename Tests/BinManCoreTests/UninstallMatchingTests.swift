@@ -270,10 +270,18 @@ import Testing
         for name in ["group.com.vendor.notes", "ABCDE12345.shared", "group.com.someone.else", "ABCDE12345.com.vendor.notes"] {
             try mac.libraryDir("Group Containers/\(name)")
         }
+        // A Developer ID vouches for the team, not for the names it picks: only its team plus its
+        // own id is confidently its own.
         let plan = try mac.plan("Notes.app")
-        #expect(plan.names(.confident) == ["ABCDE12345.com.vendor.notes", "ABCDE12345.shared", "group.com.vendor.notes"])
-        #expect(plan.names(.possible) == ["group.com.someone.else"])
+        #expect(plan.names(.confident) == ["ABCDE12345.com.vendor.notes"])
+        #expect(plan.names(.possible) == ["ABCDE12345.shared", "group.com.someone.else", "group.com.vendor.notes"])
+        // The App Store binds the id and its groups to the team: a group named for it is its own.
+        mac.signing.byName["Notes.app"]?.appStore = true
+        let store = try mac.plan("Notes.app")
+        #expect(store.names(.confident) == ["ABCDE12345.com.vendor.notes", "group.com.vendor.notes"])
+        #expect(store.names(.possible) == ["ABCDE12345.shared", "group.com.someone.else"])
         // Unvouched for, the same signature's team counts for nothing.
+        mac.signing.byName["Notes.app"]?.appStore = false
         mac.signing.byName["Notes.app"]?.verified = false
         let unverified = try mac.plan("Notes.app")
         #expect(unverified.confident.isEmpty)
@@ -307,5 +315,285 @@ import Testing
         #expect(figma.items.isEmpty && figma.leftAlone.first?.why.contains("another copy") == true)
         // Without the rest of the Mac to ask, they'd have been taken.
         #expect(try plan("Crafty.app", world: nil).names().count == 2)
+    }
+}
+
+/// Who a group, an extension or a container on the kerb really belongs to, checked against what
+/// the signature can vouch for and what the app on disk still says.
+@Suite struct UninstallOwnershipTests {
+    let mac: UninstallMac
+    let trash: TempDir
+    init() throws {
+        mac = try UninstallMac()
+        trash = try TempDir()
+    }
+
+    var bins: [CleanupCategory] { CleanupCategory.kerbBins(home: mac.home.url) }
+
+    func lorry() -> Lorry {
+        Lorry(collector: Collector(policy: mac.policy, trasher: FakeTrasher(trashDir: trash.url), apps: mac.appPolicy(),
+                                   running: NothingRunning()),
+              bins: bins)
+    }
+
+    func putOut(_ plan: UninstallPlan, _ leftovers: [Leftover], kerb: inout KerbStore) throws {
+        let out = kerb.putOutUninstall(app: ApprovedApp(plan.app), name: plan.app.name, appBytes: plan.appBytes, leftovers: leftovers,
+                                       owners: plan.owners, apps: mac.appPolicy(), policy: mac.policy)
+        #expect(out.outcome == .added)
+    }
+
+    // MARK: A team is the maker, not the app
+
+    @Test func aGroupUnderTheTeamAloneIsOnlyPossible() throws {
+        // Citrix Workspace: `TEAM.group.com.citrix.shared`, which its other programs use too.
+        try mac.app("Workspace.app", id: "com.citrix.receiver.nomas", name: "Citrix Workspace")
+        mac.signing.byName["Workspace.app"] = AppSigning(teamID: "S272Y5R93J", appGroups: [
+            "S272Y5R93J.group.com.citrix.shared", "S272Y5R93J.com.citrix.receiver.nomas.widgets",
+        ], verified: true)
+        for name in ["S272Y5R93J.group.com.citrix.shared", "S272Y5R93J.com.citrix.receiver.nomas.widgets",
+                     "S272Y5R93J.com.citrix.receiver.nomas", "S272Y5R93J.Office"] {
+            try mac.libraryDir("Group Containers/\(name)")
+        }
+        let plan = try mac.plan("Workspace.app")
+        #expect(plan.names(.confident) == ["S272Y5R93J.com.citrix.receiver.nomas", "S272Y5R93J.com.citrix.receiver.nomas.widgets"])
+        #expect(plan.names(.possible) == ["S272Y5R93J.group.com.citrix.shared"])
+    }
+
+    @Test func aBackgroundProgramOutsideTheApplicationsFoldersUsesAGroupToo() throws {
+        let system = try TempDir()
+        try mac.app("Workspace.app", id: "com.citrix.receiver.nomas", name: "Citrix Workspace")
+        mac.signing.byName["Workspace.app"] = AppSigning(teamID: "S272Y5R93J", appGroups: ["S272Y5R93J.group.com.citrix.shared"], verified: true)
+        try mac.libraryDir("Group Containers/S272Y5R93J.group.com.citrix.shared")
+        // Another of the maker's programs, in /Library/Application Support, started by a launch agent.
+        try system.file("Application Support/Citrix/Service.app/Contents/MacOS/Service")
+        try system.dir("LaunchAgents")
+        let agent: [String: Any] = ["Label": "com.citrix.service", "Program": system.path("Application Support/Citrix/Service.app/Contents/MacOS/Service").path]
+        try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
+            .write(to: system.path("LaunchAgents/com.citrix.service.plist"))
+        mac.signing.byName["Service.app"] = AppSigning(appGroups: ["S272Y5R93J.group.com.citrix.shared"])
+        // And a helper tool that says the same.
+        try system.file("PrivilegedHelperTools/com.citrix.helper")
+        mac.signing.byName["com.citrix.helper"] = AppSigning(appGroups: ["S272Y5R93J.group.com.citrix.other"])
+        try mac.libraryDir("Group Containers/S272Y5R93J.group.com.citrix.other")
+        mac.signing.byName["Workspace.app"]?.appGroups.append("S272Y5R93J.group.com.citrix.other")
+        let world = InstalledWorld(appFolders: [], launchFolders: [system.path("LaunchAgents")],
+                                   helperFolders: [system.path("PrivilegedHelperTools")])
+        let info = try mac.appPolicy().check(mac.apps.path("Workspace.app")).get()
+        let plan = UninstallPlanner(policy: mac.policy, appFolders: [mac.root], signing: mac.signing, world: world).plan(for: info)
+        #expect(plan.items.isEmpty, "\(plan.names())")
+        #expect(plan.leftAlone.count == 2 && plan.leftAlone.allSatisfy(\.shared), "\(plan.leftAlone)")
+        #expect(plan.leftAlone.contains { $0.why.contains("Service") })
+    }
+
+    // MARK: A Developer ID vouches for the team, not the names
+
+    @Test func aGroupNamedForTheAppIsOnlyConfidentFromTheAppStore() throws {
+        // Notarised, verified, and calling itself com.victim.tool.
+        try mac.app("Tool.app", id: "com.victim.tool")
+        mac.signing.byName["Tool.app"] = AppSigning(teamID: "ZZZZZ99999", appGroups: ["group.com.victim", "group.com.victim.tool"], verified: true)
+        try mac.libraryDir("Group Containers/group.com.victim")
+        try mac.libraryDir("Group Containers/group.com.victim.tool")
+        let plan = try mac.plan("Tool.app")
+        #expect(plan.confident.isEmpty, "\(plan.names(.confident))")
+        #expect(plan.names(.possible) == ["group.com.victim", "group.com.victim.tool"])
+        #expect(!UninstallPlanner.containerOwners(of: plan.app).contains("group.com.victim"))
+        // From the App Store, the same names are bound to its team.
+        mac.signing.byName["Tool.app"]?.appStore = true
+        let store = try mac.plan("Tool.app")
+        #expect(store.names(.confident) == ["group.com.victim", "group.com.victim.tool"])
+        #expect(UninstallPlanner.containerOwners(of: store.app).contains("group.com.victim"))
+    }
+
+    // MARK: Team groups under the app's own id, at collection
+
+    @Test func aTeamGroupUnderTheAppsOwnIDIsCollected() throws {
+        try mac.app("NordVPN.app", id: "com.nordvpn.NordVPN", name: "NordVPN")
+        mac.signing.byName["NordVPN.app"] = AppSigning(teamID: "W5W395V82Y", verified: true)
+        try mac.libraryDir("Group Containers/W5W395V82Y.com.nordvpn.NordVPN.NetworkFilterGroup")
+        let plan = try mac.plan("NordVPN.app")
+        #expect(plan.names(.confident) == ["W5W395V82Y.com.nordvpn.NordVPN.NetworkFilterGroup"])
+        var kerb = KerbStore(directory: nil)
+        try putOut(plan, plan.confident, kerb: &kerb)
+        var history = HaulHistory(directory: nil)
+        let summary = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(summary.failed.isEmpty, "\(summary.failed.map(\.reason))")
+        #expect(!mac.home.exists("Library/Group Containers/W5W395V82Y.com.nordvpn.NordVPN.NetworkFilterGroup"))
+    }
+
+    // MARK: Two-part ids keep their own extensions
+
+    @Test func aTwoPartIDKeepsTheExtensionsInsideIt() throws {
+        try mac.app("MEGAsync.app", id: "mega.mac", name: "MEGAsync", inner: [("Contents/PlugIns/Finder.appex", "mega.mac.MEGAShellExtFinder")])
+        try mac.app("Dove.app", id: "email.dove", name: "Dove", inner: [("Contents/PlugIns/Share.appex", "email.dove.ShareExtension")])
+        try mac.libraryDir("Containers/mega.mac.MEGAShellExtFinder")
+        try mac.libraryDir("Containers/email.dove.ShareExtension")
+        try mac.libraryDir("Caches/mega.mac")
+        let mega = try mac.plan("MEGAsync.app")
+        #expect(mega.names(.confident) == ["mega.mac", "mega.mac.MEGAShellExtFinder"])
+        #expect(mega.owners.contains("mega.mac.megashellextfinder"))
+        let dove = try mac.plan("Dove.app")
+        #expect(dove.names(.confident) == ["email.dove.ShareExtension"])
+        // Carried by something else too: shared, and left alone.
+        try mac.app("Other.app", id: "com.other.app", name: "Other", inner: [("Contents/PlugIns/Share.appex", "email.dove.ShareExtension")])
+        let shared = try mac.plan("Dove.app")
+        #expect(shared.items.isEmpty)
+        #expect(shared.leftAlone.first?.why == "Shared with Other.")
+    }
+
+    // MARK: An app that went on an earlier trip
+
+    func earlierTrip() throws -> (plan: UninstallPlan, kerb: KerbStore, history: HaulHistory) {
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        try mac.libraryDir("Caches/com.figma.Desktop")
+        try mac.libraryDir("Containers/com.figma.Desktop")
+        let plan = try mac.plan("Figma.app")
+        var kerb = KerbStore(directory: nil)
+        try putOut(plan, plan.confident, kerb: &kerb)
+        // The app goes on its own first; its leftovers stay on the kerb for another trip.
+        var appOnly = kerb
+        appOnly.remove(paths: plan.confident.map(\.path))
+        var history = HaulHistory(directory: nil)
+        let first = lorry().collect(kerb: &appOnly, history: &history, trigger: .manual)
+        #expect(first.collected.count == 1 && !FileManager.default.fileExists(atPath: plan.app.path))
+        kerb.remove(path: plan.app.path)
+        return (plan, kerb, history)
+    }
+
+    @Test func leftoversOfAnAppThatWentOnAnEarlierTripStillGo() throws {
+        var (_, kerb, history) = try earlierTrip()
+        let second = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(second.failed.isEmpty, "\(second.failed.map(\.reason))")
+        #expect(!mac.home.exists("Library/Containers/com.figma.Desktop"))
+    }
+
+    @Test func leftoversOfAnAppNoLongerInTheTrashStayAndSaySo() throws {
+        var (_, kerb, history) = try earlierTrip()
+        // Something else with its name and id, where the Trash put it.
+        let trashed = try #require(history.latest?.items.first { $0.uninstall?.role == .app }?.trashPath)
+        try FileManager.default.removeItem(atPath: trashed)
+        try FileManager.default.createDirectory(atPath: trashed + "/Contents/MacOS", withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: trashed + "/Contents/MacOS/Main"))
+        let info: [String: Any] = ["CFBundleIdentifier": "com.figma.Desktop", "CFBundleExecutable": "Main", "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: trashed + "/Contents/Info.plist"))
+        let swapped = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        let held = try #require(swapped.failed.first { $0.item.path.hasSuffix("Containers/com.figma.Desktop") })
+        #expect(mac.home.exists("Library/Containers/com.figma.Desktop"))
+        #expect(held.reason.contains("Take it back in"), "\(held.reason)")
+        // Gone from the Trash altogether: the same.
+        try FileManager.default.removeItem(atPath: trashed)
+        let gone = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(gone.failed.first?.reason.contains("Take it back in") == true)
+        #expect(mac.home.exists("Library/Containers/com.figma.Desktop"))
+    }
+
+    // MARK: A leftovers-only tidy reads the app the way the collector does
+
+    /// A leftovers-only group for an app Bin Man can't move, with these leftovers ticked by hand.
+    func tidy(_ relative: String, ticking names: [String]) throws -> (plan: UninstallPlan, kerb: KerbStore) {
+        let plan = try mac.plan(relative)
+        chmod(plan.app.path, 0o555)
+        var kerb = KerbStore(directory: nil)
+        let out = kerb.putOutLeftovers(app: plan.app, leftovers: plan.items.filter { names.contains($0.name) }, owners: plan.owners,
+                                       apps: mac.appPolicy(), policy: mac.policy)
+        #expect(out.outcome == .added)
+        #expect(kerb.count == names.count)
+        return (plan, kerb)
+    }
+
+    @Test func aLeftoversOnlyTidyOnlyTrustsTheApprovedApp() throws {
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        try mac.libraryDir("Containers/com.figma.Desktop")
+        var (plan, kerb) = try tidy("Figma.app", ticking: ["com.figma.Desktop"])
+        // Replaced in place by something else calling itself the same.
+        chmod(plan.app.path, 0o755)
+        try FileManager.default.removeItem(atPath: plan.app.path)
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        chmod(plan.app.path, 0o555)
+        defer { chmod(plan.app.path, 0o755) }
+        var history = HaulHistory(directory: nil)
+        let summary = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        #expect(summary.collected.isEmpty && summary.failed.count == 1)
+        #expect(mac.home.exists("Library/Containers/com.figma.Desktop"))
+    }
+
+    @Test func aLeftoversOnlyTidyNeverReadsAnAppOutsideTheApplicationsFolders() throws {
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        try mac.libraryDir("Containers/com.figma.Desktop")
+        try mac.libraryDir("Group Containers/group.com.victim")
+        let (plan, kerb) = try tidy("Figma.app", ticking: ["com.figma.Desktop"])
+        defer { chmod(plan.app.path, 0o755) }
+        // The record says the app is somewhere else, where a lookalike that claims another app's
+        // group, and whose signature checks out, waits.
+        let elsewhere = try TempDir()
+        try elsewhere.file("Lookalike.app/Contents/MacOS/Main")
+        try FileManager.default.copyItem(at: plan.app.url.appendingPathComponent("Contents/Info.plist"),
+                                         to: elsewhere.path("Lookalike.app/Contents/Info.plist"))
+        mac.signing.byName["Lookalike.app"] = AppSigning(teamID: "ZZZZZ99999", appGroups: ["group.com.victim"], verified: true, appStore: true)
+        let item = try #require(kerb.items.first)
+        let template = try #require(item.uninstall)
+        func forged(_ path: String) -> KerbItem {
+            KerbItem(path: path, bytes: item.bytes, binID: item.binID, sourceID: item.sourceID, added: item.added,
+                     origin: .uninstall(UninstallTag(group: template.group, app: template.app, bundleID: template.bundleID, role: .leftover,
+                                                     owners: template.owners + ["group.com.victim"], kind: template.kind, leftoversOnly: true,
+                                                     appPath: elsewhere.path("Lookalike.app").path)))
+        }
+        let trip = lorry().run([forged(mac.home.path("Library/Group Containers/group.com.victim").path)], trigger: .manual)
+        #expect(trip.collected.isEmpty && trip.failed.count == 1, "\(trip.failed.map(\.reason))")
+        #expect(mac.home.exists("Library/Group Containers/group.com.victim"))
+    }
+
+    @Test func anUnvouchedForGroupIsNeverAContainerOwner() throws {
+        try mac.app("Crafty.app", id: "com.crafty.app", name: "Crafty")
+        mac.signing.byName["Crafty.app"] = AppSigning(teamID: "ZZZZZ99999", appGroups: ["group.com.victim.data", "ZZZZZ99999.stuff"])
+        try mac.libraryDir("Group Containers/group.com.victim.data")
+        try mac.libraryDir("Group Containers/ZZZZZ99999.stuff")
+        let owners = UninstallPlanner.containerOwners(of: try mac.appPolicy().check(mac.apps.path("Crafty.app")).get())
+        #expect(!owners.contains("group.com.victim.data") && !owners.contains("zzzzz99999.stuff"), "\(owners)")
+        // Ticked by hand on a leftovers-only tidy: still not taken.
+        let (plan, kerb) = try tidy("Crafty.app", ticking: ["group.com.victim.data", "ZZZZZ99999.stuff"])
+        defer { chmod(plan.app.path, 0o755) }
+        var k = kerb
+        var history = HaulHistory(directory: nil)
+        let summary = lorry().collect(kerb: &k, history: &history, trigger: .manual)
+        #expect(summary.collected.isEmpty && summary.failed.count == 2)
+        #expect(mac.home.exists("Library/Group Containers/group.com.victim.data"))
+        // Vouched for, its own team's group (possible, so ticked by hand) can go.
+        mac.signing.byName["Crafty.app"]?.verified = true
+        let vouched = UninstallPlanner.containerOwners(of: try mac.appPolicy().inspect(mac.apps.path("Crafty.app")).get().info)
+        #expect(vouched.contains("zzzzz99999.stuff") && !vouched.contains("group.com.victim.data"))
+    }
+
+    // MARK: Apple's, behind a team
+
+    @Test func applesTeamPrefixedGroupsAreApples() throws {
+        for name in ["243LU875E5.groups.com.apple.podcasts", "ABCDE12345.group.com.apple.notes", "groups.com.apple.x", "ABCDE12345.com.apple.y"] {
+            #expect(AppLeftovers.isApple(name), "\(name)")
+        }
+        for name in ["ABCDE12345.com.vendor.app", "groups.com.vendor", "243LU875E5.groups.com.applesauce"] {
+            #expect(!AppLeftovers.isApple(name), "\(name)")
+        }
+        try mac.libraryDir("Group Containers/243LU875E5.groups.com.apple.podcasts")
+        #expect(!LeftoverPolicy.mayBin(mac.home.path("Library/Group Containers/243LU875E5.groups.com.apple.podcasts"),
+                                       owners: ["243lu875e5.groups.com.apple.podcasts"], policy: mac.policy).isAllowed)
+        try mac.app("Pods.app", id: "com.pods.app")
+        mac.signing.byName["Pods.app"] = AppSigning(teamID: "243LU875E5", appGroups: ["243LU875E5.groups.com.apple.podcasts"], verified: true)
+        let plan = try mac.plan("Pods.app")
+        #expect(plan.items.isEmpty && plan.leftAlone.isEmpty, "\(plan.names())")
+        #expect(!plan.owners.contains("243lu875e5.groups.com.apple.podcasts"))
+    }
+
+    // MARK: Another copy, and where
+
+    @Test func anotherCopySaysWhereItIs() throws {
+        try mac.app("Figma.app", id: "com.figma.Desktop", name: "Figma")
+        try mac.home.file("Downloads/Figma.app/Contents/MacOS/Figma")
+        try mac.libraryDir("Caches/com.figma.Desktop")
+        let world = InstalledWorld(appFolders: [], facts: UninstallClaimsElsewhereTests.Elsewhere(
+            paths: ["com.figma.desktop": [mac.home.path("Downloads/Figma.app").path]]))
+        let info = try mac.appPolicy().check(mac.apps.path("Figma.app")).get()
+        let plan = UninstallPlanner(policy: mac.policy, appFolders: [mac.root], signing: mac.signing, world: world).plan(for: info)
+        let why = try #require(plan.leftAlone.first?.why)
+        #expect(why.contains("another copy") && why.contains("~/Downloads/Figma.app"), "\(why)")
     }
 }

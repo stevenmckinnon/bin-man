@@ -16,12 +16,17 @@ public struct AppSigning: Sendable, Equatable {
     /// Store's own signing). Only then are the team and the groups more than the app's own say-so:
     /// anyone can write any team or group into a signature that nothing vouches for.
     public var verified: Bool
+    /// The App Store signed it (its certificate carries Apple's App Store marker, under Apple's
+    /// chain). Only then are its bundle id and its `group.` names bound to its team: a Developer
+    /// ID vouches for the team alone, and a notarised app may call itself, and its groups, anything.
+    public var appStore: Bool
 
-    public init(teamID: String? = nil, isApple: Bool = false, appGroups: [String] = [], verified: Bool = false) {
+    public init(teamID: String? = nil, isApple: Bool = false, appGroups: [String] = [], verified: Bool = false, appStore: Bool = false) {
         self.teamID = teamID
         self.isApple = isApple
         self.appGroups = appGroups
         self.verified = verified
+        self.appStore = appStore
     }
 }
 
@@ -60,6 +65,8 @@ public struct SystemSigningReader: SigningReader {
         // ID), or the App Store signed it (Apple re-signs what it reviewed, entitlements and all).
         if let team = out.teamID, AppLeftovers.isTeamID(team) {
             out.verified = satisfies("anchor apple generic and (certificate leaf[subject.OU] = \"\(team)\" or certificate leaf[field.1.2.840.113635.100.6.1.9])")
+            // The App Store's marker alone (a Developer ID certificate never carries it).
+            out.appStore = out.verified && satisfies("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9]")
         }
         return out
     }

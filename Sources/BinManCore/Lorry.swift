@@ -68,10 +68,11 @@ public struct Lorry: Sendable {
     /// then, only if the app went, its leftovers (`Collector.trashLeftover`). An app that's open
     /// again or has changed stays on the kerb with the reason, and so does everything of its
     /// group, so nobody is left with an installed app whose settings were binned. A whole container
-    /// or group container goes only when the app itself (as it was checked just before it went, or
-    /// as it is, for a leftovers-only tidy) says it's its own, and no other installed app uses the
-    /// group; the owners recorded on the kerb only narrow that. Can't tell: it stays.
-    public func run(_ items: [KerbItem], trigger: Haul.Trigger, now: Date = Date()) -> Trip {
+    /// or group container goes only when the app itself says it's its own (as it was checked just
+    /// before it went; as it is in the Trash, when it went on an earlier trip in `earlier`; or as
+    /// it is, for a leftovers-only tidy), and no other installed app uses the group; the owners
+    /// recorded on the kerb only narrow that. Can't tell: it stays, and says what to do.
+    public func run(_ items: [KerbItem], trigger: Haul.Trigger, now: Date = Date(), earlier: [Haul] = []) -> Trip {
         var targets: [Collector.Target] = []
         var failed: [Failure] = []
         var collected: [KerbItem] = []
@@ -79,20 +80,19 @@ public struct Lorry: Sendable {
         let uninstalls = items.filter { $0.uninstall != nil }
         var appGone: [String: Bool] = [:]
         // Whose containers a group may take, worked out from the app itself: as it was checked
-        // right before it went, or, for a leftovers-only tidy, as it is now. What the kerb recorded
-        // only narrows this: a record on disk is not authority.
-        var appOwners: [String: Set<String>] = [:]
+        // right before it went; as it is in the Trash, if it went on an earlier trip; or, for a
+        // leftovers-only tidy, as it is now. What the kerb recorded only narrows this: a record on
+        // disk is not authority.
+        var appInfo: [String: AppBundleInfo] = [:]
         var underivable = Set<String>()
-        func ownersNow(_ tag: UninstallTag) -> Set<String>? {
-            if let found = appOwners[tag.group] { return found }
-            guard !underivable.contains(tag.group), tag.isLeftoversOnly, let appPath = tag.appPath, let signing = collector.apps?.signing,
-                  case .success(let info) = AppBundleReader.read(appPath, signing: signing), info.bundleID == tag.bundleID else {
+        func appNow(_ tag: UninstallTag) -> AppBundleInfo? {
+            if let found = appInfo[tag.group] { return found }
+            guard !underivable.contains(tag.group), let found = tag.isLeftoversOnly ? installedApp(tag) : trashedApp(tag, earlier: earlier) else {
                 underivable.insert(tag.group)
                 return nil
             }
-            let owners = UninstallPlanner.containerOwners(of: info)
-            appOwners[tag.group] = owners
-            return owners
+            appInfo[tag.group] = found
+            return found
         }
         // What the apps still installed claim (their ids, their parts' ids, and, only if a group
         // container is going, their groups), looked up once and only when a container is going.
@@ -121,13 +121,13 @@ public struct Lorry: Sendable {
             switch report.outcome {
             case .trashed(let to):
                 appGone[tag.group] = true
-                if let info = report.app { appOwners[tag.group] = UninstallPlanner.containerOwners(of: info) }
+                if let info = report.app { appInfo[tag.group] = info }
                 collected.append(item)
                 haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
                                            uninstall: Haul.Uninstall(tag)))
             case .deleted:
                 appGone[tag.group] = true
-                if let info = report.app { appOwners[tag.group] = UninstallPlanner.containerOwners(of: info) }
+                if let info = report.app { appInfo[tag.group] = info }
                 collected.append(item)
             case .refused(let why), .failed(let why):
                 appGone[tag.group] = false
@@ -155,12 +155,14 @@ public struct Lorry: Sendable {
             }
             var owners: [String] = []
             if LeftoverPolicy.isContainer(item.url, policy: collector.policy) {
-                guard let derived = ownersNow(tag) else {
-                    failed.append(Failure(item: item, problem: CollectProblem(code: .refused,
-                                                                              message: "Bin Man can't check whose this is any more, so it stays.")))
+                guard let app = appNow(tag) else {
+                    let message = tag.isLeftoversOnly
+                        ? "\(tag.app) isn't the app this went out with, so Bin Man can't check this is its own. Take it back in."
+                        : "\(tag.app) isn't in the Trash as it went, so Bin Man can't check this is its own. Take it back in."
+                    failed.append(Failure(item: item, problem: CollectProblem(code: .refused, message: message)))
                     continue
                 }
-                owners = tag.owners.map { $0.lowercased() }.filter { derived.contains($0) }
+                owners = tag.owners.map { $0.lowercased() }.filter { UninstallPlanner.isContainerOwner($0, of: app) }
                 // An id or group another installed app claims too isn't this one's to take, whatever
                 // was recorded.
                 let group = item.url.deletingLastPathComponent().lastPathComponent.lowercased() == "group containers"
@@ -207,6 +209,35 @@ public struct Lorry: Sendable {
         return Trip(haul: haul, collected: collected, failed: failed)
     }
 
+    /// A leftovers-only tidy's app, read again the way the collector reads apps (`AppBundlePolicy.inspect`:
+    /// in an Applications folder, not Apple's, not kept), and only if it's still the one approved.
+    private func installedApp(_ tag: UninstallTag) -> AppBundleInfo? {
+        guard let apps = collector.apps, let appPath = tag.appPath,
+              case .success(let found) = apps.inspect(URL(fileURLWithPath: appPath)), found.info.bundleID == tag.bundleID else { return nil }
+        if let approved = tag.approved, !Self.same(found.info, as: approved) { return nil }
+        return found.info
+    }
+
+    /// An uninstalled app that went on an earlier trip, read where that haul put it in the Trash:
+    /// only while it's still there, not through a link, and still exactly the one approved (same
+    /// id, same folder: the Trash moves it, it doesn't copy it).
+    private func trashedApp(_ tag: UninstallTag, earlier: [Haul]) -> AppBundleInfo? {
+        guard let approved = tag.approved, let signing = collector.apps?.signing else { return nil }
+        let records = earlier.flatMap(\.items).filter { $0.uninstall?.group == tag.group && $0.uninstall?.role == .app && !$0.restored }
+        for record in records {
+            guard let trashPath = record.trashPath, PutBack.isInTrash(trashPath),
+                  let real = PathPolicy.realPath(trashPath), PathPolicy.samePath(real, trashPath),
+                  case .success(let info) = AppBundleReader.read(trashPath, signing: signing), Self.same(info, as: approved),
+                  !AppLeftovers.isAppleID(info.bundleID), !info.signing.isApple else { continue }
+            return info
+        }
+        return nil
+    }
+
+    private static func same(_ info: AppBundleInfo, as approved: ApprovedApp) -> Bool {
+        info.bundleID == approved.bundleID && info.device == approved.device && info.inode == approved.inode
+    }
+
     /// Takes what was collected off the kerb and records the haul. Failed items stay out.
     public static func apply(_ trip: Trip, kerb: inout KerbStore, history: inout HaulHistory) {
         kerb.remove(paths: trip.collected.map(\.path))
@@ -219,7 +250,7 @@ public struct Lorry: Sendable {
     public func collect(kerb: inout KerbStore, history: inout HaulHistory, trigger: Haul.Trigger,
                         now: Date = Date()) -> Summary {
         let dropped = kerb.validate(bins: bins, policy: collector.policy, apps: collector.apps)
-        let trip = run(kerb.items, trigger: trigger, now: now)
+        let trip = run(kerb.items, trigger: trigger, now: now, earlier: history.hauls)
         Self.apply(trip, kerb: &kerb, history: &history)
         return Summary(trip: trip, dropped: dropped)
     }

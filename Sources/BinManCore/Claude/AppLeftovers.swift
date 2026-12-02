@@ -208,9 +208,10 @@ public struct AppLeftovers {
         let lower = owner.lowercased()
         if lower.hasPrefix("com.apple") || lower.hasPrefix("apple") || lower.hasPrefix("group.com.apple")
             || lower.hasPrefix("systemgroup.") || lower.hasPrefix(".globalpreferences") || lower == "loginwindow" { return true }
-        // However it's spelled (`com..apple`, `COM.Apple.`), and behind a team prefix
-        // (`ABCDE12345.com.apple.foo`, a group container's name).
-        if isAppleID(owner) { return true }
+        // However it's spelled (`com..apple`, `COM.Apple.`), and behind a team and a `group` or
+        // `groups` part (`ABCDE12345.com.apple.foo`, `243LU875E5.groups.com.apple.podcasts`), the
+        // team in either case (owners are recorded lowercased). Erring this way only leaves more alone.
+        if isAppleID(owner) || isAppleID(plainID(owner.uppercased())) { return true }
         let plain = withoutTeam(owner)
         return plain != owner && isApple(plain)
     }
@@ -222,10 +223,11 @@ public struct AppLeftovers {
         return parts.dropFirst().joined(separator: ".")
     }
 
-    /// The id a ~/Library name stands for, for asking whose it is: no team, no `group.`, lowercased.
+    /// The id a ~/Library name stands for, for asking whose it is: no team, no `group.` or
+    /// `groups.`, lowercased.
     static func plainID(_ owner: String) -> String {
         var parts = idParts(withoutTeam(owner))
-        if parts.count >= 3, parts[0] == "group" { parts.removeFirst() }
+        if parts.count >= 3, parts[0] == "group" || parts[0] == "groups" { parts.removeFirst() }
         return parts.joined(separator: ".")
     }
 
