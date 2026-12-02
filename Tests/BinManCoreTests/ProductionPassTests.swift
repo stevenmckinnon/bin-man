@@ -42,32 +42,29 @@ import Testing
     }
 
     /// Whoever starts Bin Man chooses its environment, and Foundation's home follows
-    /// `CFFIXED_USER_HOME`. Bin Man's must not: it comes from the account database. Run in a fresh
-    /// process, because the home is worked out once per process and the variable is set before that.
-    @Test func theEnvironmentCantMoveTheHomeFolder() async {
-        await #expect(processExitsWith: .success) {
-            // A pretend home with a `claude` in it, where head office would look first.
-            let fake = NSTemporaryDirectory() + "binman-not-the-home-\(getpid())"
-            let bin = fake + "/.local/bin"
-            guard (try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)) != nil,
-                  FileManager.default.createFile(atPath: bin + "/claude", contents: Data("#!/bin/sh\n".utf8),
-                                                 attributes: [.posixPermissions: 0o755]) else { exit(1) }
-            defer { try? FileManager.default.removeItem(atPath: fake) }
-            setenv("CFFIXED_USER_HOME", fake, 1)
-            setenv("HOME", fake, 1)
-            // The override is live in this process (otherwise this test would prove nothing).
-            guard FileManager.default.homeDirectoryForCurrentUser.path == fake else { exit(2) }
-            guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { exit(3) }
-            let account = String(cString: dir)
-            guard account != fake, AppPaths.accountHomePath() == account else { exit(4) }
-            guard AppPaths.realHome.path == account else { exit(5) }
-            guard AppPaths.home.path == (PathPolicy.realPath(account) ?? account) else { exit(6) }
-            let data = account + "/Library/Application Support/BinMan"
-            guard AppPaths.realDataDirectory.path == data, SupportFiles.defaultDirectory.path == data else { exit(7) }
-            // The `claude` head office starts gets the real home too, and is looked for there.
-            guard ClaudeCLI(executable: URL(fileURLWithPath: "/x")).environment(base: ["HOME": fake])["HOME"] == account else { exit(8) }
-            guard ClaudeCLI.look(environment: [:], trust: .any).found?.executable.path.hasPrefix(fake) != true else { exit(9) }
-        }
+    /// `CFFIXED_USER_HOME`. Bin Man's must not: it comes from the account database. The home is
+    /// worked out once per process, so this runs again in a fresh one that starts with the variables
+    /// already set (as a launcher would set them), and does its checks there.
+    ///
+    /// Not an exit test (`#expect(processExitsWith:)`): under `--sanitize=thread` its child is the
+    /// uninstrumented test helper, which loads the instrumented bundle with `dlopen` and aborts in the
+    /// sanitizer's start-up check before the body runs. A child started here gets the runtime inserted.
+    @Test func theEnvironmentCantMoveTheHomeFolder() throws {
+        let env = ProcessInfo.processInfo.environment
+        if let fake = env[HomeProbe.variable] { return HomeProbe.check(fake: fake) }
+
+        // A pretend home with a `claude` in it, where head office would look first.
+        let dir = try TempDir()
+        let fake = dir.url.path
+        try dir.dir(".local/bin")
+        #expect(FileManager.default.createFile(atPath: fake + "/.local/bin/claude", contents: Data("#!/bin/sh\n".utf8),
+                                               attributes: [.posixPermissions: 0o755]))
+        let run = try HomeProbe.rerun(test: "theEnvironmentCantMoveTheHomeFolder", environment: [
+            "CFFIXED_USER_HOME": fake, "HOME": fake, HomeProbe.variable: fake,
+        ])
+        #expect(run.status == 0, "\(run.output)")
+        // It really ran the checks (a filter that matched nothing would also exit 0).
+        #expect(run.output.contains(HomeProbe.ran), "\(run.output)")
     }
 
     @Test func aTildeInAnIsolationFlagIsTheRealHome() {
@@ -371,5 +368,73 @@ import Testing
             #expect(ToolServerCommandLine.check(args, isolationAllowed: false) == .refused, "\(args)")
         }
         #expect(ToolServerCommandLine.arguments(dataDirectory: nil, home: "/Users/x/h") == ["--mcp"])
+    }
+}
+
+/// Runs one test again in a fresh copy of this test process, and the checks it makes there.
+enum HomeProbe {
+    static let variable = "BINMAN_TEST_FAKE_HOME"
+    static let ran = "binman-home-probe-ran"
+
+    /// In the fresh process: the variables were set before anything looked at the home.
+    static func check(fake: String) {
+        // The override is live in this process (otherwise this test would prove nothing).
+        // (Foundation drops the /private from /private/var, so compare where they really are.)
+        func real(_ path: String) -> String { PathPolicy.realPath(path) ?? path }
+        #expect(real(FileManager.default.homeDirectoryForCurrentUser.path) == real(fake))
+        #expect(real(NSHomeDirectory()) == real(fake))
+        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { Issue.record("no account entry"); return }
+        let account = String(cString: dir)
+        #expect(real(account) != real(fake))
+        #expect(AppPaths.accountHomePath() == account)
+        #expect(AppPaths.realHome.path == account)
+        #expect(AppPaths.home.path == (PathPolicy.realPath(account) ?? account))
+        let data = account + "/Library/Application Support/BinMan"
+        #expect(AppPaths.realDataDirectory.path == data)
+        #expect(SupportFiles.defaultDirectory.path == data)
+        // The `claude` head office starts gets the real home too, and is looked for there.
+        #expect(ClaudeCLI(executable: URL(fileURLWithPath: "/x")).environment(base: ["HOME": fake])["HOME"] == account)
+        let found = ClaudeCLI.look(environment: [:], trust: .any).found.map { real($0.executable.path) }
+        #expect(found?.hasPrefix(real(fake) + "/") != true, "\(found ?? "none")")
+        print(ran)
+    }
+
+    /// Starts the test runner again on just `test`, with `environment` added to this process's own.
+    static func rerun(test: String, environment extra: [String: String]) throws -> (status: Int32, output: String) {
+        let args = ProcessInfo.processInfo.arguments
+        guard let flag = args.firstIndex(of: "--test-bundle-path"), flag + 1 < args.count else {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "not run by swift test: \(args)"])
+        }
+        let bundle = args[flag + 1]
+        var environment = ProcessInfo.processInfo.environment.merging(extra) { $1 }
+        // A sanitizer's runtime takes itself out of DYLD_INSERT_LIBRARIES once loaded, and the runner
+        // only dlopens the bundle; without it inserted again the child dies at start-up.
+        if let runtime = sanitizerRuntime() {
+            environment["DYLD_INSERT_LIBRARIES"] = [runtime, environment["DYLD_INSERT_LIBRARIES"]]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: args[0])
+        p.arguments = ["--test-bundle-path", bundle, bundle, "--testing-library", "swift-testing", "--filter", test]
+        p.environment = environment
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return (p.terminationStatus, output)
+    }
+
+    /// The loaded clang sanitizer runtime (thread, address, ...), if this process has one.
+    static func sanitizerRuntime() -> String? {
+        for i in 0..<_dyld_image_count() {
+            guard let name = _dyld_get_image_name(i) else { continue }
+            let path = String(cString: name)
+            let file = (path as NSString).lastPathComponent
+            if file.hasPrefix("libclang_rt."), file.hasSuffix("_osx_dynamic.dylib") { return path }
+        }
+        return nil
     }
 }
