@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.16.1
+## 0.16.1 (2026-12-03)
 
 - Fixed: a chat turn stopped by the turn limit or the spending guard was shown as a lost signal. He now says it ran past his limit.
 - Fixed: head office's `largest_items` said its pieces added up to the total while leaving out the files too small to list one by one. Their total is now in the result.

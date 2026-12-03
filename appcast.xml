@@ -3,6 +3,23 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.16.1</title>
+            <pubDate>Thu, 03 Dec 2026 23:16:06 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.16.1</link>
+            <sparkle:version>0.16.1</sparkle:version>
+            <sparkle:shortVersionString>0.16.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Head office gets its facts straighter.
+
+- **If I stop part-way, I say so.** A question that runs into my turn or spending limit used to look like a lost signal. Now I tell you it ran past my limit.
+- **The small stuff gets counted.** When Claude asks what's biggest and a folder is stuffed with more files than I list one by one, I now hand over their total as well.
+- **"Couldn't tell" isn't "recently used".** Looking for old projects, I used to lump the ones I couldn't check in with the ones you'd worked on lately. I report them separately now, and I still leave them alone.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.16.1/Bin-Man-0.16.1.dmg" length="10958615" type="application/octet-stream" sparkle:edSignature="VP0viDMoyUNO4zhvZQJ6NKZwaOy6/t2kNsAulXVz2bz3jgAewlPzf1827y6qqKVCiBF5lp1fkTWqBXttGZ54DQ=="/>
+        </item>
+        <item>
             <title>0.16.0</title>
             <pubDate>Thu, 03 Dec 2026 17:42:50 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.16.0</link>
