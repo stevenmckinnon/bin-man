@@ -88,7 +88,8 @@ public struct MCPTools: Sendable {
             description: """
             Finds the biggest things under a folder. The folder is split into non-overlapping pieces no \
             deeper than `depth` levels (folders at that depth measured whole, plus files and app bundles \
-            above it), so the sizes add up to the total. Use it to find where the space went before \
+            above it). Things too small to list one by one are summed in `smaller_items_size`. \
+            Use it to find where the space went before \
             drilling in with list_folder.
             """,
             inputSchema: [
@@ -448,8 +449,11 @@ public struct MCPTools: Sendable {
         let survey = DiskSurvey(policy: policy, root: URL(fileURLWithPath: path), options: options)
         let walk = survey.runToEnd(cancel: deadline.flag)
         var pieces: [SurveyRow] = []
+        var smallerBytes: Int64 = 0
         func split(_ names: [String]) {
-            for row in survey.folder(names, limit: .max)?.rows ?? [] where row.isItem && row.bytes > 0 {
+            for row in survey.folder(names, limit: .max)?.rows ?? [] where row.bytes > 0 {
+                if row.kind == .smaller { smallerBytes += row.bytes }
+                guard row.isItem else { continue }
                 if row.canDrillIn, names.count + 1 < depth { split(names + [row.name]) } else { pieces.append(row) }
             }
         }
@@ -477,6 +481,10 @@ public struct MCPTools: Sendable {
             "truncated": .bool(shown.count < sorted.count), "complete": .bool(isComplete),
             "items": .array(items),
         ]
+        if smallerBytes > 0 {
+            out["smaller_items_size"] = .string(ToolFormat.size(smallerBytes))
+            out["smaller_items_bytes"] = .int(smallerBytes)
+        }
         if walk.privatePlaces > 0 { out["off_limits_skipped"] = .int(Int64(walk.privatePlaces)) }
         out.merge(format.excludes(privatePlaces: walk.privatePlaces, notLooked: walk.notLookedTotal)) { a, _ in a }
         if !isComplete { out["note"] = "Ran out of time part-way: sizes are a floor and some things may be missing. Narrow the path for a full answer." }
@@ -551,12 +559,16 @@ public struct MCPTools: Sendable {
             "root": .string(format.display(root)), "stale_days": .int(Int64(staleDays)),
             "found": .int(Int64(rows.count)), "shown": .int(Int64(shown.count)), "truncated": .bool(shown.count < rows.count),
             "total_size": .string(ToolFormat.size(total)), "total_bytes": .int(total),
-            "skipped_recently_active": .int(Int64(search.active + search.tooBig)),
+            "skipped_recently_active": .int(Int64(search.active)),
             "complete": .bool(search.complete && !deadline.expired && timedOut == 0),
             "items": .array(shown.map { .object($0.fields) }),
             "headline": .string("Went looking for builder's rubble in \(format.display(root)) · \(rows.count) pile\(rows.count == 1 ? "" : "s"), \(ToolFormat.spoken(total, zero: "nothing"))"),
         ]
         if search.kept > 0 { out["kept_skipped"] = .int(Int64(search.kept)) }
+        if search.tooBig > 0 {
+            out["skipped_could_not_judge"] = .int(Int64(search.tooBig))
+            out["note_could_not_judge"] = "Some projects couldn't be checked for recent work (too big, out of time or kept in the cloud), so they were left out."
+        }
         if !search.complete {
             out["note"] = "Ran out of time before looking everywhere. Try a narrower root (e.g. ~/Developer) for a full answer."
         } else if timedOut > 0 {

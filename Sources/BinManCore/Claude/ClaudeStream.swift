@@ -240,9 +240,9 @@ public struct ClaudeStreamParser: Sendable {
         }
         switch subtype {
         case "error_max_turns":
-            return .cliError("Head office went round in circles and hit the turn limit. Try a narrower question.")
+            return .capped("Head office went round in circles and hit the turn limit. Try a narrower question.")
         case "error_max_budget_usd":
-            return .cliError("That turn hit the spending guard. Try a narrower question.")
+            return .capped("That turn hit the spending guard. Try a narrower question.")
         default:
             return .cliError(message.isEmpty ? "Head office stopped without saying why." : message)
         }
