@@ -58,6 +58,17 @@ enum Launcher {
         // The developer's modes below aren't compiled into a released copy at all: refusing their
         // flags is one guard, not having the code is another.
         #if !BINMAN_RELEASED
+        // `open "build/Bin Man Dev.app" --args --tcc-probe /abs/report.txt`: whether a child started
+        // on its own, as head office's `claude` is, is kept from this copy's Full Disk Access (see
+        // `TCCProbe`). Writes its report to the file and leaves without a window. Only meaningful
+        // when started through LaunchServices, so it's responsible for itself.
+        if let i = args.firstIndex(of: "--tcc-probe") {
+            guard i + 1 < args.count else {
+                FileHandle.standardError.write(Data("BinMan: --tcc-probe needs a file for its report\n".utf8))
+                exit(64)
+            }
+            exit(TCCProbe.main(output: args[i + 1]))
+        }
         // `BinMan --chat-probe "prompt" ["follow-up" …]`: a developer check of the whole head-office
         // loop without a screen. Prints every event of each turn; `--cancel-after SECONDS` stops the
         // last turn part-way.

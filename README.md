@@ -56,7 +56,7 @@ If you've installed [Claude Code](https://claude.com/claude-code) and signed in 
 - **Notifications (optional):** for bin day.
 - **Open at login (optional):** so bin day still happens after a restart.
 
-Bin Man is not sandboxed: it needs to look across your home folder and to start your `claude` command. It runs with the hardened runtime and asks for no other entitlements.
+Bin Man is not sandboxed: it needs to look across your home folder and to start your `claude` command. It runs with the hardened runtime and asks for no other entitlements. Where macOS allows it (tested on macOS 27.2; Settings › Head office says whether it does on your Mac), head office's `claude` gets none of the permissions above: Bin Man starts it on its own, so macOS treats it as Claude Code, not as Bin Man, and Bin Man answers its questions itself. On macOS 27.2, from a build with Full Disk Access, a program started this way was kept out of a place only Full Disk Access reaches, while one started as Bin Man got in. Only where macOS turns this down, or can't confirm it took, is `claude` started the old way, with Bin Man's access.
 
 ## Privacy
 
@@ -116,6 +116,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--no-welcome` | Skip the first-run welcome this once, without remembering. |
 | `--debug-binday` (`--debug-binday-in S`, `--debug-now-offset S`, `--debug-binday-auto`, `--debug-close-window S`) | Try bin day without waiting; in memory only, and it never collects. |
 | `--chat-probe "msg" ["follow-up"…]` (`--store`, `--cancel-after S`, `--raw FILE`) | Real head-office turns from the command line, printing every event. Costs real usage. |
+| `--tcc-probe FILE` | Whether a program started the way head office's `claude` is gets this copy's Full Disk Access. Start it with `open "build/Bin Man Dev.app" --args --tcc-probe /absolute/report.txt` from a build that has Full Disk Access; it opens `~/Library/Safari` without listing or reading it, writes allowed or denied to `FILE`, and quits. |
 | `--stream-check` | A scripted fast turn through the chat store and an offscreen pane; checks coalescing and pinning. |
 | `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
 | `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…` | Read-only looks at this Mac: the old projects he'd list, or what an app's uninstall card would show (with the match evidence). They print and change nothing. |

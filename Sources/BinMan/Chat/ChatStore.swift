@@ -139,6 +139,9 @@ final class ChatStore {
     private(set) var turnedDownCLI: String?
     /// The last finished turn's usage, for a quiet footer or a debug line.
     private(set) var lastUsage: ChatUsage?
+    /// Whether the last `claude` head office started holds any of Bin Man's access (Settings says
+    /// so). Nil until one has been started since the app opened.
+    private(set) var isolation: HeadOfficeIsolation?
     /// The chat pane is showing. Remembered between launches.
     var paneOpen: Bool {
         didSet { if persist, paneOpen != oldValue { AppPaths.defaults.set(paneOpen, forKey: Self.paneKey) } }
@@ -511,7 +514,9 @@ final class ChatStore {
         // Anything else lands after the text before it.
         flushText(message)
         switch event {
-        case .started, .textDelta:
+        case .started:
+            isolation = transport?.isolation() ?? isolation
+        case .textDelta:
             break
         case .toolStarted(let id, let name, let input):
             message.blocks.append(.tool(ToolBlock(id: id, name: name, input: input, state: .running,
@@ -567,6 +572,7 @@ final class ChatStore {
     }
 
     private func finish(_ message: Message, failure: ChatFailure?) {
+        isolation = transport?.isolation() ?? isolation
         flushText(message)
         message.isStreaming = false
         message.finishedAt = Date()
@@ -649,6 +655,8 @@ struct HeadOfficeTransport {
     /// The head-office endpoint's socket folder, once it has one (the UI smoke run checks it's
     /// gone after quitting).
     var endpointFolder: () -> String? = { nil }
+    /// How the last `claude` was started (`ClaudeSession.isolation`). Nil for the scripted fake.
+    var isolation: () -> HeadOfficeIsolation? = { nil }
 
     /// The real CLI, with the app answering its tools itself. The endpoint is this transport's,
     /// for the app's whole life: made on the first turn (`HeadOfficeEndpoint`), stopped on quit.
@@ -669,6 +677,7 @@ struct HeadOfficeTransport {
                                        endpoint.stop()
                                    },
                                    stopAndWait: { session.cancelAndWait(timeout: 2) },
-                                   endpointFolder: { endpoint.folder })
+                                   endpointFolder: { endpoint.folder },
+                                   isolation: { session.isolation })
     }
 }

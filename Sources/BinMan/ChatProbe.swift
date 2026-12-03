@@ -83,6 +83,7 @@ enum ChatProbe {
                     status.set(error as? ChatFailure == .cancelled ? 3 : 1)
                     if !isLast { break }
                 }
+                say("[probe] claude ran \(session.isolation.map(\.description) ?? "(never started)")")
             }
             done.signal()
         }

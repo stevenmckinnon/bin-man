@@ -233,9 +233,8 @@ import Testing
         // No such folder.
         #expect(try attempt(folder.path + "/BinMan-\(pid)-none0000/s", checks: .inFolder(folder.path)) == .notAnEndpoint)
 
-        // A socket nobody listens on any more.
-        let gone = try ListeningSocket(in: folder.path, name: "BinMan-\(pid)-gone0000")
-        gone.stopListening()
+        // A socket nobody listens on.
+        let gone = try ListeningSocket(in: folder.path, name: "BinMan-\(pid)-gone0000", listens: false)
         #expect(try attempt(gone.socketPath, checks: .inFolder(folder.path)) == .couldNotConnect(HeadOfficeSocket.Errno(ECONNREFUSED)))
 
         #expect(real.accept(timeout: 0) == nil)
@@ -636,7 +635,10 @@ final class ListeningSocket {
     let socketPath: String
     private let listener = OSAllocatedUnfairLock<Int32>(initialState: -1)
 
-    init(in parent: String, name: String = "BinMan-\(getpid())-abcdEFGH", mode: mode_t = 0o700) throws {
+    /// `listens: false` binds the socket and never listens on it, so every connection is refused,
+    /// whatever else is going on in the process (a closed listener can live on a moment in a child
+    /// that another test is starting, with a copy of the descriptors).
+    init(in parent: String, name: String = "BinMan-\(getpid())-abcdEFGH", mode: mode_t = 0o700, listens: Bool = true) throws {
         folder = parent + "/" + name
         socketPath = folder + "/s"
         func failed(_ step: String) -> Error {
@@ -652,7 +654,7 @@ final class ListeningSocket {
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard bound == 0, listen(fd, 8) == 0 else {
+        guard bound == 0, !listens || listen(fd, 8) == 0 else {
             let error = failed("bind")
             close(fd)
             throw error

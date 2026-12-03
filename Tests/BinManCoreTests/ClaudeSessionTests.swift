@@ -19,7 +19,7 @@ import Testing
         script = try FakeClaude.install(in: dir)
     }
 
-    func session(mode: String, fixture: String? = nil) throws -> ClaudeSession {
+    func session(mode: String, fixture: String? = nil, responsibility: Responsibility = .live) throws -> ClaudeSession {
         var env = ["FAKE_DIR": dir.url.path, "FAKE_MODE": mode]
         if let fixture {
             env["FAKE_FIXTURE"] = try #require(Bundle.module.url(forResource: fixture, withExtension: "ndjson", subdirectory: "Fixtures")).path
@@ -28,6 +28,7 @@ import Testing
             systemPrompt: "test", relayCommand: "/nonexistent/BinMan", tools: turns, workingDirectory: dir.path("work"),
             cli: ClaudeCLI(executable: script), environment: env)
         config.trust = .any
+        config.responsibility = responsibility
         return ClaudeSession(configuration: config)
     }
 
@@ -76,8 +77,12 @@ import Testing
         #expect(try invocations()[2].contains("--session-id"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func cancelStopsTheWholeProcessTreePromptly() async throws {
-        let session = try session(mode: "hang")
+    /// Started on its own (where this macOS can) and the old way: either way the group goes.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func cancelStopsTheWholeProcessTreePromptly(onItsOwn: Bool) async throws {
+        let responsibility: Responsibility = onItsOwn ? .live : .unavailable
+        let session = try session(mode: "hang", responsibility: responsibility)
+        #expect(session.isolation == nil)
         let stream = session.send("Wait forever")
         var iterator = stream.makeAsyncIterator()
         let first = try await iterator.next()
@@ -88,6 +93,7 @@ import Testing
         }
         #expect(alive("pid") && alive("child"))
         #expect(session.isRunning)
+        #expect(session.isolation == HeadOfficeIsolation.expected(responsibility))
 
         let started = Date()
         session.cancel()
@@ -170,7 +176,7 @@ import Testing
         #expect(turns.begun.isEmpty && turns.live.isEmpty)
     }
 
-    /// Both ways of starting it: the kernel's refusal, and the older check before it's let go.
+    /// Every way of starting it: on its own, the kernel's refusal, and the older check before it's let go.
     @Test(.timeLimit(.minutes(1))) func claudeGetsTheDefaultSIGPIPEEvenThoughTheAppIgnoresIt() throws {
         // The app ignores SIGPIPE from its first line (`Launcher`); an ignored signal is inherited
         // across exec unless whoever starts the child resets it, and claude (and what it runs)
@@ -179,6 +185,11 @@ import Testing
         #expect(Self.ignores(SIGPIPE, getpid()) == true)
         let env = ["PATH": "/usr/bin:/bin"], place = dir.url.path
         var children = [try ChildProcess.spawnStopped(executable: "/bin/sleep", arguments: ["5"], environment: env, directory: place, trust: .any)]
+        if Responsibility.live.setDisclaim != nil {
+            children.append(try ChildProcess.spawnStopped(executable: "/bin/sleep", arguments: ["5"], environment: env, directory: place,
+                                                          trust: .any, disclaim: .live))
+            #expect(children.last?.isolation == .onItsOwn)
+        }
         if #available(macOS 14.4, *) {
             children.append(try ChildProcess.launch(executable: "/bin/sleep", arguments: ["5"], environment: env, directory: place, trust: .any))
         }
@@ -203,6 +214,14 @@ import Testing
         typealias Start = (String, [String], CLITrust) throws -> ChildProcess
         let env = ["PATH": "/usr/bin:/bin"], place = dir.url.path
         var ways: [Start] = [{ try ChildProcess.spawnStopped(executable: $0, arguments: $1, environment: env, directory: place, trust: $2) }]
+        // On its own: the same check, made while it's suspended, before it's let go.
+        if Responsibility.live.setDisclaim != nil {
+            ways.append { try ChildProcess.spawnStopped(executable: $0, arguments: $1, environment: env, directory: place, trust: $2,
+                                                        disclaim: .live) }
+        }
+        // And as `spawn` chooses, with a stand-in for the call, so it's covered on any macOS.
+        ways.append { try ChildProcess.spawn(executable: $0, arguments: $1, environment: env, directory: place, trust: $2,
+                                             responsibility: DisclaimTests.saysYes()) }
         if #available(macOS 14.4, *) {
             ways.append { try ChildProcess.launch(executable: $0, arguments: $1, environment: env, directory: place, trust: $2) }
         }
