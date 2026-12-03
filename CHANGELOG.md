@@ -2,6 +2,13 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.16.1
+
+- Fixed: a chat turn stopped by the turn limit or the spending guard was shown as a lost signal. He now says it ran past his limit.
+- Fixed: head office's `largest_items` said its pieces added up to the total while leaving out the files too small to list one by one. Their total is now in the result.
+- Fixed: `find_dev_leftovers` counted projects it couldn't judge as recently active. They're reported separately, and still left alone.
+- For developers: `ChatFailure.capped`; `smaller_items_size` and `smaller_items_bytes` from `largest_items`; `skipped_could_not_judge` from `find_dev_leftovers`; finished turns log every token class and the duration.
+
 ## 0.16.0 (2026-12-03)
 
 - Changed: the hat he's wearing stays on its peg, faded, with "On his head" under it. Before, the peg went empty and you couldn't see which hat it was without clicking.

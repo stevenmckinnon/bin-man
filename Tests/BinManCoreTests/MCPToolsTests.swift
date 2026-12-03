@@ -259,7 +259,35 @@ extension MCPTools.Outcome {
         #expect(out.item(path: "~/Documents") != nil)
     }
 
+    @Test func largestItemsSaysWhatWasTooSmallToList() throws {
+        // More files in one folder than the walk keeps by name.
+        for i in 0..<1_005 { try mac.file("Heap/f\(i)") }
+        let out = mac.call("largest_items", ["path": "~/Heap", "depth": 1, "limit": 100])
+        #expect(out.result["pieces"] == 1_000)
+        let smaller = try #require(out.result["smaller_items_bytes"]?.int)
+        #expect(smaller > 0)
+        // 1,000 equal files listed and 5 summed: together they're the total.
+        #expect(smaller * 201 == out.result["total_bytes"]?.int)
+        #expect(out.result["smaller_items_size"] != nil)
+
+        try mac.file("Few/a")
+        #expect(mac.call("largest_items", ["path": "~/Few"]).result["smaller_items_bytes"] == nil)
+    }
+
     // MARK: find_dev_leftovers
+
+    @Test func aProjectTooBigToJudgeIsNotCalledRecentlyActive() throws {
+        try mac.file("Code/huge/package.json", modified: old)
+        try mac.file("Code/huge/node_modules/lib/index.js", modified: old)
+        // More of its own files than are looked at before giving up on an answer.
+        for i in 0...ProjectFinder.Limits().maxProjectEntries { try mac.file("Code/huge/src/f\(i)", bytes: 0, modified: old) }
+
+        let out = mac.call("find_dev_leftovers", ["root": "~/Code", "stale_days": 90], budget: 60)
+        #expect(out.items.isEmpty)
+        #expect(out.result["skipped_recently_active"] == 0)
+        #expect(out.result["skipped_could_not_judge"] == 1)
+        #expect(out.result["note_could_not_judge"] != nil)
+    }
 
     @Test func devLeftoversNeedTheirMarkerAndAQuietProject() throws {
         // Stale project with its marker: found.

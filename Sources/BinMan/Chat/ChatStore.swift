@@ -540,7 +540,7 @@ final class ChatStore {
         case .finished(let usage):
             lastUsage = usage
             message.usage = usage
-            log.info("Turn finished: \(usage.turns) turns, \(usage.outputTokens) tokens out, $\(usage.costUSD, format: .fixed(precision: 4))")
+            log.notice("Turn finished: \(usage.turns) turns, tokens: \(usage.inputTokens) in, \(usage.cacheReadTokens) cache read, \(usage.cacheWriteTokens) cache write, \(usage.outputTokens) out, $\(usage.costUSD, format: .fixed(precision: 4)), \(usage.durationMs) ms")
         }
     }
 

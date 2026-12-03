@@ -1308,6 +1308,8 @@ public enum Voice {
             return say(["Hang on, I'm still on the radio to head office.", "One call at a time. I'm still on the radio."])
         case .toolsUnavailable:
             return "My end of the radio won't set up, so head office can't look at anything. Everything else works. Try again, and if it keeps happening, restart me."
+        case .capped:
+            return "That one ran past my limit, so I stopped part-way. Try a narrower question."
         case .cliError:
             return say(["Lost the signal to head office. Try again in a bit?",
                         "Head office went quiet on me. Give it another go?",

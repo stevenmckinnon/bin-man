@@ -219,10 +219,14 @@ import Testing
         #expect(Self.parse(viaStatus).outputs.last == .failure(.rateLimited(resetsAt: nil)))
     }
 
-    @Test func guardsAndOtherErrorsAreCLIErrors() {
+    @Test func guardsAreCappedAndOtherErrorsAreCLIErrors() {
         let maxTurns = Self.lines([["type": "result", "subtype": "error_max_turns", "is_error": true]])
-        guard case .failure(.cliError(let message)) = Self.parse(maxTurns).outputs.last else { Issue.record("no failure"); return }
+        guard case .failure(.capped(let message)) = Self.parse(maxTurns).outputs.last else { Issue.record("no failure"); return }
         #expect(message.contains("turn limit"))
+
+        let budget = Self.lines([["type": "result", "subtype": "error_max_budget_usd", "is_error": true]])
+        guard case .failure(.capped(let spent)) = Self.parse(budget).outputs.last else { Issue.record("no failure"); return }
+        #expect(spent.contains("spending guard"))
 
         let network = Self.lines([["type": "result", "subtype": "error_during_execution", "is_error": true,
                                    "errors": ["Connection error."]]])

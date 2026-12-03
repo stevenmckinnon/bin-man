@@ -29,7 +29,7 @@ import Testing
         #expect(Voice.toolRunning("find_dev_leftovers", input: [:]) == "Looking for builder's rubble in ~…")
         #expect(Voice.toolRunning("something_new", input: [:]) == "Using something new…")
         for failure: ChatFailure in [.notInstalled, .notTrusted("/x/claude"), .notSignedIn, .rateLimited(resetsAt: nil), .rateLimited(resetsAt: Date()),
-                                     .cancelled, .cliTooOld("x"), .busy, .cliError("boom"), .toolsUnavailable("x")] {
+                                     .cancelled, .cliTooOld("x"), .busy, .cliError("boom"), .capped("x"), .toolsUnavailable("x")] {
             #expect(!Voice.headOfficeFailure(failure).isEmpty)
             #expect(!failure.detail.isEmpty)
         }
