@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.16.0
+## 0.16.0 (2026-12-03)
 
 - Changed: the hat he's wearing stays on its peg, faded, with "On his head" under it. Before, the peg went empty and you couldn't see which hat it was without clicking.
 - Fixed: another program on your Mac could start Bin Man's tool server and borrow his access, Full Disk Access included if you've given it, to look around your files through head office's tools. In this version the tools are answered inside the running app, and only for the `claude` it started for that chat turn. What `claude` runs as Bin Man is now a go-between that holds no access of its own: started any other way, it gets nothing. This only covers this version's copy. A copy from before 0.16.0 still starts as a tool server for anyone who asks, and a program that keeps one, or downloads one, can use it to look around with the access you've given Bin Man: macOS ties that access to who signed the app, not to which version it is, and nothing in a newer version can change that. (`claude` itself no longer runs with the access you've given Bin Man where macOS allows it: see the next entry.)

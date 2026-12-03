@@ -3,6 +3,27 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.16.0</title>
+            <pubDate>Thu, 03 Dec 2026 17:42:50 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.16.0</link>
+            <sparkle:version>0.16.0</sparkle:version>
+            <sparkle:shortVersionString>0.16.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Head office got a new door, and a smaller one.
+
+- **I answer head office's questions myself now.** When you chat, Claude asks me to look at things: how big a folder is, what's in it. Until now a second copy of me did the looking, and another program on your Mac could start that copy and have it look around with whatever access you've given me. Now the looking happens here, in the app you opened, and only for the conversation you started. What Claude starts is a go-between that carries messages and can't look at anything.
+- **Claude stands on its own feet.** macOS used to count Claude Code as part of me, so it could go wherever you'd let me go, Full Disk Access included. Now I start it on its own, and macOS gives it none of my access. Settings › Head office says which way it went. If macOS won't do it the new way, I fall back to the old one and say so there. I've only been able to try this on macOS 27.
+- **If Claude can't get into a folder it needs,** that's why, and I'll say so. It only matters if you keep Claude Code's own folder somewhere protected, like Documents.
+- **What this doesn't fix.** Older copies of me still work the old way, and macOS gives an old copy the same access as a new one, because it goes by who made the app. A program that kept one, or fetched one, could still use it.
+- **If my end won't set up, I'll say so.** Head office goes without its tools for that question and everything else carries on.
+- **The hat I'm wearing stays on its peg,** faded, so you can see which is which without clicking.
+- **One less way to trip me up.** Something nested hundreds of levels deep in a message from head office could make me quit. I turn it down now.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.16.0/Bin-Man-0.16.0.dmg" length="10956567" type="application/octet-stream" sparkle:edSignature="B7jphHnzTrURhQqCFyEAzUGAPnHFZdtyhAasmn3Ej5d6irPeEHv6D0a7vlge1k5ivE2YifIKJAOyLpBZMIdxAA=="/>
+        </item>
+        <item>
             <title>0.15.0</title>
             <pubDate>Wed, 02 Dec 2026 18:34:27 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.15.0</link>
