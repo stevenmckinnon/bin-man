@@ -149,6 +149,7 @@ enum ChatProbe {
                 "    - \(item.path) [\(item.isAccepted ? "accepted" : "rejected: \(item.rejection ?? "")")] \(item.bytes.map { $0.bytesString } ?? "-") — \(item.reason)"
             }.joined(separator: "\n")
             return "proposal \"\(p.title)\" (\(p.confidence.rawValue)) \(p.accepted.count) accepted, \(p.rejected.count) rejected, \(p.acceptedBytes.bytesString)\n    summary: \(p.summary)\n\(items)"
+        case .choices(let c): return "choices \"\(c.question)\" " + c.choices.map { "[\($0)]" }.joined(separator: " ")
         case .finished(let u): return "finished turns=\(u.turns) in=\(u.inputTokens) out=\(u.outputTokens) cacheRead=\(u.cacheReadTokens) cost=$\(String(format: "%.4f", u.costUSD)) \(u.durationMs)ms"
         }
     }

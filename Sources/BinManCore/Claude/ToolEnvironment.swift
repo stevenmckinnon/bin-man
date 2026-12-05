@@ -5,7 +5,8 @@ import Foundation
 public struct ToolEnvironment: Sendable {
     /// The user's home. Everything the tools look at must be inside it (`PathPolicy`).
     public var home: URL
-    /// Where the app keeps `kerb.json`, `keep.json` and `last-scan.json`. Nil: no records.
+    /// Where the app keeps `kerb.json`, `keep.json`, `last-scan.json`, `scan-history.json`,
+    /// `decisions.json` and `history.json`. Nil: no records.
     public var supportDirectory: URL?
     /// Folders holding installed apps, for `find_app_leftovers`.
     public var appFolders: [URL]
@@ -81,6 +82,21 @@ public struct ToolEnvironment: Sendable {
     var lastScan: LastScanFile? {
         supportDirectory.flatMap { LastScanStore(url: $0.appendingPathComponent("last-scan.json")).load() }
     }
+
+    /// The looks round the app has kept, for `what_changed`. Empty when there's no record.
+    var scanHistory: ScanHistory {
+        supportDirectory.map { ScanHistoryStore(directory: $0, readOnly: true).history } ?? ScanHistory()
+    }
+
+    /// What the user has turned down, for marking rows `turned_down`. Read-only: memory, never a refusal.
+    var decisions: Decisions {
+        supportDirectory.map { DecisionsStore(directory: $0, readOnly: true, now: now()).decisions } ?? Decisions()
+    }
+
+    /// What was collected, for `what_changed` to tell a collection from a bin shrinking by itself.
+    var haulHistory: HaulHistory? {
+        supportDirectory.map { HaulHistory(directory: $0, readOnly: true) }
+    }
 }
 
 /// A "stop now" switch that flips itself when the time budget runs out.
@@ -148,6 +164,16 @@ struct ToolFormat {
         f.formatOptions = [.withInternetDateTime]
         return f
     }()
+
+    /// `turned_down` (ago words) when the user turned this path, or a folder it's in, down before, and
+    /// for "ask me again later" `ask_again_after`. Empty otherwise. Added beside `kept`, never instead
+    /// of anything: it's memory for head office, not a check.
+    func turnedDownFields(_ path: String, in decisions: Decisions, key: String = "turned_down") -> [String: JSONValue] {
+        guard let entry = decisions.standing(ofResolved: path, now: now) else { return [:] }
+        var out: [String: JSONValue] = [key: .string(ago(entry.at))]
+        if entry.what == .later, let until = entry.until { out["ask_again_after"] = .string(Self.iso.string(from: until)) }
+        return out
+    }
 
     func dateFields(_ date: Date?) -> [String: JSONValue] {
         guard let date else { return [:] }

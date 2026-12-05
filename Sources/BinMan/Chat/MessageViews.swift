@@ -80,9 +80,11 @@ struct BinManMessageView: View {
     }
 
     /// Consecutive tool calls become one cluster. A proposal's own tool row is left out once its
-    /// card is showing: the card says it better.
-    static func segments(_ blocks: [ChatStore.Block]) -> [Segment] {
-        let proposals = Set(blocks.compactMap { if case .proposal(let p) = $0 { p.id } else { nil } })
+    /// card is showing, and a question's while its buttons are: they say it better. Once the buttons
+    /// go, the question's row comes back as the record of what was asked.
+    static func segments(_ blocks: [ChatStore.Block], showingChoices: String? = nil) -> [Segment] {
+        var shownElsewhere = Set(blocks.compactMap { if case .proposal(let p) = $0 { p.id } else { nil } })
+        if let showingChoices { shownElsewhere.insert(showingChoices) }
         var out: [Segment] = []
         for block in blocks {
             switch block {
@@ -90,7 +92,7 @@ struct BinManMessageView: View {
             case .proposal(let p): out.append(.proposal(p))
             case .error(let e): out.append(.error(e))
             case .tool(let tool):
-                if tool.name == "propose_cleanup", tool.state == .done, proposals.contains(tool.id) { continue }
+                if tool.name == "propose_cleanup" || tool.name == "offer_choices", tool.state == .done, shownElsewhere.contains(tool.id) { continue }
                 if case .activity(var tools)? = out.last {
                     tools.append(tool)
                     out[out.count - 1] = .activity(tools)
@@ -103,7 +105,8 @@ struct BinManMessageView: View {
     }
 
     var body: some View {
-        let segments = Self.segments(message.blocks)
+        let offer = chat.choices.showing(under: message.id.uuidString)
+        let segments = Self.segments(message.blocks, showingChoices: offer?.id)
         VStack(alignment: .leading, spacing: ChatTheme.Space.m + 2) {
             header
             ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
@@ -118,6 +121,9 @@ struct BinManMessageView: View {
                 case .error(let e):
                     ErrorRow(error: e, canRetry: isLatestAnswer && chat.canRetry)
                 }
+            }
+            if let offer {
+                ChoiceRow(offer: offer, enabled: chat.choices.isEnabled(running: chat.isRunning)) { chat.choose($0) }
             }
             if message.isStreaming, showsWorking(segments) {
                 WorkingRow(line: Voice.chatWorking[Int(message.id.uuid.0) % Voice.chatWorking.count])

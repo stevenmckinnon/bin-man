@@ -49,15 +49,20 @@ public struct Haul: Codable, Sendable, Identifiable, Equatable {
         public var restored: Bool
         /// Absent unless it was part of an uninstall.
         public let uninstall: Uninstall?
+        /// True when it went out from one of head office's proposal cards, so putting it back can be
+        /// remembered as a no to that suggestion (`Decisions`). Absent otherwise. Only the fact, never
+        /// the card's title: those are the model's words.
+        public let fromProposal: Bool?
 
         public init(originalPath: String, bytes: Int64, trashPath: String?, binID: String, restored: Bool = false,
-                    uninstall: Uninstall? = nil) {
+                    uninstall: Uninstall? = nil, fromProposal: Bool? = nil) {
             self.originalPath = originalPath
             self.bytes = bytes
             self.trashPath = trashPath
             self.binID = binID
             self.restored = restored
             self.uninstall = uninstall
+            self.fromProposal = fromProposal
         }
 
         public var name: String { URL(fileURLWithPath: originalPath).lastPathComponent }
@@ -176,7 +181,8 @@ public struct HaulEvent: Codable, Sendable, Equatable {
 ///                           "trashPath": "/Users/me/.Trash/foo",     // absent when unknown
 ///                           "binID": "caches", "restored": false,
 ///                           "uninstall": { "group": "UUID", "app": "Figma",             // 0.13, only for
-///                                          "bundleID": "…", "role": "app" } }] }],  // an uninstall
+///                                          "bundleID": "…", "role": "app" },        // an uninstall
+///                           "fromProposal": true }] }],     // only when it went out from a proposal card
 ///   "events": [{ "kind": "skipEmptied", "date": "…", "bytes": 123 }] }   // optional; added in 0.2
 /// ```
 public struct HaulHistory: Sendable {
@@ -204,11 +210,12 @@ public struct HaulHistory: Sendable {
     public private(set) var importedLegacy = false
     public private(set) var loadProblem: String?
 
-    public init(directory: URL? = SupportFiles.defaultDirectory, cap: Int = HaulHistory.defaultCap) {
+    /// `readOnly` never moves an unreadable file aside: for head office's tools, which only look.
+    public init(directory: URL? = SupportFiles.defaultDirectory, cap: Int = HaulHistory.defaultCap, readOnly: Bool = false) {
         self.cap = max(1, cap)
         fileURL = directory?.appendingPathComponent(Self.fileName)
         guard let fileURL else { return }
-        switch VersionedJSON.read(File.self, from: fileURL, version: Self.version) {
+        switch VersionedJSON.read(File.self, from: fileURL, version: Self.version, setAside: !readOnly) {
         case .missing: break
         case .loaded(let file):
             hauls = file.hauls

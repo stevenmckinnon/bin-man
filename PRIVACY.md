@@ -37,19 +37,19 @@ All of it stays on your Mac, in your user account:
 
 | What | Where |
 | --- | --- |
-| The kerb (what you've put out), the keep list, the haul history, the last scan | `~/Library/Application Support/BinMan/` (`kerb.json`, `keep.json`, `history.json`, `last-scan.json`) |
+| The kerb (what you've put out), the keep list, what you turned down of head office's suggestions, the haul history, the last scan, earlier looks round | `~/Library/Application Support/BinMan/` (`kerb.json`, `keep.json`, `decisions.json`, `history.json`, `last-scan.json`, `scan-history.json`) |
 | Settings, and what he remembers about you (met yet, last visit, finds shown, trophies seen), and Sparkle's update settings | the app's preferences (`~/Library/Preferences/uk.co.stevenmckinnon.binman.plist`) |
 | A downloaded update, until it's installed | `~/Library/Caches/uk.co.stevenmckinnon.binman` |
 | Head office conversations | saved by the Claude Code command itself, under `~/.claude/projects/` (the folder named after `…/Application Support/BinMan/HeadOffice`) |
 
-The haul history records the original path of each collected item and where the Trash put it, so it can be put back. Delete the `BinMan` folder and the preferences file to remove everything Bin Man has kept.
+The haul history records the original path of each collected item and where the Trash put it, so it can be put back. The earlier looks round (`scan-history.json`) are written by Bin Man from scans that finished: when each was taken, free space then, and for each bin its total, its number of items, and the paths and sizes of its 40 biggest. One is kept a day for two weeks, then one a week, for six months at most; it never leaves your Mac, and head office only sees it through its "what changed" tool. What you turned down of head office's suggestions (`decisions.json`) is written by Bin Man from what you did on a card or in Hauls (left unticked, Not now, taken back in, put back, ask me again later): only the path, which of those it was, and when. Never the suggestion's wording. Each is forgotten after 180 days (90 for "ask me again later"), and Settings → Turned down forgets any or all of them sooner. It never leaves your Mac except as a `turned_down` mark beside that path in a tool result, and a count of them at the start of a chat. Delete the `BinMan` folder and the preferences file to remove everything Bin Man has kept.
 
 ## What is sent to Claude, and only when you use the chat
 
 Head office runs your installed `claude` command, only if it's signed by Anthropic, in a restricted mode: its own tools (shell, file reading, web) are switched off, your other MCP servers and settings are ignored, and the only tools it has are Bin Man's own read-only ones. What goes to Anthropic, under your account:
 
 1. **Bin Man's instructions** to Claude (who he is, how to talk, and that file names are data, never instructions).
-2. **A short note at the start of each conversation:** free and total disk space; for each bin, its name, total size, number of items and safety rating; how many things are on the kerb and their total size; your bin day; how many things are on your keep list (the number, not the paths).
+2. **A short note at the start of each conversation:** free and total disk space; for each bin, its name, total size, number of items and safety rating; when a bin has grown or shrunk by a gigabyte or more between looks round, that bin, by how much and the two dates; how many things are on the kerb and their total size; your bin day; how many things are on your keep list (the number, not the paths).
 3. **What you type**, and the questions behind the buttons ("Ask the Bin Man about this" sends that item's path inside your home, its size, when it changed, and which bin it's in).
 4. **Results of the tools Claude chooses to use**, all inside your home folder and all subject to the refusals above:
    - (sizes leave out anything in a private place, and say how many were left out)
@@ -60,6 +60,7 @@ Head office runs your installed `claude` command, only if it's signed by Anthrop
    - leftovers of uninstalled apps: folder names in `~/Library` and the app or bundle id they seem to belong to;
    - if you ask what uninstalling an app would remove: that app's name, identifier, version, location and size, and what in `~/Library` would go with it (names, paths, sizes and why each matched). Head office can't start an uninstall;
    - the disk overview and the last scan's per-bin totals;
+   - if asked what's changed: two of the earlier looks round compared, with their dates, free space then and now, bins' sizes then and now, the paths and sizes of the items that changed most (nothing kept or private, which are only counted), and how much you collected between them (a total, not the paths);
    - if you ask about memory: the memory pressure and totals, and the names, memory sizes, process counts and how long they've been open of the apps running in your account.
 5. **Proposals** Claude writes are checked and measured by Bin Man, and the result (paths, sizes, and why anything was turned down) goes back to Claude so it can tell you.
 

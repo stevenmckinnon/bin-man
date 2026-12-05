@@ -59,6 +59,15 @@ final class FakeMac {
         try store.save()
     }
 
+    /// What the app would have recorded of the user turning things down, saved where it keeps it.
+    func decide(_ change: (inout Decisions) -> Void) throws {
+        var store = DecisionsStore(directory: support, now: now)
+        change(&store.decisions)
+        try store.save()
+    }
+
+    func resolved(_ relative: String) -> String { home.appendingPathComponent(relative).path }
+
     /// A fake .app with an Info.plist.
     func app(_ name: String, bundleID: String, in folder: URL? = nil) throws {
         let contents = (folder ?? apps).appendingPathComponent("\(name).app/Contents")
@@ -529,12 +538,284 @@ extension MCPTools.Outcome {
         #expect(FileManager.default.fileExists(atPath: keepFile.path))   // the app deals with it, not us
     }
 
+    // MARK: what_changed
+
+    /// Two looks a week apart, saved where the app keeps them, and the clock set to the newer one.
+    @discardableResult
+    func twoLooks(old: [ScanSnapshot.Bin], new: [ScanSnapshot.Bin], oldFree: Int64? = 300_000_000_000,
+                  newFree: Int64? = 250_000_000_000) throws -> (from: Date, to: Date) {
+        let to = Date(timeIntervalSince1970: 1_796_461_200), from = to.addingTimeInterval(-7 * 86_400)
+        let history = ScanHistory(snapshots: [ScanSnapshot(takenAt: from, freeBytes: oldFree, bins: old),
+                                              ScanSnapshot(takenAt: to, freeBytes: newFree, bins: new)])
+        var store = ScanHistoryStore(directory: mac.support)
+        for s in history.snapshots { store.add(s) }
+        try store.save()
+        mac.now = to.addingTimeInterval(3_600)
+        return (from, to)
+    }
+
+    func look(_ id: String, _ items: [(String, Int64)], count: Int? = nil) -> ScanSnapshot.Bin {
+        ScanSnapshot.Bin(id: id, totalBytes: items.reduce(0) { $0 + $1.1 }, itemCount: count ?? items.count,
+                         items: items.map { ScanSnapshot.Item(path: mac.home.appendingPathComponent($0.0).path, bytes: $0.1) })
+    }
+
+    @Test func whatChangedComparesTwoLooks() throws {
+        try twoLooks(old: [look("caches", [("Library/Caches/Big", 1_000_000_000), ("Library/Caches/Gone", 20_000_000)]),
+                           look("logs", [("Library/Logs/a", 1_000)])],
+                     new: [look("caches", [("Library/Caches/Big", 4_000_000_000), ("Library/Caches/New", 50_000_000)]),
+                           look("logs", [("Library/Logs/a", 2_000)])])
+        let out = mac.call("what_changed")
+        #expect(!out.isError)
+        let r = out.result
+        #expect(r["compared_days"] == 7 && r["asked_days"] == 7)
+        #expect(r["from"] == "7 days ago" && r["to"] == "today")
+        #expect(r["from_iso"]?.string?.hasPrefix("2026-11-28") == true)
+        #expect(r["free_space_change_bytes"] == .int(-50_000_000_000))
+        // Logs moved by a kilobyte: not listed.
+        let bins = try #require(r["bins"]?.array)
+        #expect(bins.count == 1)
+        #expect(bins[0]["id"] == "caches" && bins[0]["change_bytes"] == .int(3_030_000_000))
+        #expect(bins[0]["was_bytes"] == .int(1_020_000_000) && bins[0]["now_bytes"] == .int(4_050_000_000))
+        let items = try #require(r["items"]?.array)
+        #expect(items.map { $0["path"]?.string } == ["~/Library/Caches/Big", "~/Library/Caches/New", "~/Library/Caches/Gone", "~/Library/Logs/a"])
+        #expect(items.map { $0["status"]?.string } == ["grown", "new", "gone", "grown"])
+        #expect(r["collected_between"]?["bytes"] == 0)
+        #expect(r["note_reach"] == nil)
+        #expect(r["headline"]?.string?.contains("7 days") == true)
+        #expect(r["headline"]?.string?.contains("caches +3") == true)
+        // Asked further back than there is: it says so.
+        let far = mac.call("what_changed", ["since_days": 30]).result
+        #expect(far["compared_days"] == 7 && far["asked_days"] == 30)
+        #expect(far["note_reach"]?.string?.contains("not the 30 days asked for") == true)
+        // Out of range is clamped, not refused.
+        #expect(mac.call("what_changed", ["since_days": 9_999]).result["asked_days"] == 180)
+    }
+
+    @Test func whatChangedWithOneLookOrNone() throws {
+        let none = mac.call("what_changed")
+        #expect(!none.isError)
+        #expect(none.result["looks_saved"] == 0)
+        #expect(none.result["headline"] == "No looks round saved yet")
+
+        var store = ScanHistoryStore(directory: mac.support)
+        store.add(ScanSnapshot(takenAt: mac.now.addingTimeInterval(-2 * 86_400), freeBytes: 1, bins: []))
+        try store.save()
+        let one = mac.call("what_changed")
+        #expect(!one.isError)
+        #expect(one.result["looks_saved"] == 1)
+        #expect(one.result["only_look"] == "2 days ago")
+        #expect(one.result["headline"] == "Only one look round so far (2 days ago)")
+    }
+
+    @Test func whatChangedNamesNothingKeptOrPrivate() throws {
+        try mac.dir("Library/Caches/Kept")
+        try mac.keep("Library/Caches/Kept")
+        try twoLooks(old: [look("caches", [("Library/Caches/Kept", 10_000_000), ("Library/Caches/Open", 10_000_000)]),
+                           look("big", [(".ssh/huge", 10_000_000)])],
+                     new: [look("caches", [("Library/Caches/Kept", 90_000_000), ("Library/Caches/Open", 30_000_000)]),
+                           look("big", [(".ssh/huge", 70_000_000)])],
+                     oldFree: nil)
+        let r = mac.call("what_changed").result
+        let text = r.compactString
+        #expect(!text.contains("Kept") && !text.contains(".ssh"))
+        #expect(r["items"]?.array?.map { $0["path"]?.string } == ["~/Library/Caches/Open"])
+        #expect(r["left_out_kept"] == 1 && r["left_out_private"] == 1)
+        #expect(r["free_space_change"] == nil)   // not known then
+    }
+
+    @Test func whatChangedCountsWhatWasCollectedBetween() throws {
+        let (from, to) = try twoLooks(old: [look("caches", [("Library/Caches/A", 3_000_000_000)])],
+                                      new: [look("caches", [("Library/Caches/A", 1_000_000_000)])])
+        var history = HaulHistory(directory: mac.support)
+        let path = mac.home.appendingPathComponent("Library/Caches/A/x").path
+        func item(_ bytes: Int64, restored: Bool = false) -> Haul.Item {
+            Haul.Item(originalPath: path, bytes: bytes, trashPath: nil, binID: "caches", restored: restored)
+        }
+        history.record(Haul(date: from.addingTimeInterval(-60), trigger: .manual, items: [item(5)]))         // before: not counted
+        history.record(Haul(date: from.addingTimeInterval(86_400), trigger: .manual, items: [item(1_500_000_000), item(400_000_000, restored: true)]))
+        history.record(Haul(date: to.addingTimeInterval(-60), trigger: .binDay, items: [item(500_000_000)]))
+        history.record(Haul(date: to.addingTimeInterval(60), trigger: .manual, items: [item(7)]))           // after: not counted
+        try history.save()
+        let r = mac.call("what_changed").result
+        #expect(r["collected_between"]?["bytes"] == .int(2_000_000_000))
+        #expect(r["collected_between"]?["items"] == 2)
+        #expect(r["bins"]?.array?.first?["collected_between_bytes"] == .int(2_000_000_000))
+        #expect(r["bins"]?.array?.first?["change_bytes"] == .int(-2_000_000_000))
+    }
+
+    // MARK: Turned down
+
+    /// One of each tool's subjects on disk, and something turned down in each.
+    func turnedDownMac() throws {
+        try mac.file("Library/Caches/Turned/blob", bytes: 20_000)
+        try mac.file("Library/Caches/Fine/blob", bytes: 10_000)
+        try mac.file("Code/old/package.json", modified: old)
+        try mac.file("Code/old/node_modules/lib/index.js", bytes: 40_000, modified: old)
+        try mac.touch("Code/old/node_modules", old); try mac.touch("Code/old", old)
+        try mac.file("Library/Application Support/com.gone.OldApp/data", modified: old)
+        try mac.touch("Library/Application Support/com.gone.OldApp", old)
+        try mac.file("Library/Caches/Lapsed/blob")
+        let now = mac.now, day: TimeInterval = 86_400
+        // Written as the app would have, plus one from long ago that has lapsed but is still in the
+        // file (the app drops it next time it saves).
+        let entries = [
+            Decisions.Entry(path: mac.resolved("Library/Caches/Lapsed"), what: .unticked, at: now.addingTimeInterval(-200 * day)),
+            Decisions.Entry(path: mac.resolved("Library/Caches/Turned"), what: .dismissed, at: now.addingTimeInterval(-21 * day)),
+            Decisions.Entry(path: mac.resolved("Code/old/node_modules"), what: .later, at: now.addingTimeInterval(-2 * day),
+                            until: now.addingTimeInterval(88 * day)),
+            Decisions.Entry(path: mac.resolved("Library/Application Support/com.gone.OldApp"), what: .putBack, at: now),
+        ]
+        try VersionedJSON.write(DecisionsStore.File(schemaVersion: 1, entries: entries),
+                                to: mac.support.appendingPathComponent(DecisionsStore.fileName))
+    }
+
+    @Test func everyLookingToolMarksWhatWasTurnedDown() throws {
+        try turnedDownMac()
+        let file = mac.support.appendingPathComponent(DecisionsStore.fileName)
+        let before = try Data(contentsOf: file)
+
+        let list = mac.call("list_folder", ["path": "~/Library/Caches"])
+        #expect(list.item(named: "Turned")?["turned_down"] == "3 weeks ago")
+        #expect(list.item(named: "Turned")?["ask_again_after"] == nil)
+        #expect(list.item(named: "Fine")?["turned_down"] == nil)
+        #expect(list.item(named: "Lapsed")?["turned_down"] == nil)   // lapsed: says nothing
+
+        let measured = mac.call("measure", ["path": "~/Library/Caches/Turned"]).result
+        #expect(measured["turned_down"] == "3 weeks ago")
+        #expect(measured["proposable"] == true)                      // memory, not a refusal
+        // A no to a folder covers what's inside it.
+        #expect(mac.call("measure", ["path": "~/Library/Caches/Turned/blob"]).result["turned_down"] == "3 weeks ago")
+        #expect(mac.call("measure", ["path": "~/Library/Caches"]).result["turned_down"] == nil)
+
+        let largest = mac.call("largest_items", ["path": "~/Library/Caches", "depth": 1])
+        #expect(largest.item(path: "~/Library/Caches/Turned")?["turned_down"] == "3 weeks ago")
+        #expect(largest.item(path: "~/Library/Caches/Fine")?["turned_down"] == nil)
+
+        let dev = mac.call("find_dev_leftovers", ["root": "~/Code", "stale_days": 90])
+        let modules = try #require(dev.item(path: "~/Code/old/node_modules"))
+        #expect(modules["turned_down"] == "2 days ago")
+        let after = try #require(modules["ask_again_after"]?.string)
+        #expect(after == ToolFormat.iso.string(from: mac.now.addingTimeInterval(88 * 86_400)))
+
+        let apps = mac.call("find_app_leftovers")
+        #expect(apps.item(path: "~/Library/Application Support/com.gone.OldApp")?["turned_down"] == "today")
+
+        // Read, never written: the file is exactly as the app left it, lapsed entry and all.
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    @Test func proposingSomethingTurnedDownStillWorksAndSaysSo() throws {
+        try turnedDownMac()
+        let out = mac.call("propose_cleanup", ["title": "Again", "summary": "", "confidence": "medium",
+                                               "items": [["path": "~/Library/Caches/Turned", "reason": "cache"],
+                                                         ["path": "~/Library/Caches/Fine", "reason": "cache"],
+                                                         ["path": "~/Library/Caches/Lapsed", "reason": "cache"]]])
+        #expect(out.result["accepted"] == 3 && out.result["rejected"] == 0)
+        #expect(out.items[0]["status"] == "accepted")
+        #expect(out.items[0]["turned_down_before"] == "3 weeks ago")
+        #expect(out.items[0]["turned_down"] == nil)
+        #expect(out.items[1]["turned_down_before"] == nil)
+        #expect(out.items[2]["turned_down_before"] == nil)
+        // And the card still has all three.
+        let proposal = try #require(ClaudeStreamParser.proposal(id: "t1", result: out.result))
+        #expect(proposal.accepted.count == 3)
+    }
+
+    @Test func whatChangedMarksWhatWasTurnedDown() throws {
+        try twoLooks(old: [look("caches", [("Library/Caches/Turned", 10_000_000), ("Library/Caches/Fine", 10_000_000)])],
+                     new: [look("caches", [("Library/Caches/Turned", 90_000_000), ("Library/Caches/Fine", 30_000_000)])])
+        let now = mac.now
+        try mac.decide { $0.record(.takenIn, resolvedPath: mac.resolved("Library/Caches/Turned"), now: now.addingTimeInterval(-86_400)) }
+        let r = mac.call("what_changed").result
+        let items = try #require(r["items"]?.array)
+        #expect(items.first { $0["path"] == "~/Library/Caches/Turned" }?["turned_down"] == "yesterday")
+        #expect(items.first { $0["path"] == "~/Library/Caches/Fine" }?["turned_down"] == nil)
+    }
+
+    @Test func noRecordMeansNoMarks() throws {
+        try mac.file("Library/Caches/Turned/blob")
+        let out = mac.call("list_folder", ["path": "~/Library/Caches"])
+        #expect(!out.result.compactString.contains("turned_down"))
+        #expect(!FileManager.default.fileExists(atPath: mac.support.appendingPathComponent(DecisionsStore.fileName).path))
+    }
+
+    // MARK: offer_choices
+
+    @Test func offerChoicesAcceptsTwoOrThree() throws {
+        for choices: [JSONValue] in [["Mine", "A backup"], ["Mine", "A backup", "Not sure"]] {
+            let out = mac.call("offer_choices", ["question": "Is ~/Archive/2019 yours?", "choices": .array(choices)])
+            #expect(!out.isError)
+            #expect(out.result["question"] == "Is ~/Archive/2019 yours?")
+            #expect(out.result["choices"] == .array(choices))
+            #expect(out.result["showing"] == true)
+            #expect(out.result["answered"] == false)
+            // Says nothing's been answered and to stop and wait; and that a second call replaces it.
+            let note = try #require(out.result["note"]?.string)
+            #expect(note.contains("Nothing has been answered yet"))
+            #expect(note.contains("End your reply now and wait"))
+            #expect(note.contains("replaces"))
+            #expect(out.result["headline"]?.string?.contains("\(choices.count) answers") == true)
+        }
+    }
+
+    @Test func offerChoicesRefusesTheWrongCount() {
+        for choices: [JSONValue] in [[], ["Only one"], ["One", "Two", "Three", "Four"]] {
+            let out = mac.call("offer_choices", ["question": "Which?", "choices": .array(choices)])
+            #expect(out.isError)
+            #expect(out.result["error"]?.string?.contains("Offer 2 or 3 choices, not \(choices.count)") == true)
+            #expect(out.result["headline"] == "Couldn't put that question")
+        }
+        #expect(mac.call("offer_choices", ["question": "Which?"]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": "Yes, No"]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["Yes", 2]]).isError)
+    }
+
+    @Test func offerChoicesChecksLengths() {
+        let label40 = String(repeating: "a", count: 40), label41 = String(repeating: "a", count: 41)
+        let q140 = String(repeating: "q", count: 139) + "?", q141 = String(repeating: "q", count: 140) + "?"
+        #expect(!mac.call("offer_choices", ["question": .string(q140), "choices": [.string(label40), "b"]]).isError)
+        let longLabel = mac.call("offer_choices", ["question": "Which?", "choices": [.string(label41), "b"]])
+        #expect(longLabel.isError)
+        #expect(longLabel.result["error"]?.string?.contains("40 characters or fewer") == true)
+        let longQuestion = mac.call("offer_choices", ["question": .string(q141), "choices": ["a", "b"]])
+        #expect(longQuestion.isError)
+        #expect(longQuestion.result["error"]?.string?.contains("141 characters") == true)
+        #expect(mac.call("offer_choices", ["question": "   \n ", "choices": ["a", "b"]]).isError)
+        #expect(mac.call("offer_choices", ["choices": ["a", "b"]]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["a", "  \n\t "]]).isError)
+        // Counted after tidying: padding doesn't make a label too long.
+        #expect(!mac.call("offer_choices", ["question": "Which?", "choices": [.string("   " + label40 + "\n\n"), "b"]]).isError)
+    }
+
+    @Test func offerChoicesRefusesDuplicates() {
+        let same = mac.call("offer_choices", ["question": "Which?", "choices": ["Keep it", "keep  it"]])
+        #expect(same.isError)
+        #expect(same.result["error"]?.string?.contains("offered twice") == true)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["Keep it", "Bin it", "Keep it\n"]]).isError)
+    }
+
+    @Test func offerChoicesTidiesWhitespaceAndNewlines() {
+        let out = mac.call("offer_choices", ["question": "  Is this\nyours,\r\n  or a   backup?  ",
+                                             "choices": ["  Mine,\nkeep it ", "\tA backup\t"]])
+        #expect(!out.isError)
+        #expect(out.result["question"] == "Is this yours, or a backup?")
+        #expect(out.result["choices"] == ["Mine, keep it", "A backup"])
+    }
+
+    @Test func offerChoicesChangesNothing() throws {
+        try mac.file("Archive/2019/photo.jpg")
+        let before = try FileManager.default.subpathsOfDirectory(atPath: mac.root.url.path).sorted()
+        _ = mac.call("offer_choices", ["question": "Is ~/Archive/2019 yours?", "choices": ["Mine", "A backup"]])
+        _ = mac.call("offer_choices", ["question": "", "choices": ["Mine"]])
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: mac.root.url.path).sorted() == before)
+    }
+
     // MARK: Definitions
 
     @Test func everyToolHasAnObjectSchemaAndADescription() {
         #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
                                                     "find_dev_leftovers", "find_app_leftovers", "preview_uninstall", "memory_overview",
-                                                    "propose_cleanup"])
+                                                    "propose_cleanup", "what_changed", "offer_choices"])
         for d in MCPTools.definitions {
             #expect(d.inputSchema["type"] == "object", "\(d.name)")
             #expect(d.description.count > 80, "\(d.name)")

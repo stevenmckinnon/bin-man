@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 enum SettingsTab: String, Hashable {
-    case binDay, keepList, scanning, headOffice, memory, general
+    case binDay, keepList, turnedDown, scanning, headOffice, memory, general
 }
 
 /// Every preference, live: each change is saved at once and anyone who cares is told, so nothing

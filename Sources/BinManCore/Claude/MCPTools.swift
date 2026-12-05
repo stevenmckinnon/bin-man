@@ -4,6 +4,7 @@ import Foundation
 /// look: they read names, sizes, dates and kinds, never what's inside a file, and none of them
 /// changes anything on disk.
 /// `propose_cleanup` included: it checks and measures, and the app shows the result as a card.
+/// So is `offer_choices`: it checks a question, and the app shows the result as buttons.
 ///
 /// Every path goes through `PathPolicy` with the keep list read fresh from disk. Every walk is
 /// bounded by a count limit and the environment's time budget, and says when it stopped short.
@@ -56,7 +57,8 @@ public struct MCPTools: Sendable {
             Lists what's directly inside one folder, biggest first: name, kind (folder, file, app, package, \
             symlink), size on disk (folders measured recursively, leaving out private places, which are counted in `excludes_private_places`) and when it was last modified. Never shows \
             what's inside a file. Items marked `kept` are on the user's keep list: never propose them. Items \
-            marked `off_limits` are private (keys, mail, browser profiles) and can't be looked into. Says \
+            marked `off_limits` are private (keys, mail, browser profiles) and can't be looked into. Items \
+            marked `turned_down` were suggested before and the user said no or not yet. Says \
             when the list was cut short or measuring ran out of time.
             """,
             inputSchema: [
@@ -73,8 +75,8 @@ public struct MCPTools: Sendable {
             name: "measure",
             description: """
             Measures one file or folder: total size on disk, how many files and folders are inside, when it \
-            was last modified, whether it's kept, and whether Bin Man would accept it in a proposal (and if \
-            not, why). Symlinks are reported, never followed. Private places inside aren't counted: `excludes_private_places` \
+            was last modified, whether it's kept or was turned down before (`turned_down`), and whether Bin Man would \
+            accept it in a proposal (and if not, why). Symlinks are reported, never followed. Private places inside aren't counted: `excludes_private_places` \
             says how many the size leaves out.
             """,
             inputSchema: [
@@ -90,7 +92,7 @@ public struct MCPTools: Sendable {
             deeper than `depth` levels (folders at that depth measured whole, plus files and app bundles \
             above it). Things too small to list one by one are summed in `smaller_items_size`. \
             Use it to find where the space went before \
-            drilling in with list_folder.
+            drilling in with list_folder. Pieces marked `kept` or `turned_down` are as in list_folder.
             """,
             inputSchema: [
                 "type": "object",
@@ -111,7 +113,8 @@ public struct MCPTools: Sendable {
             __pycache__ and similar. Each is only reported when the file that rebuilds it sits next to it \
             (package.json, Package.swift, Cargo.toml, Podfile, a Python manifest plus pyvenv.cfg…), with that \
             evidence, the project's last activity and the size; release output (dist, out) never is. The \
-            same rules as Bin Man's "Old projects" bin. Skips ~/Library and hidden folders.
+            same rules as Bin Man's "Old projects" bin. Skips ~/Library and hidden folders. Items marked \
+            `turned_down` were suggested before and the user said no or not yet.
             """,
             inputSchema: [
                 "type": "object",
@@ -132,7 +135,8 @@ public struct MCPTools: Sendable {
             skipped, as is anything modified in the last two weeks. Each item carries its evidence and a \
             confidence: check the evidence before proposing, and treat `low` as a question for the user. Items marked \
             in_moved_out_bin are already listed in Bin Man's own "Moved out" bin, which uses the same index of \
-            what's installed and stricter rules: point the user there instead of proposing them.
+            what's installed and stricter rules: point the user there instead of proposing them. Items marked \
+            `turned_down` were suggested before and the user said no or not yet.
             """,
             inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
         Definition(
@@ -170,7 +174,8 @@ public struct MCPTools: Sendable {
             kerb". The result says which items are on the card (`accepted`: passed the checks, not agreed to by \
             the user) and which were turned down and why; tell the user honestly. Use one well-evidenced proposal rather than several guesses. Give each \
             item a short, specific reason (what it is and why it's safe), and paths exactly as the tools \
-            reported them.
+            reported them. An item the user turned down before is still put on the card (they may have asked \
+            for it); its row says `turned_down_before`.
             """,
             inputSchema: [
                 "type": "object",
@@ -197,6 +202,51 @@ public struct MCPTools: Sendable {
                 "required": ["title", "summary", "items", "confidence"],
                 "additionalProperties": false,
             ]),
+        // Appended last so the tools before it, and the prompt cache prefix they make, stay as they were.
+        Definition(
+            name: "what_changed",
+            description: """
+            What grew, shrank, turned up or went between Bin Man's looks round, read-only. Compares the latest \
+            finished scan with the latest one at least `since_days` days before it (or the oldest kept, and says \
+            so): each bin's size then and now, free space then and now, and the items whose size changed most \
+            (grown, shrunk, new, gone; only among each bin's 40 biggest). `collected_between` is what the user \
+            collected between the two looks: a bin that shrank by about that much shrank because they collected. \
+            Kept and private things aren't named, only counted; items marked `turned_down` were suggested before \
+            and the user said no or not yet. One look is kept a day for two weeks, then one a week for six months.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": [
+                    "since_days": ["type": "integer", "minimum": 1, "maximum": 180, "default": 7,
+                                   "description": "How many days back to compare with. Default 7."],
+                ],
+                "additionalProperties": false,
+            ]),
+        // After what_changed, for the same reason: the order before it stays as it was.
+        Definition(
+            name: "offer_choices",
+            description: """
+            Asks the user one question with 2 or 3 buttons to answer by, when a judgement depends on something \
+            only they know ("Is ~/Archive/2019 yours or a backup?"). Changes nothing anywhere. Clicking a button \
+            sends its label as the user's next message, exactly as if they'd typed it; they can also just type. \
+            After calling it, end your reply and wait for the answer. One question at a time: a second call in the \
+            same turn replaces the first. Labels and the question are shown as plain text (no markdown). Not for \
+            things a tool could find out, and not to ask permission for a proposal: the card already asks.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": [
+                    "question": ["type": "string", "maxLength": .int(Int64(ChoiceOffer.questionLimit)),
+                                 "description": "One short sentence: what you're asking."],
+                    "choices": [
+                        "type": "array", "minItems": 2, "maxItems": 3,
+                        "items": ["type": "string", "maxLength": .int(Int64(ChoiceOffer.labelLimit))],
+                        "description": "2 or 3 different answers, in the user's words, a few words each (\"Mine, keep it\", \"A backup\").",
+                    ],
+                ],
+                "required": ["question", "choices"],
+                "additionalProperties": false,
+            ]),
     ]
 
     // MARK: Calling
@@ -214,6 +264,8 @@ public struct MCPTools: Sendable {
         case "preview_uninstall": return previewUninstall(args)
         case "propose_cleanup": return proposeCleanup(args)
         case "memory_overview": return memoryOverview()
+        case "what_changed": return whatChanged(args)
+        case "offer_choices": return offerChoices(args)
         default: return nil
         }
     }
@@ -317,7 +369,7 @@ public struct MCPTools: Sendable {
     // MARK: list_folder
 
     func listFolder(_ args: Args) -> Outcome {
-        let policy = environment.policy, format = format
+        let policy = environment.policy, format = format, decisions = environment.decisions
         let path: String
         switch resolveListable(args.string("path"), policy: policy) {
         case .ok(let p): path = p
@@ -351,6 +403,7 @@ public struct MCPTools: Sendable {
                 continue
             }
             if policy.keep.entry(coveringResolved: child) != nil { fields["kept"] = true }
+            fields.merge(format.turnedDownFields(child, in: decisions)) { a, _ in a }
             var bytes: Int64? = e.isDataless ? 0 : e.fileBytes
             if e.isDataless { fields["in_cloud"] = true }
             if e.device != entry.device {
@@ -410,6 +463,7 @@ public struct MCPTools: Sendable {
         ]
         out.merge(format.dateFields(entry.modified)) { a, _ in a }
         if policy.keptEntry(for: URL(fileURLWithPath: path)) != nil { out["kept"] = true }
+        out.merge(format.turnedDownFields(path, in: environment.decisions)) { a, _ in a }
         out.merge(format.excludes(m)) { a, _ in a }
         switch policy.mayBin(URL(fileURLWithPath: path)) {
         case .allowed:
@@ -427,7 +481,7 @@ public struct MCPTools: Sendable {
     // MARK: largest_items
 
     func largestItems(_ args: Args) -> Outcome {
-        let policy = environment.policy, format = format
+        let policy = environment.policy, format = format, decisions = environment.decisions
         let path: String
         switch resolveListable(args.string("path"), default: "~", policy: policy) {
         case .ok(let p): path = p
@@ -472,6 +526,7 @@ public struct MCPTools: Sendable {
             f.merge(format.excludes(privatePlaces: b.privateInside, notLooked: b.notLookedInside)) { a, _ in a }
             if b.kind != .file { f["files"] = .int(Int64(b.files)) }
             if policy.keep.entry(coveringResolved: b.path) != nil { f["kept"] = true }
+            f.merge(format.turnedDownFields(b.path, in: decisions)) { a, _ in a }
             return .object(f)
         }
         var out: [String: JSONValue] = [
@@ -535,6 +590,7 @@ public struct MCPTools: Sendable {
 
         var rows: [(fields: [String: JSONValue], bytes: Int64)] = []
         var timedOut = 0
+        let decisions = env.decisions
         for project in search.projects {
             for candidate in project.candidates {
                 let m = deadline.expired ? nil : BulkSizer.measure(atPath: candidate.path, policy: policy, threads: 4, cancel: deadline.flag)
@@ -548,6 +604,7 @@ public struct MCPTools: Sendable {
                     "project_last_activity_iso": .string(ToolFormat.iso.string(from: project.lastWorked)),
                 ]
                 f.merge(format.sizeFields(m)) { a, _ in a }
+                f.merge(format.turnedDownFields(candidate.path, in: decisions)) { a, _ in a }
                 rows.append((f, bytes ?? -1))
             }
         }
@@ -706,6 +763,119 @@ public struct MCPTools: Sendable {
         return Self.success(out)
     }
 
+    // MARK: what_changed
+
+    /// Items listed at most, across bins.
+    static let changedItemLimit = 15
+    /// Bins that moved less than this aren't listed: scans differ by a few kilobytes all the time.
+    static let binChangeFloor: Int64 = 1_000_000
+
+    func whatChanged(_ args: Args) -> Outcome {
+        let env = environment, format = format, now = env.now()
+        let days = args.int("since_days", default: 7, in: 1...180)
+        let history = env.scanHistory
+        guard let changes = history.changes(since: days, now: now) else {
+            // Not an error: there's simply nothing to compare yet.
+            if let only = history.snapshots.last(where: { $0.takenAt <= now }) {
+                return Self.success([
+                    "looks_saved": 1, "asked_days": .int(Int64(days)),
+                    "only_look": .string(format.ago(only.takenAt)), "only_look_iso": .string(ToolFormat.iso.string(from: only.takenAt)),
+                    "note": "Bin Man has only one look round saved so far, so there's nothing to compare it with. A finished scan on another day gives him a second.",
+                    "headline": .string("Only one look round so far (\(format.ago(only.takenAt)))"),
+                ])
+            }
+            return Self.success([
+                "looks_saved": 0, "asked_days": .int(Int64(days)),
+                "note": "No looks round saved yet. One is kept from each scan that finishes; the user can press Scan in Bin Man.",
+                "headline": "No looks round saved yet",
+            ])
+        }
+        let policy = env.policy
+        let names = Dictionary((env.lastScan?.bins ?? []).map { ($0.id, $0.name) }) { a, _ in a }
+        func name(_ id: String) -> String { names[id] ?? id }
+        func signed(_ bytes: Int64) -> String {
+            bytes > 0 ? "+" + ToolFormat.size(bytes) : bytes < 0 ? "-" + ToolFormat.size(-bytes) : "no change"
+        }
+        func sizes(was: Int64, now: Int64) -> [String: JSONValue] {
+            ["was": .string(ToolFormat.size(was)), "was_bytes": .int(was), "now": .string(ToolFormat.size(now)), "now_bytes": .int(now),
+             "change": .string(signed(now - was)), "change_bytes": .int(now - was)]
+        }
+
+        // What went on collection between the two looks, less what was put back.
+        var collectedBytes: Int64 = 0, collectedItems = 0
+        var collectedByBin: [String: Int64] = [:]
+        for haul in env.haulHistory?.hauls ?? [] where haul.date > changes.from.takenAt && haul.date <= changes.to.takenAt {
+            for item in haul.items where !item.restored {
+                collectedBytes += item.bytes
+                collectedItems += 1
+                collectedByBin[item.binID, default: 0] += item.bytes
+            }
+        }
+
+        let movedBins = changes.bins.filter { abs($0.change) >= Self.binChangeFloor }
+        let bins: [JSONValue] = movedBins.map { bin in
+            var f: [String: JSONValue] = ["name": .string(name(bin.id)), "id": .string(bin.id)]
+            f.merge(sizes(was: bin.was, now: bin.now)) { a, _ in a }
+            if let collected = collectedByBin[bin.id], collected > 0 {
+                f["collected_between"] = .string(ToolFormat.size(collected))
+                f["collected_between_bytes"] = .int(collected)
+            }
+            return .object(f)
+        }
+
+        // Names only for what may be named: nothing private, nothing kept (counted instead). Checked by
+        // spelling, since something gone isn't there to resolve; recorded paths were resolved when scanned.
+        var leftOutKept = 0, leftOutPrivate = 0
+        var items: [JSONValue] = []
+        let decisions = env.decisions
+        for item in changes.items {
+            if !policy.mayListResolved(item.path) { leftOutPrivate += 1; continue }
+            if policy.keep.entry(touchingResolved: item.path) != nil { leftOutKept += 1; continue }
+            guard items.count < Self.changedItemLimit else { continue }
+            var f: [String: JSONValue] = ["path": .string(format.display(item.path)), "bin": .string(name(item.binID)),
+                                          "bin_id": .string(item.binID), "status": .string(item.status.rawValue)]
+            f.merge(sizes(was: item.was, now: item.now)) { a, _ in a }
+            f.merge(format.turnedDownFields(item.path, in: decisions)) { a, _ in a }
+            items.append(.object(f))
+        }
+        let nameable = changes.items.count - leftOutKept - leftOutPrivate
+
+        var out: [String: JSONValue] = [
+            "from": .string(format.ago(changes.from.takenAt)), "from_iso": .string(ToolFormat.iso.string(from: changes.from.takenAt)),
+            "to": .string(format.ago(changes.to.takenAt)), "to_iso": .string(ToolFormat.iso.string(from: changes.to.takenAt)),
+            "compared_days": .int(Int64(changes.comparedDays)), "asked_days": .int(Int64(days)),
+            "bins": .array(bins), "items": .array(items),
+            "items_changed": .int(Int64(nameable)), "items_shown": .int(Int64(items.count)),
+            "collected_between": [
+                "size": .string(ToolFormat.size(collectedBytes)), "bytes": .int(collectedBytes), "items": .int(Int64(collectedItems)),
+                "note": "Collected by the user between the two looks, less anything put back. A bin that shrank by about this much shrank because of that, not by itself.",
+            ],
+            "note": "Bin sizes are what Bin Man's bins found, not the whole disk. Items are only those among each bin's 40 biggest at either look; bins that moved less than 1 MB aren't listed.",
+        ]
+        if let free = changes.freeSpaceChange, let was = changes.from.freeBytes, let then = changes.to.freeBytes {
+            out["free_space_change"] = .string(signed(free))
+            out["free_space_change_bytes"] = .int(free)
+            out["free_was"] = .string(ToolFormat.size(was))
+            out["free_now"] = .string(ToolFormat.size(then))
+        }
+        if leftOutKept > 0 { out["left_out_kept"] = .int(Int64(leftOutKept)) }
+        if leftOutPrivate > 0 { out["left_out_private"] = .int(Int64(leftOutPrivate)) }
+        if !changes.reachesBack {
+            out["note_reach"] = .string("The oldest look saved is from \(format.ago(changes.from.takenAt)), so this covers \(Self.days(changes.comparedDays)), not the \(Self.days(days)) asked for.")
+        }
+        var headline = changes.comparedDays == 0 ? "Looked at what changed since earlier today"
+            : "Looked at what changed over \(Self.days(changes.comparedDays))"
+        if let top = movedBins.first {
+            headline += " · \(name(top.id)) \(signed(top.change))"
+        } else {
+            headline += " · nothing much"
+        }
+        out["headline"] = .string(headline)
+        return Self.success(out)
+    }
+
+    static func days(_ n: Int) -> String { "\(n) day\(n == 1 ? "" : "s")" }
+
     // MARK: propose_cleanup
 
     public static let maxProposalItems = 50
@@ -720,6 +890,8 @@ public struct MCPTools: Sendable {
         }
         let trash = (policy.home.path as NSString).appendingPathComponent(".Trash")
         let kerb = env.kerb
+        // Never a reason to turn something down: the user may have asked for it. Only said.
+        let decisions = env.decisions
 
         struct Checked { var given: String; var reason: String; var resolved: String; var rejection: String? }
         var checked: [Checked] = []
@@ -790,6 +962,7 @@ public struct MCPTools: Sendable {
                 let bytes = m?.complete == true ? m?.bytes : nil
                 f.merge(format.sizeFields(m)) { a, _ in a }
                 if kerb?.contains(path: item.resolved) == true { f["already_on_kerb"] = true }
+                f.merge(format.turnedDownFields(item.resolved, in: decisions, key: "turned_down_before")) { a, _ in a }
                 acceptedBytes += bytes ?? 0
                 acceptedCount += 1
             }
@@ -808,6 +981,28 @@ public struct MCPTools: Sendable {
             "note": "Nothing has been moved, and the user hasn't agreed to anything yet: `accepted` means it passed Bin Man's checks and is on the card. The card's items start ticked; they go on the kerb only if the user presses \"Put on the kerb\", and collection moves them to the Trash later, where they can be put back.",
             "headline": .string(headline),
         ])
+    }
+
+    // MARK: offer_choices
+
+    /// Checks a question and its choices and says they're showing. Touches nothing: no record, no
+    /// setting, no file. The app builds the buttons from this result (never from the request), and a
+    /// click only sends the label as the user's next message.
+    func offerChoices(_ args: Args) -> Outcome {
+        switch ChoiceOffer.checked(id: "", question: args.string("question"), choices: args.value("choices")?.array) {
+        case .failure(let problem):
+            return Self.refusal(problem.message + " Nothing is showing; call offer_choices again, fixed.",
+                                headline: "Couldn't put that question")
+        case .success(let offer):
+            return Self.success([
+                "question": .string(offer.question),
+                "choices": .array(offer.choices.map { .string($0) }),
+                "showing": true,
+                "answered": false,
+                "note": "The buttons are showing under your message. Nothing has been answered yet. End your reply now and wait: the user's answer comes as their next message, either one of these labels or their own words. One question at a time: calling offer_choices again this turn replaces these buttons.",
+                "headline": .string("Put a question to you · \(offer.choices.count) answers to pick from"),
+            ])
+        }
     }
 }
 

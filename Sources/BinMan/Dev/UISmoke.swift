@@ -1383,9 +1383,14 @@ final class UISmoke {
         check(shown.extras.count + shown.uninstalls.count + shown.piles.values.reduce(0) { $0 + $1.count } == model.kerb.kerb.count,
               "everything on the kerb shows on the street")
         check(chat.standing(proposalNow() ?? card).out.count == 3, "the card knows its three are out")
+        func decided(_ path: String) -> Decisions.What? { model.kerb.decisions.exact(path, now: Date())?.what }
+        let others = card.proposal.accepted.dropFirst().map(\.path)
+        check(decided(firstItem.path) == .unticked, "the one left unticked is remembered as turned down")
+        check(others.allSatisfy { decided($0) == nil }, "what went out isn't")
         snap("chat-on-kerb")
         await click("Take them back in", role: .button)
         check(model.kerb.kerb.count == before, "Take them back in")
+        check(others.allSatisfy { decided($0) == .takenIn }, "what was taken back in is remembered")
         // The card's own Not now (a rummage find on the street has one too).
         let edge = window.convertPoint(toScreen: NSPoint(x: paneLeftEdge() ?? 0, y: 0)).x
         if let notNow = SmokeKit.find(window, role: .button, where: { $0.name == "Not now" && $0.frame.minX > edge }) {
@@ -1393,9 +1398,25 @@ final class UISmoke {
         }
         let dismissed = chat.messages.last?.blocks.contains { if case .proposal(let p) = $0 { p.status == .dismissed } else { false } } ?? false
         check(dismissed, "Not now folds the card away")
+        check(card.proposal.accepted.allSatisfy { decided($0.path) == .dismissed }, "Not now is remembered for everything on the card")
         check(node("Show again") != nil, "with Show again offered")
         await click("Show again")
         check(node("Put on the kerb", role: .button) != nil, "Show again brings it back")
+        check(card.proposal.accepted.allSatisfy { decided($0.path) == nil }, "and takes the Not now back")
+        let laterRow = SmokeKit.find(window) { $0.label.hasPrefix("\(firstItem.name),") && !$0.customActions.isEmpty }
+        check(laterRow?.perform(customAction: "Not now, ask me again later") == true, "the card's rows offer ask me again later")
+        await SmokeKit.sleep(0.3)
+        check(decided(firstItem.path) == .later, "it's remembered, to ask again later")
+        check(proposalNow()?.later.contains(firstItem.path) == true && proposalNow()?.ticked.contains(firstItem.path) == false,
+              "the row is unticked and noted")
+        check(model.kerb.keep.entries.isEmpty || !model.kerb.keep.covers(firstItem.url), "and it isn't kept")
+        if let data = try? Data(contentsOf: AppPaths.dataDirectory.appendingPathComponent(DecisionsStore.fileName)) {
+            let text = String(decoding: data, as: UTF8.self)
+            check(!text.contains(card.proposal.title) && !text.contains(firstItem.reason), "decisions.json has none of head office's words")
+        } else {
+            check(false, "read decisions.json")
+        }
+        snap("chat-ask-later")
 
         step("activity rows, scrolling away, jump to latest")
         if let scroll = transcriptScrollView() {
@@ -1858,7 +1879,7 @@ final class UISmoke {
         guard let settingsWin = SmokeKit.settingsWindow else { return }
         settingsWin.makeKeyAndOrderFront(nil)
         let s = app.settings
-        for tab in [SettingsTab.binDay, .keepList, .scanning, .headOffice, .memory, .general] {
+        for tab in [SettingsTab.binDay, .keepList, .turnedDown, .scanning, .headOffice, .memory, .general] {
             s.tab = tab
             await SmokeKit.sleep(0.6)
             snap("settings-\(tab.rawValue)", settingsWin)

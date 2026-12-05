@@ -192,6 +192,63 @@ enum ChatSamples {
                 minutesAgo: 1)]
     }
 
+    // MARK: Choices
+
+    nonisolated static let question = "Is ~/Archive/2019 yours, or a backup of something you've got elsewhere?"
+    nonisolated static let choices = ["Mine, keep it", "It's a backup", "Not sure"]
+
+    /// A question with buttons, built through the same checks the tool and the parser use, so a
+    /// sample that wouldn't pass them shows nothing (nil) rather than something the app never would.
+    static func offer(id: String = "c1", question: String = question, choices: [String] = choices) -> ChoiceOffer? {
+        try? ChoiceOffer.checked(id: id, question: question, choices: choices.map { .string($0) }).get()
+    }
+
+    /// The longest labels allowed, so the row has to stack.
+    static var longOffer: ChoiceOffer? {
+        offer(id: "c2", question: "Those three folders in ~/Archive haven't been opened since 2019. Do you still need any of them, or were they copied somewhere?",
+              choices: ["Keep them, they're my only copies", "Copies, the originals are on a disk", "Let me check and come back to you"])
+    }
+
+    static var askedResult: JSONValue {
+        .object(["question": .string(question), "choices": .array(choices.map { .string($0) }), "showing": true, "answered": false,
+                 "headline": "Put a question to you · 3 answers to pick from"])
+    }
+
+    static var askingBlocks: [ChatStore.Block] {
+        [
+            tool("q1", "list_folder", .object(["path": .string("~/Archive")]), .done, summary: "Had a look in ~/Archive · 3 items"),
+            tool("q2", "measure", .object(["path": .string("~/Archive/2019")]), .done, summary: "Measured ~/Archive/2019 · 14.2 GB"),
+            text("There's 14.2 GB in `~/Archive/2019`, untouched since that year. From here I can't tell whether it's yours or a copy of something kept elsewhere, so I'd rather ask than guess."),
+            tool("c1", "offer_choices", .object(["question": .string(question)]), .done,
+                 summary: "Put a question to you · 3 answers to pick from", result: askedResult),
+        ]
+    }
+
+    /// He's asked; the buttons hang under his message.
+    static var asking: [M] {
+        [user("Can anything in my Archive folder go?", at: 2), answer(askingBlocks, minutesAgo: 2)]
+    }
+
+    /// Still answering: the buttons show but wait for him to finish.
+    static var askingStillGoing: [M] {
+        [user("Can anything in my Archive folder go?", at: 0.3), answer(askingBlocks, streaming: true, minutesAgo: 0.2)]
+    }
+
+    /// The longest labels at once.
+    static var askingLong: [M] {
+        [user("What about the rest of the Archive?", at: 1),
+         answer([text("Three more folders in there, all from 2019."),
+                 tool("c2", "offer_choices", .object([:]), .done, summary: "Put a question to you · 3 answers to pick from")], minutesAgo: 1)]
+    }
+
+    /// Answered with a click: the buttons have gone, the question's row is back as the record, and the
+    /// label is an ordinary message from the user.
+    static var answered: [M] {
+        [user("Can anything in my Archive folder go?", at: 3), answer(askingBlocks, minutesAgo: 3),
+         user("It's a backup", at: 1),
+         answer([text("Right then. If the originals are safe elsewhere, the copy's just taking up room. I'll put it on a card for you to decide.")], minutesAgo: 1)]
+    }
+
     static var long: [M] {
         var out: [M] = []
         let qa: [(String, String)] = [
@@ -242,6 +299,24 @@ enum ChatSamples {
         return out
     }
 
+    /// A follow-up turn that asks with buttons instead of guessing.
+    static func choicesScript(fast: Bool = false) -> [(delay: Double, event: ChatEvent)] {
+        let k = fast ? 0.2 : 1.0
+        var out: [(Double, ChatEvent)] = [
+            (0.25 * k, .started(sessionID: "fake")),
+            (0.5 * k, .toolStarted(id: "fq1", name: "measure", input: .object(["path": .string("~/Archive/2019")]))),
+            (0.7 * k, .toolFinished(id: "fq1", summary: "Measured ~/Archive/2019 · 14.2 GB", isError: false, result: nil)),
+        ]
+        for word in "There's 14.2 GB in `~/Archive/2019`. I can't tell from here whether it's yours or a copy, so I'll ask.".split(separator: " ") {
+            out.append((0.03 * k, .textDelta(String(word) + " ")))
+        }
+        out.append((0.3 * k, .toolStarted(id: "fq2", name: "offer_choices", input: .object(["question": .string(question)]))))
+        out.append((0.3 * k, .toolFinished(id: "fq2", summary: "Put a question to you · 3 answers to pick from", isError: false, result: askedResult)))
+        if let o = offer(id: "fq2") { out.append((0.0, .choices(o))) }
+        out.append((0.2 * k, .finished(ChatUsage(sessionID: "fake", outputTokens: 120, costUSD: 0.006, durationMs: 3_000, turns: 3))))
+        return out
+    }
+
     struct SplitMix {
         var state: UInt64
         init(seed: UInt64) { state = seed }
@@ -262,8 +337,12 @@ enum FakeHeadOffice {
         let state = FakeState()
         return HeadOfficeTransport(
             isContinuing: { state.turns > 0 },
-            send: { _ in
-                let script = MainActor.assumeIsolated { ChatSamples.script(fast: fast) }
+            send: { prompt in
+                // "Ask me" in the message gets the turn that asks with buttons; a click (which sends
+                // the label) then gets the full answer. Every other message gets the full answer, so
+                // the smoke run's turns are the same whatever order they come in.
+                let asks = prompt.range(of: "ask me", options: .caseInsensitive) != nil
+                let script = MainActor.assumeIsolated { asks ? ChatSamples.choicesScript(fast: fast) : ChatSamples.script(fast: fast) }
                 let (stream, continuation) = AsyncThrowingStream.makeStream(of: ChatEvent.self, throwing: Error.self)
                 let task = Task.detached {
                     for (delay, event) in script {

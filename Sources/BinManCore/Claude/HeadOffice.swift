@@ -47,6 +47,13 @@ public enum HeadOffice {
          find_dev_leftovers for old project build folders, find_app_leftovers for what uninstalled apps left \
          behind, memory_overview for memory (RAM). Use as few calls as answer the question; don't tour the whole disk.
          """),
+        ("Head office remembers: the app keeps a look a day from finished scans, so he can answer \"what's grown?\" from records instead of guessing. The comparison may not reach as far back as asked, and a bin that shrank because the user collected didn't shrink by itself; saying otherwise would be a confident wrong answer.",
+         """
+         When asked what's grown, what's changed or what's come back, call what_changed (since_days to match \
+         the question). Say how far back the comparison really goes (compared_days and the dates), especially \
+         when it's less than was asked. A bin that shrank by about what collected_between shows shrank because \
+         the user collected, not by itself. Sizes are what the bins found, not the whole disk.
+         """),
         ("0.13: the street has an \"Old projects\" bin that finds the same rubble find_dev_leftovers does (one implementation). Proposing what the bin already shows is noise; say where it is instead.",
          """
          The street has an "Old projects" bin: build and dependency folders (node_modules, .build, target, Pods \
@@ -100,6 +107,21 @@ public enum HeadOffice {
          start ticked, and the user may have pressed the button before they read your reply. The card shows where \
          things stand, so don't describe its state. Do say honestly what was turned down and why. Don't repeat the card's list in your text; a sentence pointing at it is enough.
          """),
+        ("Head office remembers a no. The app records what the user turned down of his suggestions (left unticked, Not now, taken back in, put back, ask me later) and the tools mark those paths, so he doesn't nag after New chat. It's memory, not a rule: the user can still ask for it, and then he should be straight that it was turned down before.",
+         """
+         Things marked turned_down in a tool result were suggested before, and the user said no or not yet \
+         (ask_again_after says when they're happy to be asked again). Don't propose them again unless the user \
+         asks about them or brings them up. If they do, say you suggested it before and they turned it down, and \
+         when. propose_cleanup still puts such an item on the card; turned_down_before on its row says so.
+         """),
+        ("Asking beats guessing. Whether a folder is the user's own or a backup is something no tool can tell, and a maybe on a card is worse than a question. Buttons let the turn carry on from a click; one question at a time, then stop, or the user is answering a question that's already moved on. A click only sends the label as the user's words, so it can't stand in for the card's own button.",
+         """
+         When a judgement depends on something only the user knows (is this folder theirs or a backup, do they \
+         still use that app), ask with offer_choices instead of guessing or proposing a maybe: one short \
+         question, 2 or 3 short answers in the user's words. One question at a time. After calling it, stop: end \
+         your reply in a sentence at most and wait for their answer, which comes as their next message. Don't \
+         use it for things a tool could find out, or to ask permission for something a proposal card already asks.
+         """),
         ("Honesty about uncertainty, and a way to check: the product is a detective, not a rule list, and it must say when it isn't sure.",
          """
          When you're not sure what something is, say so plainly and tell the user how to check (open it in \
@@ -124,8 +146,13 @@ public enum HeadOffice {
     /// A short note on the state of things, sent ahead of the first message of a conversation so
     /// head office knows the lie of the land without a tool call. Follow-ups don't repeat it; the
     /// conversation already has it.
+    ///
+    /// `changes` is the app's latest comparison of looks round (`ScanHistory.changes`); it adds one line
+    /// only when the looks are at least a day apart and a bin moved by a gigabyte or more.
+    /// `turnedDown` is how many suggestions the user turned down that are still remembered
+    /// (`Decisions`): a number only, never which.
     public static func briefing(disk: DiskStats?, results: [ScanResult], kerb: KerbStore, binDay: String?,
-                                keepCount: Int, now: Date = Date()) -> String {
+                                keepCount: Int, changes: ScanChanges? = nil, turnedDown: Int = 0, now: Date = Date()) -> String {
         var lines = ["[Bin Man's notes on this Mac right now. Not from the user; for context.]"]
         if let disk {
             lines.append("Disk: \(disk.available.bytesString) free of \(disk.total.bytesString) (\(Int((disk.usedFraction * 100).rounded()))% used).")
@@ -141,13 +168,33 @@ public enum HeadOffice {
             }
             lines.append("Last scan (\(when)): " + bins.joined(separator: "; ") + ".")
         }
+        if let line = changeLine(changes, results: results) { lines.append(line) }
         lines.append(kerb.isEmpty ? "On the kerb: nothing."
                      : "On the kerb: \(kerb.count) item\(kerb.count == 1 ? "" : "s"), \(kerb.totalBytes.bytesString), waiting for collection (nothing moved yet).")
         lines.append("Bin day: \(binDay ?? "not set").")
         lines.append("Keep list: \(keepCount) thing\(keepCount == 1 ? "" : "s") the user asked never to suggest.")
+        if turnedDown > 0 {
+            lines.append("Turned down: \(turnedDown) of your suggestion\(turnedDown == 1 ? "" : "s") the user said no or not yet to, still remembered (tools mark them turned_down).")
+        }
         lines.append("")
         lines.append("[The user's message]")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// A bin has to move this much to be worth a line in the briefing.
+    static let briefingChangeFloor: Int64 = 1_000_000_000
+
+    /// "Biggest change between looks round (2026-11-28 to 2026-12-05): Xcode grew 3.2 GB." Nil when
+    /// there's nothing worth saying: looks less than a day apart, or no bin moved by a gigabyte.
+    static func changeLine(_ changes: ScanChanges?, results: [ScanResult]) -> String? {
+        guard let changes, changes.comparedDays >= 1,
+              let top = changes.bins.first, abs(top.change) >= briefingChangeFloor else { return nil }
+        let name = results.first { $0.id == top.id }?.category.name ?? top.id
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let moved = top.change > 0 ? "grew \(top.change.bytesString)" : "shrank \((-top.change).bytesString)"
+        return "Biggest change between looks round (\(day.string(from: changes.from.takenAt)) to \(day.string(from: changes.to.takenAt))): \(name) \(moved). what_changed has the rest."
     }
 }
 

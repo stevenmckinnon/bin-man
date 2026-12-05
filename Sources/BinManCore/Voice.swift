@@ -1280,6 +1280,10 @@ public enum Voice {
         case "find_app_leftovers": return "Looking for what removed apps left behind…"
         case "propose_cleanup": return "Writing up a proposal…"
         case "memory_overview": return "Checking how the memory's doing…"
+        case "what_changed":
+            let days = input["since_days"].map { Args(.object(["d": $0])).int("d", default: 7, in: 1...180) } ?? 7
+            return "Looking back over the last \(days == 1 ? "day" : "\(days) days")…"
+        case "offer_choices": return "Working out how to put it to you…"
         default: return "Using \(name.replacingOccurrences(of: "_", with: " "))…"
         }
     }
@@ -1369,6 +1373,25 @@ public enum Voice {
 
     /// Beside something on the card that an earlier collection took.
     public static let proposalItemCollected = "Collected. It went to the Trash."
+
+    /// Beside a row put off with "Not now, ask me again later": roughly when he'll bring it up again.
+    public static func askAgainLater(until: Date) -> String {
+        let month = DateFormatter()
+        month.locale = Locale(identifier: "en_GB")
+        month.setLocalizedDateFormatFromTemplate("MMMM")
+        let when = month.string(from: until)
+        return say(["Right you are. I'll ask again come \(when).",
+                    "Fair enough. I'll leave it till \(when), then ask again.",
+                    "Not now it is. I'll bring it up again in \(when).",
+                    "No bother. It can wait till \(when)."])
+    }
+
+    /// Settings, when nothing he suggested has been turned down (or it's all been forgotten).
+    public static var turnedDownEmpty: String {
+        say(["Nothing turned down. Say no to one of my suggestions and I'll remember it here for a while.",
+             "Clean clipboard. Anything you turn down shows up here, and I'll not bring it up for a bit.",
+             "No noes yet. Turn a suggestion down and I'll leave it be for a few months."])
+    }
 
     public static func proposalOnKerb(count: Int, bytes: Int64) -> String {
         count == 0 ? "Nothing new went out. It was all on the kerb already, or turned down."

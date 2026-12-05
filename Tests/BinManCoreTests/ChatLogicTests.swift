@@ -192,3 +192,54 @@ import Testing
         #expect(PreferencesStore(defaults: defaults).chat.model == .opus)
     }
 }
+
+@Suite struct ChoiceSlotTests {
+    static func offer(_ id: String = "t1", _ choices: [String] = ["Mine", "A backup"]) throws -> ChoiceOffer {
+        try ChoiceOffer.checked(id: id, question: "Yours or a backup?", choices: choices.map { .string($0) }).get()
+    }
+
+    @Test func showsUnderItsMessageOnly() throws {
+        var slot = ChoiceSlot()
+        #expect(slot.offer == nil && !slot.isEnabled(running: false))
+        slot.show(try Self.offer(), under: "m1")
+        #expect(slot.showing(under: "m1")?.choices == ["Mine", "A backup"])
+        #expect(slot.showing(under: "m2") == nil)
+    }
+
+    @Test func aSecondOfferReplacesTheFirst() throws {
+        var slot = ChoiceSlot()
+        slot.show(try Self.offer("t1"), under: "m1")
+        slot.show(try Self.offer("t2", ["Keep", "Bin", "Ask later"]), under: "m1")
+        #expect(slot.offer?.id == "t2")
+        #expect(slot.pick("Mine", running: false) == nil)   // the first set's labels are gone
+        #expect(slot.pick("Bin", running: false) == "Bin")
+    }
+
+    @Test func aPickSendsTheLabelAndTheButtonsGo() throws {
+        var slot = ChoiceSlot()
+        slot.show(try Self.offer(), under: "m1")
+        #expect(slot.pick("A backup", running: false) == "A backup")
+        #expect(slot.offer == nil && slot.showing(under: "m1") == nil)
+        #expect(slot.pick("Mine", running: false) == nil)   // only once
+    }
+
+    @Test func notWhileATurnRunsNorForALabelNotOnOffer() throws {
+        var slot = ChoiceSlot()
+        slot.show(try Self.offer(), under: "m1")
+        #expect(!slot.isEnabled(running: true))
+        #expect(slot.pick("Mine", running: true) == nil)
+        #expect(slot.pick("mine", running: false) == nil)
+        #expect(slot.pick("Delete everything", running: false) == nil)
+        #expect(slot.offer != nil)                           // still showing, still answerable
+        #expect(slot.isEnabled(running: false))
+    }
+
+    @Test func clearedUnanswered() throws {
+        // Typing something else, a new chat or a retry: the store clears them.
+        var slot = ChoiceSlot()
+        slot.show(try Self.offer(), under: "m1")
+        slot.clear()
+        #expect(slot == ChoiceSlot())
+        #expect(slot.pick("Mine", running: false) == nil)
+    }
+}

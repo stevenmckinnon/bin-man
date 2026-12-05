@@ -194,11 +194,13 @@ public struct Lorry: Sendable {
             switch report.outcome {
             case .trashed(let to):
                 collected.append(item)
-                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID))
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: to?.path, binID: item.binID,
+                                           fromProposal: item.isFromProposal ? true : nil))
             case .deleted:
                 // moveToTrash never deletes; if it ever did, it's still gone from the kerb.
                 collected.append(item)
-                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: nil, binID: item.binID))
+                haulItems.append(Haul.Item(originalPath: item.path, bytes: item.bytes, trashPath: nil, binID: item.binID,
+                                           fromProposal: item.isFromProposal ? true : nil))
             case .refused(let why), .failed(let why):
                 failed.append(Failure(item: item, reason: why, problem: report.problem))
             }

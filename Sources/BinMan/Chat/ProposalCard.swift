@@ -304,6 +304,7 @@ private struct ProposalItemRow: View {
 
     var body: some View {
         let kept = block.kept.contains(item.path)
+        let later = block.later.contains(item.path)
         let ticked = block.ticked.contains(item.path)
         let note = block.notes[item.path]
         let app = chat.appName(ofPath: item.path)
@@ -355,6 +356,9 @@ private struct ProposalItemRow: View {
             Button("Show in Finder") { MarkdownTextView.reveal(item.path) }
             if !kept {
                 Button("Keep this, stop suggesting it") { chat.keep(item, in: block.id) }
+                if !later {
+                    Button("Not now, ask me again later") { chat.askLater(item, in: block.id) }
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -363,6 +367,7 @@ private struct ProposalItemRow: View {
         .accessibilityAction(named: ticked ? "Untick" : "Tick") { chat.toggle(item, in: block.id) }
         .accessibilityAction(named: "Show in Finder") { MarkdownTextView.reveal(item.path) }
         .accessibilityAction(named: "Keep this, stop suggesting it") { chat.keep(item, in: block.id) }
+        .accessibilityAction(named: "Not now, ask me again later") { chat.askLater(item, in: block.id) }
     }
 
     /// "~/Projects/old-app" for "/Users/me/Projects/old-app/node_modules".
