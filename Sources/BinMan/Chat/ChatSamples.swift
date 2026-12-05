@@ -337,9 +337,11 @@ enum FakeHeadOffice {
         let state = FakeState()
         return HeadOfficeTransport(
             isContinuing: { state.turns > 0 },
-            send: { _ in
-                // Odd turns ask with buttons, so a click (which sends the next turn) gets the full answer.
-                let asks = state.turns % 2 == 1
+            send: { prompt in
+                // "Ask me" in the message gets the turn that asks with buttons; a click (which sends
+                // the label) then gets the full answer. Every other message gets the full answer, so
+                // the smoke run's turns are the same whatever order they come in.
+                let asks = prompt.range(of: "ask me", options: .caseInsensitive) != nil
                 let script = MainActor.assumeIsolated { asks ? ChatSamples.choicesScript(fast: fast) : ChatSamples.script(fast: fast) }
                 let (stream, continuation) = AsyncThrowingStream.makeStream(of: ChatEvent.self, throwing: Error.self)
                 let task = Task.detached {
