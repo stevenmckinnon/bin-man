@@ -101,7 +101,23 @@ Today a "no" lives only in the chat transcript, which is gone at "New chat", so 
 
 ## Task 3: he can offer choices
 
-`offer_choices(question, choices[2...3])`: does nothing but show the question with buttons under his message; its result tells him to stop and wait. Clicking a button sends that label as the user's next message. No blocking tool call. Labels are length-limited and shown as plain text.
+Tasks 1 and 2 are done and committed. This is the next one.
+
+When he isn't sure ("is `~/Archive/2019` yours or a backup?") he can only ask in prose and hope. This lets him ask with buttons, so the turn can carry on from a click.
+
+**Tool `offer_choices(question, choices)`**, appended after `what_changed` in `definitions`. `question`: one sentence, at most 140 characters. `choices`: 2 or 3 strings, each at most 40 characters, distinct. It changes nothing anywhere; it's built exactly as `propose_cleanup` is: the tool validates and returns a result, the stream parser turns that *result* (never the request) into a `ChatEvent.choices`, and the chat shows it.
+
+- Validation in the tool: trims whitespace, collapses newlines to spaces, refuses (an error result he can act on) a wrong count, an empty or over-long label, duplicates, or a question that's empty or too long. No markdown is rendered in a label or the question: plain text only.
+- The result says the buttons are showing, that nothing has been answered yet, and to end the reply now and wait for the user's answer. One offer a turn: a second call in the same turn replaces the first on screen (the result says so).
+- The chat shows the question's choices as a row of buttons under his message (plain UI chrome in the chat's own style, not the street's pixel buttons). Clicking one sends the label as the user's next message, exactly as if typed (`ChatStore.send`), and the buttons go. They also go, unanswered, when the user types something else, starts a new chat, or retries; and they are not clickable while a run is in progress. Keyboard: reachable by Tab, activated by Space or Return; VoiceOver reads the question and each choice as a button.
+- **A label is the model's text sent back as the user's words**, so it carries no more authority than the user typing it would in this app: head office still can't act, and a proposal still needs "Put on the kerb". Say so in the doc comment. A label never reaches `Decisions`, the keep list, settings or the street's reply system (`Dialogue`).
+- Prompt rule with its "why": when a judgement depends on something only the user knows, ask with `offer_choices` instead of guessing or proposing a maybe; one question at a time; after calling it, stop and wait; don't use it for things a tool could find out, or to ask permission for something a proposal card already asks.
+- Activity line for the tool in his voice (as `what_changed` got one).
+- `--fake-chat`'s scripted turn or the chat samples used by `--render-chat` gain a message with choices so the look can be checked; make the render and look at it, light and dark.
+
+**Tests.** `MCPToolsTests` (accepts 2 and 3, refuses 1 and 4, lengths, duplicates, newline and whitespace handling; the tool list assertions); `ClaudeStreamTests` (a result becomes `.choices`; an error result doesn't; built from the result, not the input); a Core-level test for whatever pure logic decides when choices are showing or cleared, if you put it in Core (`ChatLogic`); `HeadOfficeTests` (the rule).
+
+**Docs.** ARCHITECTURE.md (tool list; a paragraph in "Chat experience"), PRIVACY.md only if something there becomes untrue, CHANGELOG.md under "Unreleased".
 
 ## Task 4: bin day briefing (held)
 

@@ -73,6 +73,8 @@ struct ActivityCluster: View, Equatable {
     }
 
     private var summary: String {
+        // A question on its own isn't "a look round": its row is the record of what he asked.
+        if tools.count == 1, let only = tools.first, only.name == "offer_choices", only.state == .done { return only.summary }
         let places: Set<String> = ["list_folder", "measure", "largest_items", "find_dev_leftovers"]
         return Voice.activitySummary(count: tools.count, failed: failed, allPlaces: tools.allSatisfy { places.contains($0.name) })
     }

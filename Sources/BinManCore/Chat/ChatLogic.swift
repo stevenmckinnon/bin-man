@@ -82,6 +82,46 @@ public struct DeltaCoalescer: Sendable {
     }
 }
 
+/// The one set of answer buttons (`offer_choices`) the chat may be showing, and under which message.
+///
+/// One at a time: a newer offer replaces an older one. They go, unanswered, when the user sends
+/// anything (typed, a suggestion, or a click), starts a new chat or retries; the store calls `clear`.
+/// A pick is honoured only while no turn is running and only for a label actually on offer, and what
+/// it gives back is the label to send as the user's message, nothing else.
+public struct ChoiceSlot: Equatable, Sendable {
+    public private(set) var offer: ChoiceOffer?
+    /// Whose message they hang under (any stable id; the store uses the message's).
+    public private(set) var owner: String?
+
+    public init() {}
+
+    public mutating func show(_ offer: ChoiceOffer, under owner: String) {
+        self.offer = offer
+        self.owner = owner
+    }
+
+    public mutating func clear() {
+        offer = nil
+        owner = nil
+    }
+
+    /// The offer to draw under this message, if it's the one showing.
+    public func showing(under owner: String) -> ChoiceOffer? {
+        self.owner == owner ? offer : nil
+    }
+
+    /// Buttons can be pressed: something's on offer and head office isn't mid-turn.
+    public func isEnabled(running: Bool) -> Bool { offer != nil && !running }
+
+    /// A click on `label`. Returns the text to send (the label exactly as offered) and clears the
+    /// buttons; nil, changing nothing, while a turn runs or for a label that isn't on offer.
+    public mutating func pick(_ label: String, running: Bool) -> String? {
+        guard isEnabled(running: running), let chosen = offer?.choices.first(where: { $0 == label }) else { return nil }
+        clear()
+        return chosen
+    }
+}
+
 /// A suggested first question for an empty conversation.
 public struct ChatSuggestion: Equatable, Sendable, Identifiable {
     public var id: String

@@ -37,6 +37,15 @@ enum ChatRender {
             ]), appearance: look, to: out("cards"))
 
             snapshot(row([
+                labelled("He asks with buttons (400 pt)", transcript(ChatSamples.asking, width: width, choices: ChatSamples.offer())),
+                labelled("Same at 320 pt", transcript(ChatSamples.asking, width: narrow, choices: ChatSamples.offer())),
+                labelled("Still answering: buttons wait", transcript(ChatSamples.askingStillGoing, width: width, running: true,
+                                                                  choices: ChatSamples.offer())),
+                labelled("Longest labels stack (320 pt)", transcript(ChatSamples.askingLong, width: narrow, choices: ChatSamples.longOffer)),
+                labelled("Answered: buttons gone, question's row back", transcript(ChatSamples.answered, width: width)),
+            ]), appearance: look, to: out("choices"))
+
+            snapshot(row([
                 labelled("Not set up", pane(available: false) { _ in }),
                 labelled("Long conversation (pinned to bottom)", pane { $0.loadSample(ChatSamples.long) }),
                 labelled("Long conversation at 320 pt", pane(width: narrow) { $0.loadSample(ChatSamples.long) }),
@@ -67,10 +76,11 @@ enum ChatRender {
             .frame(width: width, height: height)
     }
 
-    static func transcript(_ messages: [ChatStore.Message], width: CGFloat, expand: Bool = false) -> some View {
+    static func transcript(_ messages: [ChatStore.Message], width: CGFloat, expand: Bool = false, running: Bool = false,
+                           choices: ChoiceOffer? = nil) -> some View {
         let app = app()
         ChatSamples.setUpKerb(app.model.kerb)
-        app.chat.loadSample(messages)
+        app.chat.loadSample(messages, running: running, choices: choices)
         return TranscriptStack(messages: messages)
             .environment(\.chatExpandActivity, expand)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)

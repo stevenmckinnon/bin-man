@@ -4,6 +4,7 @@ import Foundation
 /// look: they read names, sizes, dates and kinds, never what's inside a file, and none of them
 /// changes anything on disk.
 /// `propose_cleanup` included: it checks and measures, and the app shows the result as a card.
+/// So is `offer_choices`: it checks a question, and the app shows the result as buttons.
 ///
 /// Every path goes through `PathPolicy` with the keep list read fresh from disk. Every walk is
 /// bounded by a count limit and the environment's time budget, and says when it stopped short.
@@ -221,6 +222,31 @@ public struct MCPTools: Sendable {
                 ],
                 "additionalProperties": false,
             ]),
+        // After what_changed, for the same reason: the order before it stays as it was.
+        Definition(
+            name: "offer_choices",
+            description: """
+            Asks the user one question with 2 or 3 buttons to answer by, when a judgement depends on something \
+            only they know ("Is ~/Archive/2019 yours or a backup?"). Changes nothing anywhere. Clicking a button \
+            sends its label as the user's next message, exactly as if they'd typed it; they can also just type. \
+            After calling it, end your reply and wait for the answer. One question at a time: a second call in the \
+            same turn replaces the first. Labels and the question are shown as plain text (no markdown). Not for \
+            things a tool could find out, and not to ask permission for a proposal: the card already asks.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": [
+                    "question": ["type": "string", "maxLength": .int(Int64(ChoiceOffer.questionLimit)),
+                                 "description": "One short sentence: what you're asking."],
+                    "choices": [
+                        "type": "array", "minItems": 2, "maxItems": 3,
+                        "items": ["type": "string", "maxLength": .int(Int64(ChoiceOffer.labelLimit))],
+                        "description": "2 or 3 different answers, in the user's words, a few words each (\"Mine, keep it\", \"A backup\").",
+                    ],
+                ],
+                "required": ["question", "choices"],
+                "additionalProperties": false,
+            ]),
     ]
 
     // MARK: Calling
@@ -239,6 +265,7 @@ public struct MCPTools: Sendable {
         case "propose_cleanup": return proposeCleanup(args)
         case "memory_overview": return memoryOverview()
         case "what_changed": return whatChanged(args)
+        case "offer_choices": return offerChoices(args)
         default: return nil
         }
     }
@@ -954,6 +981,28 @@ public struct MCPTools: Sendable {
             "note": "Nothing has been moved, and the user hasn't agreed to anything yet: `accepted` means it passed Bin Man's checks and is on the card. The card's items start ticked; they go on the kerb only if the user presses \"Put on the kerb\", and collection moves them to the Trash later, where they can be put back.",
             "headline": .string(headline),
         ])
+    }
+
+    // MARK: offer_choices
+
+    /// Checks a question and its choices and says they're showing. Touches nothing: no record, no
+    /// setting, no file. The app builds the buttons from this result (never from the request), and a
+    /// click only sends the label as the user's next message.
+    func offerChoices(_ args: Args) -> Outcome {
+        switch ChoiceOffer.checked(id: "", question: args.string("question"), choices: args.value("choices")?.array) {
+        case .failure(let problem):
+            return Self.refusal(problem.message + " Nothing is showing; call offer_choices again, fixed.",
+                                headline: "Couldn't put that question")
+        case .success(let offer):
+            return Self.success([
+                "question": .string(offer.question),
+                "choices": .array(offer.choices.map { .string($0) }),
+                "showing": true,
+                "answered": false,
+                "note": "The buttons are showing under your message. Nothing has been answered yet. End your reply now and wait: the user's answer comes as their next message, either one of these labels or their own words. One question at a time: calling offer_choices again this turn replaces these buttons.",
+                "headline": .string("Put a question to you · \(offer.choices.count) answers to pick from"),
+            ])
+        }
     }
 }
 

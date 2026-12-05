@@ -148,6 +148,8 @@ final class ChatStore {
     var paneOpen: Bool {
         didSet { if persist, paneOpen != oldValue { AppPaths.defaults.set(paneOpen, forKey: Self.paneKey) } }
     }
+    /// The buttons head office offered (`offer_choices`), if any are showing, and under which message.
+    private(set) var choices = ChoiceSlot()
     /// Bumped when something outside the pane starts a question ("Ask the Bin Man about this"), so
     /// the transcript scrolls to it and the composer takes focus.
     private(set) var revealCount = 0
@@ -195,6 +197,8 @@ final class ChatStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isRunning else { return }
         let shown = display ?? trimmed
+        // Anything the user says answers or overrides the question, so its buttons go.
+        choices.clear()
         lastPrompt = (trimmed, shown)
         messages.append(Message(role: .user, blocks: [.text(TextBlock(text: shown))]))
         run(trimmed)
@@ -214,6 +218,7 @@ final class ChatStore {
     /// whose proposal was acted on stays, and the new answer follows it.
     func retry() {
         guard !isRunning, let last = lastPrompt else { return }
+        choices.clear()
         if let message = messages.last, message.role == .binMan {
             let actedOn = message.blocks.contains {
                 if case .proposal(let p) = $0 { p.status != .proposed } else { false }
@@ -239,6 +244,7 @@ final class ChatStore {
         flushTask = nil
         coalescer = DeltaCoalescer()
         messages = []
+        choices.clear()
         lastPrompt = nil
         lastUsage = nil
         if isRunning { endRun() }
@@ -323,6 +329,17 @@ final class ChatStore {
     var headOfficeModel: HeadOfficeModel {
         get { settings.chat.model }
         set { settings.chat.model = newValue }
+    }
+
+    // MARK: Choices
+
+    /// A click on one of head office's answer buttons: exactly what typing the label and pressing
+    /// Return would do (`send`), nothing more. The label is his words sent back as the user's, so it
+    /// has no more authority than that: it goes to no record, setting, keep list or street reply.
+    /// Ignored while a turn runs or for a label that isn't on offer.
+    func choose(_ label: String) {
+        guard let text = choices.pick(label, running: isRunning) else { return }
+        send(text)
     }
 
     // MARK: Proposals
@@ -583,6 +600,9 @@ final class ChatStore {
             for item in proposal.accepted where out.contains(path: item.path) { block.notes[item.path] = "Already on the kerb." }
             message.blocks.append(.proposal(block))
             model.proposalArrived(count: proposal.accepted.count)
+        case .choices(let offer):
+            // One at a time: a second offer in the turn takes the first one's place.
+            choices.show(offer, under: message.id.uuidString)
         case .finished(let usage):
             lastUsage = usage
             message.usage = usage
@@ -678,8 +698,11 @@ final class ChatStore {
     // MARK: Samples
 
     /// Renders and the fake stream: a ready-made transcript, nothing sent anywhere.
-    func loadSample(_ messages: [Message], running: Bool = false, available: Bool = true) {
+    /// `choices` hang under the last of his messages.
+    func loadSample(_ messages: [Message], running: Bool = false, available: Bool = true, choices offer: ChoiceOffer? = nil) {
         self.messages = messages
+        choices.clear()
+        if let offer, let last = messages.last(where: { $0.role == .binMan }) { choices.show(offer, under: last.id.uuidString) }
         isRunning = running
         isAvailable = available
         if let last = messages.last(where: { $0.role == .user }) { lastPrompt = (last.plainText, last.plainText) }

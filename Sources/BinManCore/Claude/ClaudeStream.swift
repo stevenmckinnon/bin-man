@@ -199,6 +199,9 @@ public struct ClaudeStreamParser: Sendable {
             if name == "propose_cleanup", !isError, let json, let proposal = Self.proposal(id: id, result: json) {
                 out.append(.event(.proposal(proposal)))
             }
+            if name == "offer_choices", !isError, let json, let offer = Self.choices(id: id, result: json) {
+                out.append(.event(.choices(offer)))
+            }
         }
         return out
     }
@@ -305,6 +308,13 @@ public struct ClaudeStreamParser: Sendable {
             return reason.isEmpty ? "Tried \(words); it didn't work" : "Tried \(words): \(reason)"
         }
         return "Used \(words)"
+    }
+
+    /// An `offer_choices` result as buttons. Read from the tool's result and checked again by the
+    /// same rules the tool used, so nothing that wouldn't pass the tool can become a button.
+    static func choices(id: String, result: JSONValue) -> ChoiceOffer? {
+        guard result["showing"]?.bool == true else { return nil }
+        return try? ChoiceOffer.checked(id: id, question: result["question"]?.string, choices: result["choices"]?.array).get()
     }
 
     /// A `propose_cleanup` result as a `Proposal`. Paths come from `resolved_path`, sizes from the

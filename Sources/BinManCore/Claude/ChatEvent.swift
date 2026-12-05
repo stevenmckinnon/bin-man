@@ -15,6 +15,9 @@ public enum ChatEvent: Sendable, Equatable {
     /// A `propose_cleanup` call was validated by the tool. Sizes and verdicts come from the tool's
     /// result, never from what Claude asked for.
     case proposal(Proposal)
+    /// An `offer_choices` call was checked by the tool: buttons to show under his message. Built
+    /// from the tool's result, never from what Claude asked for.
+    case choices(ChoiceOffer)
     /// The turn is over.
     case finished(ChatUsage)
 }
@@ -139,4 +142,72 @@ public struct Proposal: Sendable, Equatable, Identifiable {
     public var accepted: [Item] { items.filter(\.isAccepted) }
     public var rejected: [Item] { items.filter { !$0.isAccepted } }
     public var acceptedBytes: Int64 { accepted.reduce(0) { $0 + ($1.bytes ?? 0) } }
+}
+
+/// A question head office asks with buttons (`offer_choices`), so the user can answer with a click.
+///
+/// A label is the model's text sent back as the user's own words: clicking one does exactly what
+/// typing it and pressing Return would, and carries no more authority than that. Head office still
+/// can't act, and a proposal still needs "Put on the kerb". A label never reaches `Decisions`, the
+/// keep list, settings or the street's replies (`Dialogue`). Shown as plain text, never markdown.
+public struct ChoiceOffer: Sendable, Equatable, Identifiable {
+    /// Characters, after tidying.
+    public static let questionLimit = 140
+    public static let labelLimit = 40
+    public static let choiceCounts = 2...3
+
+    /// The tool call's id.
+    public let id: String
+    public let question: String
+    public let choices: [String]
+
+    /// Why an offer was refused, in words head office can act on.
+    public enum Problem: Error, Equatable, Sendable {
+        case noQuestion, questionTooLong(Int), wrongCount(Int), notText, emptyChoice, choiceTooLong(String), duplicate(String)
+
+        public var message: String {
+            switch self {
+            case .noQuestion: "A question is needed: one sentence saying what you're asking."
+            case .questionTooLong(let n): "The question is \(n) characters; keep it to \(ChoiceOffer.questionLimit) or fewer, one sentence."
+            case .wrongCount(let n): "Offer 2 or 3 choices, not \(n)."
+            case .notText: "Each choice must be a piece of text."
+            case .emptyChoice: "A choice is empty. Each needs a few words."
+            case .choiceTooLong(let label): "\"\(label.prefix(60))\" is too long for a button; keep each choice to \(ChoiceOffer.labelLimit) characters or fewer."
+            case .duplicate(let label): "\"\(label)\" is offered twice. Make the choices different."
+            }
+        }
+    }
+
+    init(id: String, question: String, choices: [String]) {
+        self.id = id
+        self.question = question
+        self.choices = choices
+    }
+
+    /// Tidies and checks what was asked for: whitespace trimmed, newlines (and runs of spaces) made
+    /// one space, then the question 1 to 140 characters, 2 or 3 choices of 1 to 40, no two the same
+    /// (ignoring case). The one place these rules live: the tool refuses with the problem, and the
+    /// stream parser builds nothing from a result that doesn't pass.
+    public static func checked(id: String, question: String?, choices: [JSONValue]?) -> Result<ChoiceOffer, Problem> {
+        let question = tidy(question ?? "")
+        if question.isEmpty { return .failure(.noQuestion) }
+        if question.count > questionLimit { return .failure(.questionTooLong(question.count)) }
+        let raw = choices ?? []
+        guard choiceCounts.contains(raw.count) else { return .failure(.wrongCount(raw.count)) }
+        var labels: [String] = []
+        for value in raw {
+            guard let text = value.string else { return .failure(.notText) }
+            let label = tidy(text)
+            if label.isEmpty { return .failure(.emptyChoice) }
+            if label.count > labelLimit { return .failure(.choiceTooLong(label)) }
+            if labels.contains(where: { $0.lowercased() == label.lowercased() }) { return .failure(.duplicate(label)) }
+            labels.append(label)
+        }
+        return .success(ChoiceOffer(id: id, question: question, choices: labels))
+    }
+
+    /// One line: every run of whitespace, newlines included, becomes a single space.
+    static func tidy(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
 }

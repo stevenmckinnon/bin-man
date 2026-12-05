@@ -72,6 +72,19 @@ import Testing
         #expect(HeadOffice.systemPrompt.contains("turned_down_before"))
     }
 
+    @Test func thePromptSaysToAskWithChoicesAndThenWait() {
+        let rule = HeadOffice.rules.first { $0.text.contains("offer_choices") }
+        #expect(rule?.why.isEmpty == false)
+        let text = rule?.text ?? ""
+        #expect(text.contains("only the user knows"))
+        #expect(text.contains("instead of guessing or proposing a maybe"))
+        #expect(text.contains("One question at a time"))
+        #expect(text.contains("After calling it, stop"))
+        #expect(text.contains("things a tool could find out"))
+        #expect(text.contains("proposal card already asks"))
+        #expect(Voice.toolRunning("offer_choices", input: [:]) == "Working out how to put it to you…")
+    }
+
     @Test func runningLinesNameWhatHesLookingAt() {
         #expect(Voice.toolRunning("what_changed", input: [:]) == "Looking back over the last 7 days…")
         #expect(Voice.toolRunning("what_changed", input: ["since_days": 1]) == "Looking back over the last day…")

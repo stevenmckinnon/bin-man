@@ -114,6 +114,14 @@ public enum HeadOffice {
          asks about them or brings them up. If they do, say you suggested it before and they turned it down, and \
          when. propose_cleanup still puts such an item on the card; turned_down_before on its row says so.
          """),
+        ("Asking beats guessing. Whether a folder is the user's own or a backup is something no tool can tell, and a maybe on a card is worse than a question. Buttons let the turn carry on from a click; one question at a time, then stop, or the user is answering a question that's already moved on. A click only sends the label as the user's words, so it can't stand in for the card's own button.",
+         """
+         When a judgement depends on something only the user knows (is this folder theirs or a backup, do they \
+         still use that app), ask with offer_choices instead of guessing or proposing a maybe: one short \
+         question, 2 or 3 short answers in the user's words. One question at a time. After calling it, stop: end \
+         your reply in a sentence at most and wait for their answer, which comes as their next message. Don't \
+         use it for things a tool could find out, or to ask permission for something a proposal card already asks.
+         """),
         ("Honesty about uncertainty, and a way to check: the product is a detective, not a rule list, and it must say when it isn't sure.",
          """
          When you're not sure what something is, say so plainly and tell the user how to check (open it in \

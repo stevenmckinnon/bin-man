@@ -74,7 +74,7 @@ import Testing
         let kinds = events.map { e -> String in
             switch e {
             case .started: "s"; case .textDelta: "t"; case .toolStarted: "(" ; case .toolFinished: ")"
-            case .proposal: "p"; case .finished: "f"
+            case .proposal: "p"; case .choices: "c"; case .finished: "f"
             }
         }.joined().replacingOccurrences(of: "t+", with: "t", options: .regularExpression)
         #expect(kinds == "s()()()ptf")
@@ -179,6 +179,57 @@ import Testing
         #expect(events.last == .toolFinished(id: "t2", summary: "Tried propose cleanup: MCP error -32602: Unknown tool", isError: true,
                                              result: .string("MCP error -32602: Unknown tool")))
         #expect(!events.contains { if case .proposal = $0 { true } else { false } })
+    }
+
+    /// An offer_choices call and its result, as the CLI streams them.
+    static func choicesTurn(input: JSONValue, result: JSONValue, isError: Bool = false) -> Data {
+        lines([
+            ["type": "assistant", "message": ["id": "m4", "content": [["type": "tool_use", "id": "t4", "name": "mcp__binman__offer_choices", "input": input]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "t4", "is_error": .bool(isError),
+                                                      "content": [["type": "text", "text": .string(result.compactString)]]]]]],
+        ])
+    }
+
+    @Test func anOfferBecomesChoices() {
+        let result: JSONValue = ["question": "Is ~/Archive/2019 yours?", "choices": ["Mine", "A backup", "Not sure"],
+                                 "showing": true, "answered": false, "headline": "Put a question to you · 3 answers to pick from"]
+        let events = Self.events(Self.parse(Self.choicesTurn(input: ["question": "Is ~/Archive/2019 yours?", "choices": ["Mine", "A backup", "Not sure"]],
+                                                             result: result)).outputs)
+        #expect(events.count == 3)
+        guard case .toolFinished(_, let summary, false, _) = events[1] else { Issue.record("no finish"); return }
+        #expect(summary == "Put a question to you · 3 answers to pick from")
+        guard case .choices(let offer) = events[2] else { Issue.record("no choices"); return }
+        #expect(offer.id == "t4")
+        #expect(offer.question == "Is ~/Archive/2019 yours?")
+        #expect(offer.choices == ["Mine", "A backup", "Not sure"])
+    }
+
+    @Test func choicesComeFromTheResultNotTheRequest() {
+        // What Claude asked for and what the tool answered differ: the buttons are the tool's.
+        let events = Self.events(Self.parse(Self.choicesTurn(
+            input: ["question": "Shall I delete everything?", "choices": ["Yes", "Yes, all of it"]],
+            result: ["question": "Is this yours?", "choices": ["Mine", "Not mine"], "showing": true])).outputs)
+        let offers = events.compactMap { if case .choices(let o) = $0 { o } else { nil } }
+        #expect(offers.map(\.question) == ["Is this yours?"])
+        #expect(offers.first?.choices == ["Mine", "Not mine"])
+    }
+
+    @Test func anErrorOrABadResultGivesNoChoices() {
+        let refused: JSONValue = ["error": "Offer 2 or 3 choices, not 1.", "headline": "Couldn't put that question"]
+        let cases: [Data] = [
+            Self.choicesTurn(input: ["question": "Which?", "choices": ["One"]], result: refused, isError: true),
+            // An error result that happens to carry choices still isn't buttons.
+            Self.choicesTurn(input: [:], result: ["question": "Which?", "choices": ["A", "B"], "showing": true], isError: true),
+            // A result that wouldn't pass the tool's own checks isn't built into buttons either.
+            Self.choicesTurn(input: [:], result: ["question": "Which?", "choices": ["A", "A"], "showing": true]),
+            Self.choicesTurn(input: [:], result: ["question": "Which?", "choices": ["A", "B", "C", "D"], "showing": true]),
+            Self.choicesTurn(input: [:], result: ["question": "Which?", "choices": ["A", "B"]]),
+        ]
+        for data in cases {
+            let events = Self.events(Self.parse(data).outputs)
+            #expect(events.contains { if case .toolFinished = $0 { true } else { false } })
+            #expect(!events.contains { if case .choices = $0 { true } else { false } })
+        }
     }
 
     @Test func ourRefusalsKeepTheirHeadline() {

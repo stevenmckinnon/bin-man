@@ -1283,6 +1283,7 @@ public enum Voice {
         case "what_changed":
             let days = input["since_days"].map { Args(.object(["d": $0])).int("d", default: 7, in: 1...180) } ?? 7
             return "Looking back over the last \(days == 1 ? "day" : "\(days) days")…"
+        case "offer_choices": return "Working out how to put it to you…"
         default: return "Using \(name.replacingOccurrences(of: "_", with: " "))…"
         }
     }

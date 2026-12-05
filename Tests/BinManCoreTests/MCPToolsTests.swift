@@ -739,12 +739,83 @@ extension MCPTools.Outcome {
         #expect(!FileManager.default.fileExists(atPath: mac.support.appendingPathComponent(DecisionsStore.fileName).path))
     }
 
+    // MARK: offer_choices
+
+    @Test func offerChoicesAcceptsTwoOrThree() throws {
+        for choices: [JSONValue] in [["Mine", "A backup"], ["Mine", "A backup", "Not sure"]] {
+            let out = mac.call("offer_choices", ["question": "Is ~/Archive/2019 yours?", "choices": .array(choices)])
+            #expect(!out.isError)
+            #expect(out.result["question"] == "Is ~/Archive/2019 yours?")
+            #expect(out.result["choices"] == .array(choices))
+            #expect(out.result["showing"] == true)
+            #expect(out.result["answered"] == false)
+            // Says nothing's been answered and to stop and wait; and that a second call replaces it.
+            let note = try #require(out.result["note"]?.string)
+            #expect(note.contains("Nothing has been answered yet"))
+            #expect(note.contains("End your reply now and wait"))
+            #expect(note.contains("replaces"))
+            #expect(out.result["headline"]?.string?.contains("\(choices.count) answers") == true)
+        }
+    }
+
+    @Test func offerChoicesRefusesTheWrongCount() {
+        for choices: [JSONValue] in [[], ["Only one"], ["One", "Two", "Three", "Four"]] {
+            let out = mac.call("offer_choices", ["question": "Which?", "choices": .array(choices)])
+            #expect(out.isError)
+            #expect(out.result["error"]?.string?.contains("Offer 2 or 3 choices, not \(choices.count)") == true)
+            #expect(out.result["headline"] == "Couldn't put that question")
+        }
+        #expect(mac.call("offer_choices", ["question": "Which?"]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": "Yes, No"]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["Yes", 2]]).isError)
+    }
+
+    @Test func offerChoicesChecksLengths() {
+        let label40 = String(repeating: "a", count: 40), label41 = String(repeating: "a", count: 41)
+        let q140 = String(repeating: "q", count: 139) + "?", q141 = String(repeating: "q", count: 140) + "?"
+        #expect(!mac.call("offer_choices", ["question": .string(q140), "choices": [.string(label40), "b"]]).isError)
+        let longLabel = mac.call("offer_choices", ["question": "Which?", "choices": [.string(label41), "b"]])
+        #expect(longLabel.isError)
+        #expect(longLabel.result["error"]?.string?.contains("40 characters or fewer") == true)
+        let longQuestion = mac.call("offer_choices", ["question": .string(q141), "choices": ["a", "b"]])
+        #expect(longQuestion.isError)
+        #expect(longQuestion.result["error"]?.string?.contains("141 characters") == true)
+        #expect(mac.call("offer_choices", ["question": "   \n ", "choices": ["a", "b"]]).isError)
+        #expect(mac.call("offer_choices", ["choices": ["a", "b"]]).isError)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["a", "  \n\t "]]).isError)
+        // Counted after tidying: padding doesn't make a label too long.
+        #expect(!mac.call("offer_choices", ["question": "Which?", "choices": [.string("   " + label40 + "\n\n"), "b"]]).isError)
+    }
+
+    @Test func offerChoicesRefusesDuplicates() {
+        let same = mac.call("offer_choices", ["question": "Which?", "choices": ["Keep it", "keep  it"]])
+        #expect(same.isError)
+        #expect(same.result["error"]?.string?.contains("offered twice") == true)
+        #expect(mac.call("offer_choices", ["question": "Which?", "choices": ["Keep it", "Bin it", "Keep it\n"]]).isError)
+    }
+
+    @Test func offerChoicesTidiesWhitespaceAndNewlines() {
+        let out = mac.call("offer_choices", ["question": "  Is this\nyours,\r\n  or a   backup?  ",
+                                             "choices": ["  Mine,\nkeep it ", "\tA backup\t"]])
+        #expect(!out.isError)
+        #expect(out.result["question"] == "Is this yours, or a backup?")
+        #expect(out.result["choices"] == ["Mine, keep it", "A backup"])
+    }
+
+    @Test func offerChoicesChangesNothing() throws {
+        try mac.file("Archive/2019/photo.jpg")
+        let before = try FileManager.default.subpathsOfDirectory(atPath: mac.root.url.path).sorted()
+        _ = mac.call("offer_choices", ["question": "Is ~/Archive/2019 yours?", "choices": ["Mine", "A backup"]])
+        _ = mac.call("offer_choices", ["question": "", "choices": ["Mine"]])
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: mac.root.url.path).sorted() == before)
+    }
+
     // MARK: Definitions
 
     @Test func everyToolHasAnObjectSchemaAndADescription() {
         #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
                                                     "find_dev_leftovers", "find_app_leftovers", "preview_uninstall", "memory_overview",
-                                                    "propose_cleanup", "what_changed"])
+                                                    "propose_cleanup", "what_changed", "offer_choices"])
         for d in MCPTools.definitions {
             #expect(d.inputSchema["type"] == "object", "\(d.name)")
             #expect(d.description.count > 80, "\(d.name)")
