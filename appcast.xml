@@ -3,6 +3,26 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.17.0</title>
+            <pubDate>Sat, 05 Dec 2026 23:21:49 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.17.0</link>
+            <sparkle:version>0.17.0</sparkle:version>
+            <sparkle:shortVersionString>0.17.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Head office starts keeping notes.
+
+- **Ask me what's grown.** I now remember each look round that finishes: one a day for two weeks, then one a week for six months. So "what's grown since last week?" gets a real answer, with how far back I can actually compare. If a bin shrank because you collected, I say so.
+- **A no stays a no for a while.** Leave something unticked on a card, press "Not now", take it back in, or put it back from a haul, and I won't suggest it again after a new chat. That lasts six months, unless you bring it up yourself.
+- **"Not now, ask me again later."** New on a card's rows (right-click). I leave it for three months, then I may ask again. It isn't the keep list: nothing stops you binning it.
+- **Settings › Turned down** lists what I've been told no about, with "Suggest again" for one and "Forget all" for the lot.
+- **I can ask instead of guessing.** When it depends on something only you know (is that folder yours, or a copy?), I put two or three answers under my message as buttons. A click says it for you; typing works too.
+- **What I keep, and where.** Two new files beside my other records, on your Mac only: the looks round (bin totals and each bin's 40 biggest things) and what you turned down (the path, what happened, when). None of Claude's words go in either. PRIVACY.md has the detail.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.17.0/Bin-Man-0.17.0.dmg" length="11297273" type="application/octet-stream" sparkle:edSignature="LgYlQWqhEK6BMpcbt/NVi3WHpkxR3jm21xdsaUTCPxSnPxsH+rS0OJ7FpZXM5JbsgzOq0gizbWhq4Pu1y7W4Cw=="/>
+        </item>
+        <item>
             <title>0.16.1</title>
             <pubDate>Thu, 03 Dec 2026 23:16:06 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.16.1</link>
