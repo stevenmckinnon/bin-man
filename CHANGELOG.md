@@ -2,6 +2,11 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## Unreleased
+
+- New: head office can say what's changed. Each scan that finishes is remembered (one a day for two weeks, then one a week for six months), so ask "what's grown since last week?" and he compares, says how far back the comparison really goes, and knows a bin that shrank because you collected from one that shrank by itself. The first message of a chat mentions a bin that has moved by a gigabyte or more. It's kept in `scan-history.json` beside the other records and never leaves your Mac except through that tool.
+- For developers: `ScanSnapshot`, `ScanHistory` (`adding`, `changes(since:now:)`, both pure), `ScanChanges` and `ScanHistoryStore` in `ScanHistory.swift`; the read-only `what_changed(since_days)` tool, appended after the others so the tool order is otherwise unchanged; `ToolEnvironment.scanHistory`; `HaulHistory(directory:readOnly:)`; `HeadOffice.briefing(changes:)`. `ScanHistoryTests`.
+
 ## 0.16.1 (2026-12-03)
 
 - Fixed: a chat turn stopped by the turn limit or the spending guard was shown as a lost signal. He now says it ran past his limit.

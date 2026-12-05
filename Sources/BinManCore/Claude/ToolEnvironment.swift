@@ -5,7 +5,8 @@ import Foundation
 public struct ToolEnvironment: Sendable {
     /// The user's home. Everything the tools look at must be inside it (`PathPolicy`).
     public var home: URL
-    /// Where the app keeps `kerb.json`, `keep.json` and `last-scan.json`. Nil: no records.
+    /// Where the app keeps `kerb.json`, `keep.json`, `last-scan.json`, `scan-history.json` and
+    /// `history.json`. Nil: no records.
     public var supportDirectory: URL?
     /// Folders holding installed apps, for `find_app_leftovers`.
     public var appFolders: [URL]
@@ -80,6 +81,16 @@ public struct ToolEnvironment: Sendable {
 
     var lastScan: LastScanFile? {
         supportDirectory.flatMap { LastScanStore(url: $0.appendingPathComponent("last-scan.json")).load() }
+    }
+
+    /// The looks round the app has kept, for `what_changed`. Empty when there's no record.
+    var scanHistory: ScanHistory {
+        supportDirectory.map { ScanHistoryStore(directory: $0, readOnly: true).history } ?? ScanHistory()
+    }
+
+    /// What was collected, for `what_changed` to tell a collection from a bin shrinking by itself.
+    var haulHistory: HaulHistory? {
+        supportDirectory.map { HaulHistory(directory: $0, readOnly: true) }
     }
 }
 

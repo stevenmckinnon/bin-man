@@ -47,6 +47,13 @@ public enum HeadOffice {
          find_dev_leftovers for old project build folders, find_app_leftovers for what uninstalled apps left \
          behind, memory_overview for memory (RAM). Use as few calls as answer the question; don't tour the whole disk.
          """),
+        ("Head office remembers: the app keeps a look a day from finished scans, so he can answer \"what's grown?\" from records instead of guessing. The comparison may not reach as far back as asked, and a bin that shrank because the user collected didn't shrink by itself; saying otherwise would be a confident wrong answer.",
+         """
+         When asked what's grown, what's changed or what's come back, call what_changed (since_days to match \
+         the question). Say how far back the comparison really goes (compared_days and the dates), especially \
+         when it's less than was asked. A bin that shrank by about what collected_between shows shrank because \
+         the user collected, not by itself. Sizes are what the bins found, not the whole disk.
+         """),
         ("0.13: the street has an \"Old projects\" bin that finds the same rubble find_dev_leftovers does (one implementation). Proposing what the bin already shows is noise; say where it is instead.",
          """
          The street has an "Old projects" bin: build and dependency folders (node_modules, .build, target, Pods \
@@ -124,8 +131,11 @@ public enum HeadOffice {
     /// A short note on the state of things, sent ahead of the first message of a conversation so
     /// head office knows the lie of the land without a tool call. Follow-ups don't repeat it; the
     /// conversation already has it.
+    ///
+    /// `changes` is the app's latest comparison of looks round (`ScanHistory.changes`); it adds one line
+    /// only when the looks are at least a day apart and a bin moved by a gigabyte or more.
     public static func briefing(disk: DiskStats?, results: [ScanResult], kerb: KerbStore, binDay: String?,
-                                keepCount: Int, now: Date = Date()) -> String {
+                                keepCount: Int, changes: ScanChanges? = nil, now: Date = Date()) -> String {
         var lines = ["[Bin Man's notes on this Mac right now. Not from the user; for context.]"]
         if let disk {
             lines.append("Disk: \(disk.available.bytesString) free of \(disk.total.bytesString) (\(Int((disk.usedFraction * 100).rounded()))% used).")
@@ -141,6 +151,7 @@ public enum HeadOffice {
             }
             lines.append("Last scan (\(when)): " + bins.joined(separator: "; ") + ".")
         }
+        if let line = changeLine(changes, results: results) { lines.append(line) }
         lines.append(kerb.isEmpty ? "On the kerb: nothing."
                      : "On the kerb: \(kerb.count) item\(kerb.count == 1 ? "" : "s"), \(kerb.totalBytes.bytesString), waiting for collection (nothing moved yet).")
         lines.append("Bin day: \(binDay ?? "not set").")
@@ -148,6 +159,22 @@ public enum HeadOffice {
         lines.append("")
         lines.append("[The user's message]")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// A bin has to move this much to be worth a line in the briefing.
+    static let briefingChangeFloor: Int64 = 1_000_000_000
+
+    /// "Biggest change between looks round (2026-11-28 to 2026-12-05): Xcode grew 3.2 GB." Nil when
+    /// there's nothing worth saying: looks less than a day apart, or no bin moved by a gigabyte.
+    static func changeLine(_ changes: ScanChanges?, results: [ScanResult]) -> String? {
+        guard let changes, changes.comparedDays >= 1,
+              let top = changes.bins.first, abs(top.change) >= briefingChangeFloor else { return nil }
+        let name = results.first { $0.id == top.id }?.category.name ?? top.id
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let moved = top.change > 0 ? "grew \(top.change.bytesString)" : "shrank \((-top.change).bytesString)"
+        return "Biggest change between looks round (\(day.string(from: changes.from.takenAt)) to \(day.string(from: changes.to.takenAt))): \(name) \(moved). what_changed has the rest."
     }
 }
 

@@ -309,6 +309,7 @@ final class BinManModel {
         // People who had Bin Man before the shelf get their trophies quietly, not a parade.
         checkTrophies(celebrate: false)
         await loadLastScan()
+        updateLooks(adding: nil)
         await kerb.refreshRestorable()
         if !dropped.isEmpty { speech = Voice.kerbTidied(dropped.count) }
         // The welcome starts the first look round itself, once it's explained the permission prompts.
@@ -367,6 +368,11 @@ final class BinManModel {
         log.info("Scan finished in \(Date().timeIntervalSince(started), format: .fixed(precision: 2))s")
         pendingSave?.cancel()
         saveLastScan()
+        // Only a look round that reached every bin is remembered: a partial one would read as shrinking.
+        let fresh = results.filter { $0.scannedAt >= started }
+        if bins.filter({ !$0.isHandPicked }).allSatisfy({ bin in fresh.contains { $0.id == bin.id } }) {
+            updateLooks(adding: ScanSnapshot(results: fresh, disk: disk))
+        }
 
         let safe = results.filter { $0.category.safety == .safe }.reduce(0) { $0 + $1.totalBytes }
         var character = settings.character
@@ -461,6 +467,32 @@ final class BinManModel {
             do { try store.save(file) } catch {
                 log.error("Couldn't save last scan: \(error.localizedDescription, privacy: .private)")
             }
+        }
+    }
+
+    /// The latest comparison of looks round (the last week's, or as far back as there is), for head
+    /// office's briefing. Worked out off the main thread at launch and whenever a look is recorded.
+    @ObservationIgnored private(set) var scanChanges: ScanChanges?
+    /// Each update waits for the one before, so two scans close together can't lose a look.
+    @ObservationIgnored private var looksUpdate: Task<Void, Never>?
+
+    /// Adds a finished scan to `scan-history.json` (nil: just reads it), then refreshes `scanChanges`.
+    /// A failure to save is logged; it never gets in the way of the scan being shown.
+    private func updateLooks(adding snapshot: ScanSnapshot?) {
+        let previous = looksUpdate, directory = SupportFiles.defaultDirectory, log = log
+        looksUpdate = Task { [weak self] in
+            await previous?.value
+            let changes = await Task.detached(priority: .utility) { () -> ScanChanges? in
+                var store = ScanHistoryStore(directory: directory)
+                if let snapshot {
+                    store.add(snapshot)
+                    do { try store.save() } catch {
+                        log.error("Couldn't save scan history: \(error.localizedDescription, privacy: .private)")
+                    }
+                }
+                return store.history.changes(since: 7, now: Date())
+            }.value
+            self?.scanChanges = changes
         }
     }
 

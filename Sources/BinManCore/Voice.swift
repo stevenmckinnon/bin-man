@@ -1280,6 +1280,9 @@ public enum Voice {
         case "find_app_leftovers": return "Looking for what removed apps left behind…"
         case "propose_cleanup": return "Writing up a proposal…"
         case "memory_overview": return "Checking how the memory's doing…"
+        case "what_changed":
+            let days = input["since_days"].map { Args(.object(["d": $0])).int("d", default: 7, in: 1...180) } ?? 7
+            return "Looking back over the last \(days == 1 ? "day" : "\(days) days")…"
         default: return "Using \(name.replacingOccurrences(of: "_", with: " "))…"
         }
     }

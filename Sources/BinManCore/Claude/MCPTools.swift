@@ -197,6 +197,26 @@ public struct MCPTools: Sendable {
                 "required": ["title", "summary", "items", "confidence"],
                 "additionalProperties": false,
             ]),
+        // Appended last so the tools before it, and the prompt cache prefix they make, stay as they were.
+        Definition(
+            name: "what_changed",
+            description: """
+            What grew, shrank, turned up or went between Bin Man's looks round, read-only. Compares the latest \
+            finished scan with the latest one at least `since_days` days before it (or the oldest kept, and says \
+            so): each bin's size then and now, free space then and now, and the items whose size changed most \
+            (grown, shrunk, new, gone; only among each bin's 40 biggest). `collected_between` is what the user \
+            collected between the two looks: a bin that shrank by about that much shrank because they collected. \
+            Kept and private things aren't named, only counted. One look is kept a day for two weeks, then one a \
+            week for six months.
+            """,
+            inputSchema: [
+                "type": "object",
+                "properties": [
+                    "since_days": ["type": "integer", "minimum": 1, "maximum": 180, "default": 7,
+                                   "description": "How many days back to compare with. Default 7."],
+                ],
+                "additionalProperties": false,
+            ]),
     ]
 
     // MARK: Calling
@@ -214,6 +234,7 @@ public struct MCPTools: Sendable {
         case "preview_uninstall": return previewUninstall(args)
         case "propose_cleanup": return proposeCleanup(args)
         case "memory_overview": return memoryOverview()
+        case "what_changed": return whatChanged(args)
         default: return nil
         }
     }
@@ -705,6 +726,117 @@ public struct MCPTools: Sendable {
         out["headline"] = .string(headline)
         return Self.success(out)
     }
+
+    // MARK: what_changed
+
+    /// Items listed at most, across bins.
+    static let changedItemLimit = 15
+    /// Bins that moved less than this aren't listed: scans differ by a few kilobytes all the time.
+    static let binChangeFloor: Int64 = 1_000_000
+
+    func whatChanged(_ args: Args) -> Outcome {
+        let env = environment, format = format, now = env.now()
+        let days = args.int("since_days", default: 7, in: 1...180)
+        let history = env.scanHistory
+        guard let changes = history.changes(since: days, now: now) else {
+            // Not an error: there's simply nothing to compare yet.
+            if let only = history.snapshots.last(where: { $0.takenAt <= now }) {
+                return Self.success([
+                    "looks_saved": 1, "asked_days": .int(Int64(days)),
+                    "only_look": .string(format.ago(only.takenAt)), "only_look_iso": .string(ToolFormat.iso.string(from: only.takenAt)),
+                    "note": "Bin Man has only one look round saved so far, so there's nothing to compare it with. A finished scan on another day gives him a second.",
+                    "headline": .string("Only one look round so far (\(format.ago(only.takenAt)))"),
+                ])
+            }
+            return Self.success([
+                "looks_saved": 0, "asked_days": .int(Int64(days)),
+                "note": "No looks round saved yet. One is kept from each scan that finishes; the user can press Scan in Bin Man.",
+                "headline": "No looks round saved yet",
+            ])
+        }
+        let policy = env.policy
+        let names = Dictionary((env.lastScan?.bins ?? []).map { ($0.id, $0.name) }) { a, _ in a }
+        func name(_ id: String) -> String { names[id] ?? id }
+        func signed(_ bytes: Int64) -> String {
+            bytes > 0 ? "+" + ToolFormat.size(bytes) : bytes < 0 ? "-" + ToolFormat.size(-bytes) : "no change"
+        }
+        func sizes(was: Int64, now: Int64) -> [String: JSONValue] {
+            ["was": .string(ToolFormat.size(was)), "was_bytes": .int(was), "now": .string(ToolFormat.size(now)), "now_bytes": .int(now),
+             "change": .string(signed(now - was)), "change_bytes": .int(now - was)]
+        }
+
+        // What went on collection between the two looks, less what was put back.
+        var collectedBytes: Int64 = 0, collectedItems = 0
+        var collectedByBin: [String: Int64] = [:]
+        for haul in env.haulHistory?.hauls ?? [] where haul.date > changes.from.takenAt && haul.date <= changes.to.takenAt {
+            for item in haul.items where !item.restored {
+                collectedBytes += item.bytes
+                collectedItems += 1
+                collectedByBin[item.binID, default: 0] += item.bytes
+            }
+        }
+
+        let movedBins = changes.bins.filter { abs($0.change) >= Self.binChangeFloor }
+        let bins: [JSONValue] = movedBins.map { bin in
+            var f: [String: JSONValue] = ["name": .string(name(bin.id)), "id": .string(bin.id)]
+            f.merge(sizes(was: bin.was, now: bin.now)) { a, _ in a }
+            if let collected = collectedByBin[bin.id], collected > 0 {
+                f["collected_between"] = .string(ToolFormat.size(collected))
+                f["collected_between_bytes"] = .int(collected)
+            }
+            return .object(f)
+        }
+
+        // Names only for what may be named: nothing private, nothing kept (counted instead). Checked by
+        // spelling, since something gone isn't there to resolve; recorded paths were resolved when scanned.
+        var leftOutKept = 0, leftOutPrivate = 0
+        var items: [JSONValue] = []
+        for item in changes.items {
+            if !policy.mayListResolved(item.path) { leftOutPrivate += 1; continue }
+            if policy.keep.entry(touchingResolved: item.path) != nil { leftOutKept += 1; continue }
+            guard items.count < Self.changedItemLimit else { continue }
+            var f: [String: JSONValue] = ["path": .string(format.display(item.path)), "bin": .string(name(item.binID)),
+                                          "bin_id": .string(item.binID), "status": .string(item.status.rawValue)]
+            f.merge(sizes(was: item.was, now: item.now)) { a, _ in a }
+            items.append(.object(f))
+        }
+        let nameable = changes.items.count - leftOutKept - leftOutPrivate
+
+        var out: [String: JSONValue] = [
+            "from": .string(format.ago(changes.from.takenAt)), "from_iso": .string(ToolFormat.iso.string(from: changes.from.takenAt)),
+            "to": .string(format.ago(changes.to.takenAt)), "to_iso": .string(ToolFormat.iso.string(from: changes.to.takenAt)),
+            "compared_days": .int(Int64(changes.comparedDays)), "asked_days": .int(Int64(days)),
+            "bins": .array(bins), "items": .array(items),
+            "items_changed": .int(Int64(nameable)), "items_shown": .int(Int64(items.count)),
+            "collected_between": [
+                "size": .string(ToolFormat.size(collectedBytes)), "bytes": .int(collectedBytes), "items": .int(Int64(collectedItems)),
+                "note": "Collected by the user between the two looks, less anything put back. A bin that shrank by about this much shrank because of that, not by itself.",
+            ],
+            "note": "Bin sizes are what Bin Man's bins found, not the whole disk. Items are only those among each bin's 40 biggest at either look; bins that moved less than 1 MB aren't listed.",
+        ]
+        if let free = changes.freeSpaceChange, let was = changes.from.freeBytes, let then = changes.to.freeBytes {
+            out["free_space_change"] = .string(signed(free))
+            out["free_space_change_bytes"] = .int(free)
+            out["free_was"] = .string(ToolFormat.size(was))
+            out["free_now"] = .string(ToolFormat.size(then))
+        }
+        if leftOutKept > 0 { out["left_out_kept"] = .int(Int64(leftOutKept)) }
+        if leftOutPrivate > 0 { out["left_out_private"] = .int(Int64(leftOutPrivate)) }
+        if !changes.reachesBack {
+            out["note_reach"] = .string("The oldest look saved is from \(format.ago(changes.from.takenAt)), so this covers \(Self.days(changes.comparedDays)), not the \(Self.days(days)) asked for.")
+        }
+        var headline = changes.comparedDays == 0 ? "Looked at what changed since earlier today"
+            : "Looked at what changed over \(Self.days(changes.comparedDays))"
+        if let top = movedBins.first {
+            headline += " · \(name(top.id)) \(signed(top.change))"
+        } else {
+            headline += " · nothing much"
+        }
+        out["headline"] = .string(headline)
+        return Self.success(out)
+    }
+
+    static func days(_ n: Int) -> String { "\(n) day\(n == 1 ? "" : "s")" }
 
     // MARK: propose_cleanup
 

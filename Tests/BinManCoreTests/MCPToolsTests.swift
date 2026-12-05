@@ -529,12 +529,117 @@ extension MCPTools.Outcome {
         #expect(FileManager.default.fileExists(atPath: keepFile.path))   // the app deals with it, not us
     }
 
+    // MARK: what_changed
+
+    /// Two looks a week apart, saved where the app keeps them, and the clock set to the newer one.
+    @discardableResult
+    func twoLooks(old: [ScanSnapshot.Bin], new: [ScanSnapshot.Bin], oldFree: Int64? = 300_000_000_000,
+                  newFree: Int64? = 250_000_000_000) throws -> (from: Date, to: Date) {
+        let to = Date(timeIntervalSince1970: 1_796_461_200), from = to.addingTimeInterval(-7 * 86_400)
+        let history = ScanHistory(snapshots: [ScanSnapshot(takenAt: from, freeBytes: oldFree, bins: old),
+                                              ScanSnapshot(takenAt: to, freeBytes: newFree, bins: new)])
+        var store = ScanHistoryStore(directory: mac.support)
+        for s in history.snapshots { store.add(s) }
+        try store.save()
+        mac.now = to.addingTimeInterval(3_600)
+        return (from, to)
+    }
+
+    func look(_ id: String, _ items: [(String, Int64)], count: Int? = nil) -> ScanSnapshot.Bin {
+        ScanSnapshot.Bin(id: id, totalBytes: items.reduce(0) { $0 + $1.1 }, itemCount: count ?? items.count,
+                         items: items.map { ScanSnapshot.Item(path: mac.home.appendingPathComponent($0.0).path, bytes: $0.1) })
+    }
+
+    @Test func whatChangedComparesTwoLooks() throws {
+        try twoLooks(old: [look("caches", [("Library/Caches/Big", 1_000_000_000), ("Library/Caches/Gone", 20_000_000)]),
+                           look("logs", [("Library/Logs/a", 1_000)])],
+                     new: [look("caches", [("Library/Caches/Big", 4_000_000_000), ("Library/Caches/New", 50_000_000)]),
+                           look("logs", [("Library/Logs/a", 2_000)])])
+        let out = mac.call("what_changed")
+        #expect(!out.isError)
+        let r = out.result
+        #expect(r["compared_days"] == 7 && r["asked_days"] == 7)
+        #expect(r["from"] == "7 days ago" && r["to"] == "today")
+        #expect(r["from_iso"]?.string?.hasPrefix("2026-11-28") == true)
+        #expect(r["free_space_change_bytes"] == .int(-50_000_000_000))
+        // Logs moved by a kilobyte: not listed.
+        let bins = try #require(r["bins"]?.array)
+        #expect(bins.count == 1)
+        #expect(bins[0]["id"] == "caches" && bins[0]["change_bytes"] == .int(3_030_000_000))
+        #expect(bins[0]["was_bytes"] == .int(1_020_000_000) && bins[0]["now_bytes"] == .int(4_050_000_000))
+        let items = try #require(r["items"]?.array)
+        #expect(items.map { $0["path"]?.string } == ["~/Library/Caches/Big", "~/Library/Caches/New", "~/Library/Caches/Gone", "~/Library/Logs/a"])
+        #expect(items.map { $0["status"]?.string } == ["grown", "new", "gone", "grown"])
+        #expect(r["collected_between"]?["bytes"] == 0)
+        #expect(r["note_reach"] == nil)
+        #expect(r["headline"]?.string?.contains("7 days") == true)
+        #expect(r["headline"]?.string?.contains("caches +3") == true)
+        // Asked further back than there is: it says so.
+        let far = mac.call("what_changed", ["since_days": 30]).result
+        #expect(far["compared_days"] == 7 && far["asked_days"] == 30)
+        #expect(far["note_reach"]?.string?.contains("not the 30 days asked for") == true)
+        // Out of range is clamped, not refused.
+        #expect(mac.call("what_changed", ["since_days": 9_999]).result["asked_days"] == 180)
+    }
+
+    @Test func whatChangedWithOneLookOrNone() throws {
+        let none = mac.call("what_changed")
+        #expect(!none.isError)
+        #expect(none.result["looks_saved"] == 0)
+        #expect(none.result["headline"] == "No looks round saved yet")
+
+        var store = ScanHistoryStore(directory: mac.support)
+        store.add(ScanSnapshot(takenAt: mac.now.addingTimeInterval(-2 * 86_400), freeBytes: 1, bins: []))
+        try store.save()
+        let one = mac.call("what_changed")
+        #expect(!one.isError)
+        #expect(one.result["looks_saved"] == 1)
+        #expect(one.result["only_look"] == "2 days ago")
+        #expect(one.result["headline"] == "Only one look round so far (2 days ago)")
+    }
+
+    @Test func whatChangedNamesNothingKeptOrPrivate() throws {
+        try mac.dir("Library/Caches/Kept")
+        try mac.keep("Library/Caches/Kept")
+        try twoLooks(old: [look("caches", [("Library/Caches/Kept", 10_000_000), ("Library/Caches/Open", 10_000_000)]),
+                           look("big", [(".ssh/huge", 10_000_000)])],
+                     new: [look("caches", [("Library/Caches/Kept", 90_000_000), ("Library/Caches/Open", 30_000_000)]),
+                           look("big", [(".ssh/huge", 70_000_000)])],
+                     oldFree: nil)
+        let r = mac.call("what_changed").result
+        let text = r.compactString
+        #expect(!text.contains("Kept") && !text.contains(".ssh"))
+        #expect(r["items"]?.array?.map { $0["path"]?.string } == ["~/Library/Caches/Open"])
+        #expect(r["left_out_kept"] == 1 && r["left_out_private"] == 1)
+        #expect(r["free_space_change"] == nil)   // not known then
+    }
+
+    @Test func whatChangedCountsWhatWasCollectedBetween() throws {
+        let (from, to) = try twoLooks(old: [look("caches", [("Library/Caches/A", 3_000_000_000)])],
+                                      new: [look("caches", [("Library/Caches/A", 1_000_000_000)])])
+        var history = HaulHistory(directory: mac.support)
+        let path = mac.home.appendingPathComponent("Library/Caches/A/x").path
+        func item(_ bytes: Int64, restored: Bool = false) -> Haul.Item {
+            Haul.Item(originalPath: path, bytes: bytes, trashPath: nil, binID: "caches", restored: restored)
+        }
+        history.record(Haul(date: from.addingTimeInterval(-60), trigger: .manual, items: [item(5)]))         // before: not counted
+        history.record(Haul(date: from.addingTimeInterval(86_400), trigger: .manual, items: [item(1_500_000_000), item(400_000_000, restored: true)]))
+        history.record(Haul(date: to.addingTimeInterval(-60), trigger: .binDay, items: [item(500_000_000)]))
+        history.record(Haul(date: to.addingTimeInterval(60), trigger: .manual, items: [item(7)]))           // after: not counted
+        try history.save()
+        let r = mac.call("what_changed").result
+        #expect(r["collected_between"]?["bytes"] == .int(2_000_000_000))
+        #expect(r["collected_between"]?["items"] == 2)
+        #expect(r["bins"]?.array?.first?["collected_between_bytes"] == .int(2_000_000_000))
+        #expect(r["bins"]?.array?.first?["change_bytes"] == .int(-2_000_000_000))
+    }
+
     // MARK: Definitions
 
     @Test func everyToolHasAnObjectSchemaAndADescription() {
         #expect(MCPTools.definitions.map(\.name) == ["disk_overview", "list_folder", "measure", "largest_items",
                                                     "find_dev_leftovers", "find_app_leftovers", "preview_uninstall", "memory_overview",
-                                                    "propose_cleanup"])
+                                                    "propose_cleanup", "what_changed"])
         for d in MCPTools.definitions {
             #expect(d.inputSchema["type"] == "object", "\(d.name)")
             #expect(d.description.count > 80, "\(d.name)")

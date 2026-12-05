@@ -204,11 +204,12 @@ public struct HaulHistory: Sendable {
     public private(set) var importedLegacy = false
     public private(set) var loadProblem: String?
 
-    public init(directory: URL? = SupportFiles.defaultDirectory, cap: Int = HaulHistory.defaultCap) {
+    /// `readOnly` never moves an unreadable file aside: for head office's tools, which only look.
+    public init(directory: URL? = SupportFiles.defaultDirectory, cap: Int = HaulHistory.defaultCap, readOnly: Bool = false) {
         self.cap = max(1, cap)
         fileURL = directory?.appendingPathComponent(Self.fileName)
         guard let fileURL else { return }
-        switch VersionedJSON.read(File.self, from: fileURL, version: Self.version) {
+        switch VersionedJSON.read(File.self, from: fileURL, version: Self.version, setAside: !readOnly) {
         case .missing: break
         case .loaded(let file):
             hauls = file.hauls

@@ -24,7 +24,37 @@ import Testing
         #expect(empty.contains("Bin day: not set."))
     }
 
+    @Test func theBriefingMentionsABigChangeBetweenLooksOnly() throws {
+        let dir = try TempDir()
+        let xcode = bin("xcode", [CleanupSource(id: "x", name: "x", root: dir.path("X"))])
+        let results = [ScanResult(category: xcode, items: [], scannedAt: Date())]
+        let to = Date(timeIntervalSince1970: 1_796_461_200)
+        func changes(_ was: Int64, _ now: Int64, daysApart: Int) -> ScanChanges {
+            let a = ScanSnapshot(takenAt: to.addingTimeInterval(-Double(daysApart) * 86_400), freeBytes: nil,
+                                 bins: [ScanSnapshot.Bin(id: "xcode", totalBytes: was, itemCount: 0, items: [])])
+            let b = ScanSnapshot(takenAt: to, freeBytes: nil, bins: [ScanSnapshot.Bin(id: "xcode", totalBytes: now, itemCount: 0, items: [])])
+            return ScanChanges(from: a, to: b, askedDays: 7, comparedDays: daysApart)
+        }
+        func brief(_ c: ScanChanges?) -> String {
+            HeadOffice.briefing(disk: nil, results: results, kerb: KerbStore(items: []), binDay: nil, keepCount: 0, changes: c)
+        }
+        let grew = brief(changes(1_000_000_000, 4_200_000_000, daysApart: 7))
+        // Dates are the user's own days.
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let span = "(\(day.string(from: to.addingTimeInterval(-7 * 86_400))) to \(day.string(from: to)))"
+        #expect(grew.contains("Biggest change between looks round \(span): xcode grew 3.2 GB."))
+        #expect(brief(changes(4_000_000_000, 1_000_000_000, daysApart: 3)).contains("xcode shrank 3 GB"))
+        // Under a gigabyte, or looks less than a day apart: nothing said.
+        #expect(!brief(changes(1_000_000_000, 1_900_000_000, daysApart: 7)).contains("Biggest change"))
+        #expect(!brief(changes(1_000_000_000, 9_000_000_000, daysApart: 0)).contains("Biggest change"))
+        #expect(!brief(nil).contains("Biggest change"))
+    }
+
     @Test func runningLinesNameWhatHesLookingAt() {
+        #expect(Voice.toolRunning("what_changed", input: [:]) == "Looking back over the last 7 days…")
+        #expect(Voice.toolRunning("what_changed", input: ["since_days": 1]) == "Looking back over the last day…")
         #expect(Voice.toolRunning("list_folder", input: ["path": "~/Downloads"]) == "Having a look in ~/Downloads…")
         #expect(Voice.toolRunning("find_dev_leftovers", input: [:]) == "Looking for builder's rubble in ~…")
         #expect(Voice.toolRunning("something_new", input: [:]) == "Using something new…")

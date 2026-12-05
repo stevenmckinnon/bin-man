@@ -496,7 +496,7 @@ final class ChatStore {
                             binDay: settings.nextCollectionWords().map { words in
                                 words + (settings.binDay.collectAutomatically ? " (collects automatically)" : " (asks first)")
                             },
-                            keepCount: model.kerb.keep.entries.count)
+                            keepCount: model.kerb.keep.entries.count, changes: model.scanChanges)
     }
 
     private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
