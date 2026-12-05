@@ -40,6 +40,11 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
     public var uninstall: UninstallTag? {
         if case .uninstall(let tag) = origin { tag } else { nil }
     }
+
+    /// Ticked on one of head office's cards.
+    public var isFromProposal: Bool {
+        if case .proposal = origin { true } else { false }
+    }
 }
 
 /// What makes a kerb item part of an uninstall, and what collection checks it against again.

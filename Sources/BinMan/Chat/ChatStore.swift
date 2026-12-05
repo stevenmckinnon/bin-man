@@ -107,6 +107,8 @@ final class ChatStore {
         var notes: [String: String] = [:]
         /// Items the user chose to keep from this card.
         var kept: Set<String> = []
+        /// Items put off with "Not now, ask me again later".
+        var later: Set<String> = []
         /// What actually went onto the kerb from this card, for "Take them back in".
         var wentOut: [String] = []
         /// When: the kerb items' own `added`.
@@ -328,7 +330,14 @@ final class ChatStore {
     func toggle(_ item: Proposal.Item, in proposalID: String) {
         updateProposal(proposalID) { block in
             guard block.status == .proposed, item.isAccepted, !block.kept.contains(item.path) else { return }
-            if block.ticked.contains(item.path) { block.ticked.remove(item.path) } else { block.ticked.insert(item.path) }
+            if block.ticked.contains(item.path) {
+                block.ticked.remove(item.path)
+            } else {
+                block.ticked.insert(item.path)
+                // Ticked again after "ask me later": the row's note no longer fits. What's remembered
+                // goes only if it actually goes out.
+                if block.later.remove(item.path) != nil { block.notes[item.path] = nil }
+            }
         }
     }
 
@@ -353,13 +362,30 @@ final class ChatStore {
         }
     }
 
-    /// "Not now": the card folds away, and can be brought back.
+    /// "Not now": the card folds away, and can be brought back. What was on it is remembered as
+    /// turned down, so head office doesn't suggest it again after a new chat.
     func dismiss(_ proposalID: String) {
-        updateProposal(proposalID) { if $0.status == .proposed { $0.status = .dismissed } }
+        guard let block = proposalBlock(proposalID), block.status == .proposed else { return }
+        let card = cardPaths(block)
+        updateProposal(proposalID) { $0.status = .dismissed }
+        model.kerb.decide { $0.cardSetAside(card, now: Date()) }
     }
 
     func restore(_ proposalID: String) {
-        updateProposal(proposalID) { if $0.status == .dismissed { $0.status = .proposed } }
+        guard let block = proposalBlock(proposalID), block.status == .dismissed else { return }
+        let card = cardPaths(block)
+        updateProposal(proposalID) { $0.status = .proposed }
+        model.kerb.decide { $0.cardShownAgain(card) }
+    }
+
+    /// A card's paths as the user leaves them, for `Decisions`. Only paths: none of head office's words.
+    private func cardPaths(_ block: ProposalBlock) -> CardPaths {
+        let kerb = model.kerb.kerb
+        let accepted = block.proposal.accepted.map(\.path)
+        let settled = accepted.filter {
+            kerb.contains(path: $0) || kerb.covers(path: $0) || block.notes[$0] == Voice.proposalItemCollected
+        }
+        return CardPaths(accepted: accepted, ticked: block.ticked, kept: block.kept, settled: Set(settled))
     }
 
     /// Puts the ticked items on the kerb, filed like dropped items (the most specific bin that
@@ -368,6 +394,8 @@ final class ChatStore {
     func putOnKerb(_ proposalID: String, ticked: Set<String>? = nil) {
         guard let block = proposalBlock(proposalID), block.status == .proposed, !model.game.isUp else { return }
         let chosen = ticked ?? block.ticked
+        var card = cardPaths(block)
+        card.ticked = chosen
         var added: [String] = [], addedBytes: Int64 = 0
         let now = Date()
         var notes = block.notes
@@ -389,6 +417,7 @@ final class ChatStore {
             $0.wentOut = added
             $0.wentOutAt = now
         }
+        model.kerb.decide { $0.cardPutOut(card, wentOut: added, now: now) }
         model.touch()
         model.speech = Voice.proposalOnKerb(count: added.count, bytes: addedBytes)
     }
@@ -408,6 +437,7 @@ final class ChatStore {
         let standing = standing(block)
         guard !standing.out.isEmpty || !standing.off.isEmpty else { return }
         model.kerb.takeIn(standing.out)
+        if !standing.out.isEmpty { model.kerb.decide { $0.tookIn(standing.out, now: Date()) } }
         updateProposal(proposalID) {
             $0.status = .proposed
             $0.ticked = Set(standing.out + standing.off).subtracting($0.kept)
@@ -427,6 +457,21 @@ final class ChatStore {
             $0.ticked.remove(item.path)
             $0.notes[item.path] = "Kept. Bin Man won't suggest it again."
         }
+    }
+
+    /// "Not now, ask me again later" on a proposal row: unticked, remembered for a few months, and
+    /// noted on the card. Not the keep list: he'll ask again after that.
+    func askLater(_ item: Proposal.Item, in proposalID: String) {
+        guard let block = proposalBlock(proposalID), block.status == .proposed, item.isAccepted,
+              !block.kept.contains(item.path), !block.later.contains(item.path) else { return }
+        let now = Date()
+        let entry = model.kerb.decide { $0.askLater(item.path, now: now) }
+        updateProposal(proposalID) {
+            $0.later.insert(item.path)
+            $0.ticked.remove(item.path)
+            $0.notes[item.path] = Voice.askAgainLater(until: entry.until ?? entry.lapses)
+        }
+        model.touch()
     }
 
     /// "Review" on a settled card: the kerb review in the bottom bar.
@@ -496,7 +541,8 @@ final class ChatStore {
                             binDay: settings.nextCollectionWords().map { words in
                                 words + (settings.binDay.collectAutomatically ? " (collects automatically)" : " (asks first)")
                             },
-                            keepCount: model.kerb.keep.entries.count, changes: model.scanChanges)
+                            keepCount: model.kerb.keep.entries.count, changes: model.scanChanges,
+                            turnedDown: model.kerb.decisions.live(now: Date()).count)
     }
 
     private static func now() -> Double { ProcessInfo.processInfo.systemUptime }

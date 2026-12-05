@@ -14,6 +14,7 @@ enum DevRender {
         app.model.kerb.keep(home.appendingPathComponent("Downloads/Taxes 2019"))
         app.model.kerb.keep(home.appendingPathComponent("Movies/Wedding raw footage"))
         app.model.kerb.forgetUndo()
+        sampleDecisions(app.model.kerb, home: home)
         var scan = app.settings.scan
         scan.disabledBins = ["backups"]
         app.settings.scan = scan
@@ -38,6 +39,7 @@ enum DevRender {
             }
             VStack(alignment: .leading, spacing: 16) {
                 tab("Keep list", KeepListSettings())
+                tab("Turned down", TurnedDownSettings())
                 tab("General", GeneralSettingsView().frame(height: 640))
                 tab("Memory", MemorySettingsView().frame(height: 380))
             }
@@ -46,6 +48,43 @@ enum DevRender {
         .padding(16)
         .background(Color(nsColor: .underPageBackgroundColor))
         Snapshot.write(sheet, to: url)
+        turnedDown(app: app, beside: url)
+    }
+
+    /// Sample "turned down" entries, one of each kind, in memory only (paths by spelling: nothing is
+    /// looked at).
+    private static func sampleDecisions(_ kerb: KerbModel, home: URL) {
+        let now = Date()
+        func path(_ relative: String) -> String { home.appendingPathComponent(relative).path }
+        kerb.decide {
+            $0.record(.putBack, resolvedPath: path("Library/Caches/com.example.Editor"), now: now.addingTimeInterval(-40 * 86_400))
+            $0.record(.dismissed, resolvedPath: path("Downloads/Old installers"), now: now.addingTimeInterval(-17 * 86_400))
+            $0.record(.takenIn, resolvedPath: path("Developer/website/node_modules"), now: now.addingTimeInterval(-6 * 86_400))
+            $0.record(.unticked, resolvedPath: path("Library/Application Support/A Very Long Folder Name From Some Old App That Has Gone"),
+                      now: now.addingTimeInterval(-86_400))
+            $0.askLater(path("Movies/Holiday 2019 exports"), now: now.addingTimeInterval(-3_600))
+        }
+    }
+
+    /// The Turned down page on its own, with entries and empty, light (`out-turned-down.png`) and
+    /// dark (`out-turned-down-dark.png`).
+    private static func turnedDown(app: AppModel, beside url: URL) {
+        let empty = AppModel(persist: false)
+        func page(_ app: AppModel) -> some View {
+            TurnedDownSettings()
+                .environment(app)
+                .environment(app.model)
+                .environment(app.settings)
+                .frame(width: 540)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .border(Color.gray.opacity(0.3))
+        }
+        let sheet = HStack(alignment: .top, spacing: 16) { page(app); page(empty) }
+            .padding(16)
+            .background(Color(nsColor: .underPageBackgroundColor))
+        let base = url.deletingPathExtension().path + "-turned-down"
+        Snapshot.write(sheet, to: URL(fileURLWithPath: base + ".png"), appearance: .aqua)
+        Snapshot.write(sheet, to: URL(fileURLWithPath: base + "-dark.png"), appearance: .darkAqua)
     }
 
     /// The glance in every state, light (`out.png`), dark (`out-dark.png`) and both with increased

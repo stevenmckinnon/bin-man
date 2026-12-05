@@ -72,7 +72,7 @@ Bin Man reads names, sizes and dates, never what's inside your files, and its on
 
 **Does it cost anything to use the chat?** It uses your Claude Code plan, like using Claude Code in Terminal. Each answer is capped (16 turns, $1 list price) so a runaway can't happen.
 
-**Can I stop it suggesting the same folder?** "Keep this" on any row or card item. Edit the list in Settings → Keep list.
+**Can I stop it suggesting the same folder?** Two ways. For good: "Keep this" on any row or card item; edit the list in Settings → Keep list. For a while: say no on a card (leave it unticked, "Not now", take it back in, or "Not now, ask me again later" on its row) and head office remembers and won't suggest it again for a few months unless you ask; Settings → Turned down shows those and lets you take any back.
 
 **How do I remove everything it keeps?** Quit it, then delete `~/Library/Application Support/BinMan`, `~/Library/Preferences/uk.co.stevenmckinnon.binman.plist`, and Sparkle's cache, `~/Library/Caches/uk.co.stevenmckinnon.binman`.
 

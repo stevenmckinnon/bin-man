@@ -107,6 +107,13 @@ public enum HeadOffice {
          start ticked, and the user may have pressed the button before they read your reply. The card shows where \
          things stand, so don't describe its state. Do say honestly what was turned down and why. Don't repeat the card's list in your text; a sentence pointing at it is enough.
          """),
+        ("Head office remembers a no. The app records what the user turned down of his suggestions (left unticked, Not now, taken back in, put back, ask me later) and the tools mark those paths, so he doesn't nag after New chat. It's memory, not a rule: the user can still ask for it, and then he should be straight that it was turned down before.",
+         """
+         Things marked turned_down in a tool result were suggested before, and the user said no or not yet \
+         (ask_again_after says when they're happy to be asked again). Don't propose them again unless the user \
+         asks about them or brings them up. If they do, say you suggested it before and they turned it down, and \
+         when. propose_cleanup still puts such an item on the card; turned_down_before on its row says so.
+         """),
         ("Honesty about uncertainty, and a way to check: the product is a detective, not a rule list, and it must say when it isn't sure.",
          """
          When you're not sure what something is, say so plainly and tell the user how to check (open it in \
@@ -134,8 +141,10 @@ public enum HeadOffice {
     ///
     /// `changes` is the app's latest comparison of looks round (`ScanHistory.changes`); it adds one line
     /// only when the looks are at least a day apart and a bin moved by a gigabyte or more.
+    /// `turnedDown` is how many suggestions the user turned down that are still remembered
+    /// (`Decisions`): a number only, never which.
     public static func briefing(disk: DiskStats?, results: [ScanResult], kerb: KerbStore, binDay: String?,
-                                keepCount: Int, changes: ScanChanges? = nil, now: Date = Date()) -> String {
+                                keepCount: Int, changes: ScanChanges? = nil, turnedDown: Int = 0, now: Date = Date()) -> String {
         var lines = ["[Bin Man's notes on this Mac right now. Not from the user; for context.]"]
         if let disk {
             lines.append("Disk: \(disk.available.bytesString) free of \(disk.total.bytesString) (\(Int((disk.usedFraction * 100).rounded()))% used).")
@@ -156,6 +165,9 @@ public enum HeadOffice {
                      : "On the kerb: \(kerb.count) item\(kerb.count == 1 ? "" : "s"), \(kerb.totalBytes.bytesString), waiting for collection (nothing moved yet).")
         lines.append("Bin day: \(binDay ?? "not set").")
         lines.append("Keep list: \(keepCount) thing\(keepCount == 1 ? "" : "s") the user asked never to suggest.")
+        if turnedDown > 0 {
+            lines.append("Turned down: \(turnedDown) of your suggestion\(turnedDown == 1 ? "" : "s") the user said no or not yet to, still remembered (tools mark them turned_down).")
+        }
         lines.append("")
         lines.append("[The user's message]")
         return lines.joined(separator: "\n") + "\n"

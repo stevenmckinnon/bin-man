@@ -52,6 +52,26 @@ import Testing
         #expect(!brief(nil).contains("Biggest change"))
     }
 
+    @Test func theBriefingCountsWhatWasTurnedDownButNeverNamesIt() {
+        func brief(_ n: Int) -> String {
+            HeadOffice.briefing(disk: nil, results: [], kerb: KerbStore(items: []), binDay: nil, keepCount: 0, turnedDown: n)
+        }
+        #expect(!brief(0).contains("Turned down"))
+        #expect(brief(1).contains("Turned down: 1 of your suggestions") == false)
+        #expect(brief(1).contains("Turned down: 1 of your suggestion the user said no or not yet to"))
+        #expect(brief(12).contains("Turned down: 12 of your suggestions the user said no or not yet to, still remembered (tools mark them turned_down)."))
+        #expect(brief(12).hasSuffix("[The user's message]\n"))
+    }
+
+    @Test func thePromptSaysNotToProposeWhatWasTurnedDown() {
+        let rule = HeadOffice.rules.first { $0.text.contains("turned_down") }
+        #expect(rule != nil)
+        #expect(rule?.text.contains("Don't propose them again unless the user") == true)
+        #expect(rule?.text.contains("and when") == true)
+        #expect(rule?.why.isEmpty == false)
+        #expect(HeadOffice.systemPrompt.contains("turned_down_before"))
+    }
+
     @Test func runningLinesNameWhatHesLookingAt() {
         #expect(Voice.toolRunning("what_changed", input: [:]) == "Looking back over the last 7 days…")
         #expect(Voice.toolRunning("what_changed", input: ["since_days": 1]) == "Looking back over the last day…")

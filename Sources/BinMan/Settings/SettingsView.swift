@@ -16,6 +16,9 @@ struct SettingsView: View {
             KeepListSettings()
                 .tabItem { Label("Keep list", systemImage: "hand.raised") }
                 .tag(SettingsTab.keepList)
+            TurnedDownSettings()
+                .tabItem { Label("Turned down", systemImage: "hand.thumbsdown") }
+                .tag(SettingsTab.turnedDown)
             ScanningSettings()
                 .tabItem { Label("Scanning", systemImage: "magnifyingglass") }
                 .tag(SettingsTab.scanning)
@@ -270,6 +273,92 @@ private struct KeepRow: View {
             .foregroundStyle(.secondary)
             .help("Take off the keep list")
             .accessibilityLabel("Take \(entry.name) off the keep list")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Turned down
+
+/// What head office has been told no about, beside the keep list and in its pattern. Softer than
+/// the keep list: these are only remembered for a while, and only stop him suggesting them.
+struct TurnedDownSettings: View {
+    @Environment(BinManModel.self) private var model
+    /// Picked once, so a redraw doesn't change what he's saying.
+    @State private var emptyLine = Voice.turnedDownEmpty
+
+    var body: some View {
+        let entries = model.kerb.decisions.live(now: Date())
+        VStack(alignment: .leading, spacing: 0) {
+            if entries.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing turned down", systemImage: "hand.thumbsdown")
+                } description: {
+                    Text(emptyLine)
+                }
+                .frame(maxWidth: .infinity, minHeight: 240)
+            } else {
+                List {
+                    ForEach(entries.reversed()) { entry in
+                        TurnedDownRow(entry: entry)
+                    }
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .frame(minHeight: 240)
+            }
+            Divider()
+            HStack {
+                Button("Forget all") { model.kerb.forgetAllDecisions() }
+                    .disabled(entries.isEmpty)
+                Spacer()
+                Text("Not suggested again for a while. Never stops you binning them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+        }
+        .frame(height: 340)
+    }
+}
+
+private struct TurnedDownRow: View {
+    @Environment(BinManModel.self) private var model
+    let entry: Decisions.Entry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: entry.path))
+                .resizable()
+                .frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name).lineLimit(1)
+                Text((entry.path as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(entry.path)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(entry.what.plainWords)
+                    .font(.caption)
+                Group {
+                    if entry.what == .later, let until = entry.until {
+                        Text("Until \(until, format: .dateTime.day().month().year())")
+                    } else {
+                        Text(entry.at, format: .relative(presentation: .named))
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+            Button("Suggest again") { model.kerb.forgetDecision(path: entry.path) }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Forget this, so head office may suggest it again")
+                .accessibilityLabel("Suggest \(entry.name) again")
         }
         .padding(.vertical, 2)
     }

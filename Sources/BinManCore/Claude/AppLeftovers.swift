@@ -137,6 +137,7 @@ public struct AppLeftovers {
 
         var rows: [(fields: [String: JSONValue], bytes: Int64)] = []
         var timedOut = 0
+        let decisions = env.decisions
         for c in candidates {
             let m = deadline.expired ? nil : BulkSizer.measure(atPath: c.path, policy: policy, threads: 4, cancel: deadline.flag)
             let bytes = m?.complete == true ? m?.bytes : nil
@@ -148,6 +149,7 @@ public struct AppLeftovers {
             f.merge(format.sizeFields(m)) { a, _ in a }
             f.merge(format.dateFields(c.modified)) { a, _ in a }
             if policy.keep.entry(coveringResolved: c.path) != nil { f["kept"] = true }
+            f.merge(format.turnedDownFields(c.path, in: decisions)) { a, _ in a }
             if inBin.contains(c.path) { f["in_moved_out_bin"] = true }
             rows.append((f, bytes ?? -1))
         }
@@ -165,6 +167,7 @@ public struct AppLeftovers {
                 ]
                 f.merge(format.sizeFields(m)) { a, _ in a }
                 f.merge(format.dateFields(item.lastChanged)) { a, _ in a }
+                f.merge(format.turnedDownFields(item.path, in: decisions)) { a, _ in a }
                 rows.append((f, bytes ?? -1))
             }
         }

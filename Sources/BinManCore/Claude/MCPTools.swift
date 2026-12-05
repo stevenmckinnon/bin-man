@@ -56,7 +56,8 @@ public struct MCPTools: Sendable {
             Lists what's directly inside one folder, biggest first: name, kind (folder, file, app, package, \
             symlink), size on disk (folders measured recursively, leaving out private places, which are counted in `excludes_private_places`) and when it was last modified. Never shows \
             what's inside a file. Items marked `kept` are on the user's keep list: never propose them. Items \
-            marked `off_limits` are private (keys, mail, browser profiles) and can't be looked into. Says \
+            marked `off_limits` are private (keys, mail, browser profiles) and can't be looked into. Items \
+            marked `turned_down` were suggested before and the user said no or not yet. Says \
             when the list was cut short or measuring ran out of time.
             """,
             inputSchema: [
@@ -73,8 +74,8 @@ public struct MCPTools: Sendable {
             name: "measure",
             description: """
             Measures one file or folder: total size on disk, how many files and folders are inside, when it \
-            was last modified, whether it's kept, and whether Bin Man would accept it in a proposal (and if \
-            not, why). Symlinks are reported, never followed. Private places inside aren't counted: `excludes_private_places` \
+            was last modified, whether it's kept or was turned down before (`turned_down`), and whether Bin Man would \
+            accept it in a proposal (and if not, why). Symlinks are reported, never followed. Private places inside aren't counted: `excludes_private_places` \
             says how many the size leaves out.
             """,
             inputSchema: [
@@ -90,7 +91,7 @@ public struct MCPTools: Sendable {
             deeper than `depth` levels (folders at that depth measured whole, plus files and app bundles \
             above it). Things too small to list one by one are summed in `smaller_items_size`. \
             Use it to find where the space went before \
-            drilling in with list_folder.
+            drilling in with list_folder. Pieces marked `kept` or `turned_down` are as in list_folder.
             """,
             inputSchema: [
                 "type": "object",
@@ -111,7 +112,8 @@ public struct MCPTools: Sendable {
             __pycache__ and similar. Each is only reported when the file that rebuilds it sits next to it \
             (package.json, Package.swift, Cargo.toml, Podfile, a Python manifest plus pyvenv.cfg…), with that \
             evidence, the project's last activity and the size; release output (dist, out) never is. The \
-            same rules as Bin Man's "Old projects" bin. Skips ~/Library and hidden folders.
+            same rules as Bin Man's "Old projects" bin. Skips ~/Library and hidden folders. Items marked \
+            `turned_down` were suggested before and the user said no or not yet.
             """,
             inputSchema: [
                 "type": "object",
@@ -132,7 +134,8 @@ public struct MCPTools: Sendable {
             skipped, as is anything modified in the last two weeks. Each item carries its evidence and a \
             confidence: check the evidence before proposing, and treat `low` as a question for the user. Items marked \
             in_moved_out_bin are already listed in Bin Man's own "Moved out" bin, which uses the same index of \
-            what's installed and stricter rules: point the user there instead of proposing them.
+            what's installed and stricter rules: point the user there instead of proposing them. Items marked \
+            `turned_down` were suggested before and the user said no or not yet.
             """,
             inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]),
         Definition(
@@ -170,7 +173,8 @@ public struct MCPTools: Sendable {
             kerb". The result says which items are on the card (`accepted`: passed the checks, not agreed to by \
             the user) and which were turned down and why; tell the user honestly. Use one well-evidenced proposal rather than several guesses. Give each \
             item a short, specific reason (what it is and why it's safe), and paths exactly as the tools \
-            reported them.
+            reported them. An item the user turned down before is still put on the card (they may have asked \
+            for it); its row says `turned_down_before`.
             """,
             inputSchema: [
                 "type": "object",
@@ -206,8 +210,8 @@ public struct MCPTools: Sendable {
             so): each bin's size then and now, free space then and now, and the items whose size changed most \
             (grown, shrunk, new, gone; only among each bin's 40 biggest). `collected_between` is what the user \
             collected between the two looks: a bin that shrank by about that much shrank because they collected. \
-            Kept and private things aren't named, only counted. One look is kept a day for two weeks, then one a \
-            week for six months.
+            Kept and private things aren't named, only counted; items marked `turned_down` were suggested before \
+            and the user said no or not yet. One look is kept a day for two weeks, then one a week for six months.
             """,
             inputSchema: [
                 "type": "object",
@@ -338,7 +342,7 @@ public struct MCPTools: Sendable {
     // MARK: list_folder
 
     func listFolder(_ args: Args) -> Outcome {
-        let policy = environment.policy, format = format
+        let policy = environment.policy, format = format, decisions = environment.decisions
         let path: String
         switch resolveListable(args.string("path"), policy: policy) {
         case .ok(let p): path = p
@@ -372,6 +376,7 @@ public struct MCPTools: Sendable {
                 continue
             }
             if policy.keep.entry(coveringResolved: child) != nil { fields["kept"] = true }
+            fields.merge(format.turnedDownFields(child, in: decisions)) { a, _ in a }
             var bytes: Int64? = e.isDataless ? 0 : e.fileBytes
             if e.isDataless { fields["in_cloud"] = true }
             if e.device != entry.device {
@@ -431,6 +436,7 @@ public struct MCPTools: Sendable {
         ]
         out.merge(format.dateFields(entry.modified)) { a, _ in a }
         if policy.keptEntry(for: URL(fileURLWithPath: path)) != nil { out["kept"] = true }
+        out.merge(format.turnedDownFields(path, in: environment.decisions)) { a, _ in a }
         out.merge(format.excludes(m)) { a, _ in a }
         switch policy.mayBin(URL(fileURLWithPath: path)) {
         case .allowed:
@@ -448,7 +454,7 @@ public struct MCPTools: Sendable {
     // MARK: largest_items
 
     func largestItems(_ args: Args) -> Outcome {
-        let policy = environment.policy, format = format
+        let policy = environment.policy, format = format, decisions = environment.decisions
         let path: String
         switch resolveListable(args.string("path"), default: "~", policy: policy) {
         case .ok(let p): path = p
@@ -493,6 +499,7 @@ public struct MCPTools: Sendable {
             f.merge(format.excludes(privatePlaces: b.privateInside, notLooked: b.notLookedInside)) { a, _ in a }
             if b.kind != .file { f["files"] = .int(Int64(b.files)) }
             if policy.keep.entry(coveringResolved: b.path) != nil { f["kept"] = true }
+            f.merge(format.turnedDownFields(b.path, in: decisions)) { a, _ in a }
             return .object(f)
         }
         var out: [String: JSONValue] = [
@@ -556,6 +563,7 @@ public struct MCPTools: Sendable {
 
         var rows: [(fields: [String: JSONValue], bytes: Int64)] = []
         var timedOut = 0
+        let decisions = env.decisions
         for project in search.projects {
             for candidate in project.candidates {
                 let m = deadline.expired ? nil : BulkSizer.measure(atPath: candidate.path, policy: policy, threads: 4, cancel: deadline.flag)
@@ -569,6 +577,7 @@ public struct MCPTools: Sendable {
                     "project_last_activity_iso": .string(ToolFormat.iso.string(from: project.lastWorked)),
                 ]
                 f.merge(format.sizeFields(m)) { a, _ in a }
+                f.merge(format.turnedDownFields(candidate.path, in: decisions)) { a, _ in a }
                 rows.append((f, bytes ?? -1))
             }
         }
@@ -791,6 +800,7 @@ public struct MCPTools: Sendable {
         // spelling, since something gone isn't there to resolve; recorded paths were resolved when scanned.
         var leftOutKept = 0, leftOutPrivate = 0
         var items: [JSONValue] = []
+        let decisions = env.decisions
         for item in changes.items {
             if !policy.mayListResolved(item.path) { leftOutPrivate += 1; continue }
             if policy.keep.entry(touchingResolved: item.path) != nil { leftOutKept += 1; continue }
@@ -798,6 +808,7 @@ public struct MCPTools: Sendable {
             var f: [String: JSONValue] = ["path": .string(format.display(item.path)), "bin": .string(name(item.binID)),
                                           "bin_id": .string(item.binID), "status": .string(item.status.rawValue)]
             f.merge(sizes(was: item.was, now: item.now)) { a, _ in a }
+            f.merge(format.turnedDownFields(item.path, in: decisions)) { a, _ in a }
             items.append(.object(f))
         }
         let nameable = changes.items.count - leftOutKept - leftOutPrivate
@@ -852,6 +863,8 @@ public struct MCPTools: Sendable {
         }
         let trash = (policy.home.path as NSString).appendingPathComponent(".Trash")
         let kerb = env.kerb
+        // Never a reason to turn something down: the user may have asked for it. Only said.
+        let decisions = env.decisions
 
         struct Checked { var given: String; var reason: String; var resolved: String; var rejection: String? }
         var checked: [Checked] = []
@@ -922,6 +935,7 @@ public struct MCPTools: Sendable {
                 let bytes = m?.complete == true ? m?.bytes : nil
                 f.merge(format.sizeFields(m)) { a, _ in a }
                 if kerb?.contains(path: item.resolved) == true { f["already_on_kerb"] = true }
+                f.merge(format.turnedDownFields(item.resolved, in: decisions, key: "turned_down_before")) { a, _ in a }
                 acceptedBytes += bytes ?? 0
                 acceptedCount += 1
             }

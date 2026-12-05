@@ -51,6 +51,20 @@ struct TestMover: FileMover {
         return kerb
     }
 
+    @Test func aHaulNotesWhatCameFromAProposalCardAndNothingOfIt() throws {
+        var kerb = kerb(["a"])
+        let card = ScanItem(url: home.path("Library/Caches/b"), bytes: 100, modified: nil, sourceID: "c")
+        #expect(kerb.add(card, bin: cachesBin, origin: .proposal(title: "Crumbs, says head office"), policy: policy) == .added)
+        var history = HaulHistory(directory: nil)
+        _ = lorry().collect(kerb: &kerb, history: &history, trigger: .manual)
+        let items = try #require(history.latest?.items)
+        #expect(items.first { $0.name == "a" }?.fromProposal == nil)
+        #expect(items.first { $0.name == "b" }?.fromProposal == true)
+        // The fact, never the card's words.
+        let text = String(decoding: try JSONEncoder().encode(items), as: UTF8.self)
+        #expect(!text.contains("Crumbs"))
+    }
+
     @Test func collectsEverythingRecordsAHaulAndClearsTheKerb() throws {
         var kerb = kerb(["a", "b"])
         var history = HaulHistory(directory: nil)

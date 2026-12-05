@@ -59,6 +59,15 @@ final class FakeMac {
         try store.save()
     }
 
+    /// What the app would have recorded of the user turning things down, saved where it keeps it.
+    func decide(_ change: (inout Decisions) -> Void) throws {
+        var store = DecisionsStore(directory: support, now: now)
+        change(&store.decisions)
+        try store.save()
+    }
+
+    func resolved(_ relative: String) -> String { home.appendingPathComponent(relative).path }
+
     /// A fake .app with an Info.plist.
     func app(_ name: String, bundleID: String, in folder: URL? = nil) throws {
         let contents = (folder ?? apps).appendingPathComponent("\(name).app/Contents")
@@ -632,6 +641,102 @@ extension MCPTools.Outcome {
         #expect(r["collected_between"]?["items"] == 2)
         #expect(r["bins"]?.array?.first?["collected_between_bytes"] == .int(2_000_000_000))
         #expect(r["bins"]?.array?.first?["change_bytes"] == .int(-2_000_000_000))
+    }
+
+    // MARK: Turned down
+
+    /// One of each tool's subjects on disk, and something turned down in each.
+    func turnedDownMac() throws {
+        try mac.file("Library/Caches/Turned/blob", bytes: 20_000)
+        try mac.file("Library/Caches/Fine/blob", bytes: 10_000)
+        try mac.file("Code/old/package.json", modified: old)
+        try mac.file("Code/old/node_modules/lib/index.js", bytes: 40_000, modified: old)
+        try mac.touch("Code/old/node_modules", old); try mac.touch("Code/old", old)
+        try mac.file("Library/Application Support/com.gone.OldApp/data", modified: old)
+        try mac.touch("Library/Application Support/com.gone.OldApp", old)
+        try mac.file("Library/Caches/Lapsed/blob")
+        let now = mac.now, day: TimeInterval = 86_400
+        // Written as the app would have, plus one from long ago that has lapsed but is still in the
+        // file (the app drops it next time it saves).
+        let entries = [
+            Decisions.Entry(path: mac.resolved("Library/Caches/Lapsed"), what: .unticked, at: now.addingTimeInterval(-200 * day)),
+            Decisions.Entry(path: mac.resolved("Library/Caches/Turned"), what: .dismissed, at: now.addingTimeInterval(-21 * day)),
+            Decisions.Entry(path: mac.resolved("Code/old/node_modules"), what: .later, at: now.addingTimeInterval(-2 * day),
+                            until: now.addingTimeInterval(88 * day)),
+            Decisions.Entry(path: mac.resolved("Library/Application Support/com.gone.OldApp"), what: .putBack, at: now),
+        ]
+        try VersionedJSON.write(DecisionsStore.File(schemaVersion: 1, entries: entries),
+                                to: mac.support.appendingPathComponent(DecisionsStore.fileName))
+    }
+
+    @Test func everyLookingToolMarksWhatWasTurnedDown() throws {
+        try turnedDownMac()
+        let file = mac.support.appendingPathComponent(DecisionsStore.fileName)
+        let before = try Data(contentsOf: file)
+
+        let list = mac.call("list_folder", ["path": "~/Library/Caches"])
+        #expect(list.item(named: "Turned")?["turned_down"] == "3 weeks ago")
+        #expect(list.item(named: "Turned")?["ask_again_after"] == nil)
+        #expect(list.item(named: "Fine")?["turned_down"] == nil)
+        #expect(list.item(named: "Lapsed")?["turned_down"] == nil)   // lapsed: says nothing
+
+        let measured = mac.call("measure", ["path": "~/Library/Caches/Turned"]).result
+        #expect(measured["turned_down"] == "3 weeks ago")
+        #expect(measured["proposable"] == true)                      // memory, not a refusal
+        // A no to a folder covers what's inside it.
+        #expect(mac.call("measure", ["path": "~/Library/Caches/Turned/blob"]).result["turned_down"] == "3 weeks ago")
+        #expect(mac.call("measure", ["path": "~/Library/Caches"]).result["turned_down"] == nil)
+
+        let largest = mac.call("largest_items", ["path": "~/Library/Caches", "depth": 1])
+        #expect(largest.item(path: "~/Library/Caches/Turned")?["turned_down"] == "3 weeks ago")
+        #expect(largest.item(path: "~/Library/Caches/Fine")?["turned_down"] == nil)
+
+        let dev = mac.call("find_dev_leftovers", ["root": "~/Code", "stale_days": 90])
+        let modules = try #require(dev.item(path: "~/Code/old/node_modules"))
+        #expect(modules["turned_down"] == "2 days ago")
+        let after = try #require(modules["ask_again_after"]?.string)
+        #expect(after == ToolFormat.iso.string(from: mac.now.addingTimeInterval(88 * 86_400)))
+
+        let apps = mac.call("find_app_leftovers")
+        #expect(apps.item(path: "~/Library/Application Support/com.gone.OldApp")?["turned_down"] == "today")
+
+        // Read, never written: the file is exactly as the app left it, lapsed entry and all.
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    @Test func proposingSomethingTurnedDownStillWorksAndSaysSo() throws {
+        try turnedDownMac()
+        let out = mac.call("propose_cleanup", ["title": "Again", "summary": "", "confidence": "medium",
+                                               "items": [["path": "~/Library/Caches/Turned", "reason": "cache"],
+                                                         ["path": "~/Library/Caches/Fine", "reason": "cache"],
+                                                         ["path": "~/Library/Caches/Lapsed", "reason": "cache"]]])
+        #expect(out.result["accepted"] == 3 && out.result["rejected"] == 0)
+        #expect(out.items[0]["status"] == "accepted")
+        #expect(out.items[0]["turned_down_before"] == "3 weeks ago")
+        #expect(out.items[0]["turned_down"] == nil)
+        #expect(out.items[1]["turned_down_before"] == nil)
+        #expect(out.items[2]["turned_down_before"] == nil)
+        // And the card still has all three.
+        let proposal = try #require(ClaudeStreamParser.proposal(id: "t1", result: out.result))
+        #expect(proposal.accepted.count == 3)
+    }
+
+    @Test func whatChangedMarksWhatWasTurnedDown() throws {
+        try twoLooks(old: [look("caches", [("Library/Caches/Turned", 10_000_000), ("Library/Caches/Fine", 10_000_000)])],
+                     new: [look("caches", [("Library/Caches/Turned", 90_000_000), ("Library/Caches/Fine", 30_000_000)])])
+        let now = mac.now
+        try mac.decide { $0.record(.takenIn, resolvedPath: mac.resolved("Library/Caches/Turned"), now: now.addingTimeInterval(-86_400)) }
+        let r = mac.call("what_changed").result
+        let items = try #require(r["items"]?.array)
+        #expect(items.first { $0["path"] == "~/Library/Caches/Turned" }?["turned_down"] == "yesterday")
+        #expect(items.first { $0["path"] == "~/Library/Caches/Fine" }?["turned_down"] == nil)
+    }
+
+    @Test func noRecordMeansNoMarks() throws {
+        try mac.file("Library/Caches/Turned/blob")
+        let out = mac.call("list_folder", ["path": "~/Library/Caches"])
+        #expect(!out.result.compactString.contains("turned_down"))
+        #expect(!FileManager.default.fileExists(atPath: mac.support.appendingPathComponent(DecisionsStore.fileName).path))
     }
 
     // MARK: Definitions

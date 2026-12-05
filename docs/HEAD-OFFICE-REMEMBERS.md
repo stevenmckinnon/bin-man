@@ -54,7 +54,50 @@ Today only `last-scan.json` exists, so he can't say what grew.
 
 ## Task 2: he remembers what you decided
 
-`decisions.json`, written by the app only: a proposal item the user unticked before "Put on the kerb", a dismissed card's items, things taken back in from a card, things put back from a haul. Each with the path, what happened and when. Tool results mark such paths `turned_down` with how long ago (as `kept` is marked now), the briefing says how many, and the prompt says not to propose them again unless the user asks. An "ask me again later" choice on a proposal row records a date; until then it's treated as turned down, after it as normal. Editable in Settings beside the keep list. Detailed design before it starts.
+Task 1 is done (commit "Head office: what changed since last round"). This is the next one.
+
+Today a "no" lives only in the chat transcript, which is gone at "New chat", so he proposes the same thing again. The keep list is the only memory and it's a hard, permanent rule. This adds a soft one: what the user turned down, remembered for a while.
+
+**It is memory, not policy.** `PathPolicy`, the kerb, the collector and the scanner don't know about it and must not change. A turned-down path can still be listed, put out by hand, and proposed if the user asks. Nothing here can make anything more likely to be binned.
+
+**Record (`BinManCore/Decisions.swift`).** `decisions.json`, schema version 1, through `VersionedJSON`, with a store shaped like `KeepListStore` (including `readOnly`):
+
+```
+{ "schemaVersion": 1,
+  "entries": [{ "path": "/Users/me/Archive/2019", "what": "unticked", "at": "2026-12-05T09:00:00Z",
+                "until": "2027-03-05T09:00:00Z" }] }      // "until" only for "later"
+```
+
+- `what`: `unticked` (left unticked when the rest of a card was put on the kerb), `dismissed` (the card's "Not now"), `takenIn` (taken back in from a card), `putBack` (put back from a haul), `later` ("Ask me again later" on a row).
+- Paths stored and compared the way `KeepList` does (`KeepList.normalize`, case-insensitive). One entry a path; a newer one replaces it. **Only the path, the kind and dates are stored: never a proposal's title, summary or reason, which are the model's words.**
+- An entry lapses 180 days after `at` (a no isn't for ever; that's what the keep list is for); a `later` entry lapses at `until` (90 days after it's made). Lapsed entries are dropped on load and on every change. At most 500 entries, oldest dropped first.
+- `Decisions.standing(ofResolved:now:)` answers for a path: the live entry for that exact path, or for a folder that contains it (a no to a folder covers what's in it). Not the other way round: a no to something inside a folder says nothing about the folder.
+- Pure value type with `record`, `forget(path)`, `forgetAll`, all tested; the store saves.
+
+**Where the app records** (the app's own code paths, from what the user did; find the store a home beside the keep list in `KerbModel`):
+
+- `ChatStore.putOnKerb`: accepted items that were not ticked and not kept, when at least one item did go out → `unticked`. Items that go out have any entry forgotten (putting it out is a yes).
+- `ChatStore.dismiss` → every accepted, not-kept item → `dismissed`. `ChatStore.restore` ("Show again") forgets the `dismissed` entries for that card's items.
+- `ChatStore.takeBackIn` → the paths that were out → `takenIn`.
+- Putting back a haul: only items whose kerb origin was a proposal → `putBack`. (Putting back a bin's own items is not a verdict on head office's suggestions and would flood the list.)
+- A new row action on a proposal card, next to "Keep this, stop suggesting it": **"Not now, ask me again later"**. Records `later`, unticks the row and notes it on the card the way a kept row is noted (a line in his voice saying roughly when he'll ask again). It does not touch the keep list.
+- Adding something to the keep list forgets its entry (kept supersedes it).
+- A failure to save is logged and never blocks the action.
+
+**What head office sees.**
+
+- `ToolEnvironment.decisions`, read fresh and read-only on each call.
+- `list_folder`, `largest_items`, `measure`, `find_dev_leftovers`, `find_app_leftovers` and `what_changed` mark a path that has a live entry with `turned_down` (ago words, e.g. "3 weeks ago") and, for `later`, `ask_again_after` (ISO date). Marked the same way and in the same places `kept` is, without changing any existing field.
+- `propose_cleanup` does **not** refuse such an item (the user may have asked for it). The item's row in the result gets `turned_down_before` with the ago words, so he can say so.
+- The briefing gets one line when there are any: how many suggestions the user has turned down that are still remembered (the number only, never paths).
+- One new prompt rule with its "why": things marked `turned_down` were suggested before and the user said no or not yet; don't propose them again unless the user asks about them or brings them up; if asked, say they were turned down before and when.
+- Update the tool descriptions that list the markers.
+
+**Settings.** In the Keep list page (or directly beside it, following that page's pattern), a second list: what he's been told no about, each row with the path, what happened and when in plain words, and "Suggest again" (forgets it), plus "Forget all". Empty state in his voice. Extend the settings render (`--render-settings`) so the page can be looked at, with sample entries, light and dark.
+
+**Tests.** `DecisionsTests` (replacement, lapse at 180 days and at `until`, the cap, folder covers contents but not the reverse, case-insensitive match, round trip, unknown version set aside, read-only doesn't move a bad file); `MCPToolsTests` (each tool marks; `propose_cleanup` still accepts and marks; lapsed entries don't mark); `HeadOfficeTests` (the briefing line, the rule present); a test that no model-written text can reach the file (the record type has no free-text field: assert on the encoded keys). The `ChatStore` recording paths live in the app target, which has no unit tests: keep the logic that decides *what to record* in Core as a pure function (e.g. given a card's accepted, ticked, kept and went-out paths, which entries to record or forget) and test that; `ChatStore` only calls it. Add a step to the UI smoke driver only if it's straightforward; otherwise say it wasn't done.
+
+**Docs.** ARCHITECTURE.md (a short section after "The keep list", the markers in the tool list, the record under "Where things live"), PRIVACY.md (the file; what head office sees of it), README (the FAQ "Can I stop it suggesting the same folder?" now has two answers), CHANGELOG.md under "Unreleased".
 
 ## Task 3: he can offer choices
 

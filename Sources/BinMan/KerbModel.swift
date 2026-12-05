@@ -3,14 +3,16 @@ import Foundation
 import Observation
 import os
 
-/// The kerb, the keep list and the haul history, for the app. Thin: the rules live in BinManCore
-/// (`KerbStore`, `KeepList`, `HaulHistory`, `Lorry`, `PutBack`); this keeps them on the main actor,
-/// saves after every change, and does the disk work off it.
+/// The kerb, the keep list, what head office was told no about, and the haul history, for the app.
+/// Thin: the rules live in BinManCore (`KerbStore`, `KeepList`, `Decisions`, `HaulHistory`, `Lorry`,
+/// `PutBack`); this keeps them on the main actor, saves after every change, and does the disk work off it.
 @MainActor
 @Observable
 final class KerbModel {
     private(set) var kerb: KerbStore
     private(set) var keepStore: KeepListStore
+    /// Memory for head office, never policy: nothing here decides what can go on the kerb.
+    private(set) var decisionsStore: DecisionsStore
     private(set) var history: HaulHistory
     /// Hauls that still have something in the Trash to put back. Refreshed on demand (window focus,
     /// opening the history), because the Trash can be emptied behind our back.
@@ -38,11 +40,13 @@ final class KerbModel {
         self.bins = bins
         kerb = KerbStore(directory: directory)
         keepStore = KeepListStore(directory: directory)
+        decisionsStore = DecisionsStore(directory: directory)
         history = HaulHistory(directory: directory)
         if directory != nil { importLegacyTally(from: defaults) }
     }
 
     var keep: KeepList { keepStore.list }
+    var decisions: Decisions { decisionsStore.decisions }
     var policy: PathPolicy { PathPolicy(keep: keep) }
     /// The one permission outside home, for uninstalling (see `AppBundlePolicy`).
     var appPolicy: AppBundlePolicy {
@@ -199,6 +203,9 @@ final class KerbModel {
         let reports = await Task.detached(priority: .userInitiated) { putBack.run(haul, group: group) }.value
         PutBack.apply(reports, haulID: haulID, history: &history)
         save(.history)
+        // Only what went out from a card: putting back a bin's own things isn't a verdict on head office.
+        let fromCards = reports.filter { $0.outcome.succeeded && $0.item.fromProposal == true }.map(\.item.originalPath)
+        if !fromCards.isEmpty { decide { $0.putBack(fromCards, now: Date()) } }
         await refreshRestorable()
         return reports
     }
@@ -221,7 +228,9 @@ final class KerbModel {
         if !isCollecting {
             kerb.remove(paths: kerb.items.filter { keep.entry(touchingResolved: KeepList.normalize($0.url)) != nil }.map(\.path))
         }
-        save([.kerb, .keep])
+        // Kept says more than a no did, and for good.
+        let forgot = decisionsStore.decisions.forget(coveredBy: entry.path)
+        save(forgot ? [.kerb, .keep, .decisions] : [.kerb, .keep])
         return entry
     }
 
@@ -242,6 +251,29 @@ final class KerbModel {
         save(.keep)
     }
 
+    // MARK: Turned down
+
+    /// Changes what head office remembers being told no about (the rules are `Decisions`'), then
+    /// drops what has lapsed and saves if anything changed. A failed save is logged, never in the way.
+    @discardableResult
+    func decide<T>(now: Date = Date(), _ change: (inout Decisions) -> T) -> T {
+        let before = decisionsStore.decisions
+        let result = change(&decisionsStore.decisions)
+        decisionsStore.decisions.prune(now: now)
+        if decisionsStore.decisions != before { save(.decisions) }
+        return result
+    }
+
+    /// "Suggest again" in Settings.
+    func forgetDecision(path: String) {
+        decide { $0.forget(path: path) }
+    }
+
+    /// "Forget all" in Settings.
+    func forgetAllDecisions() {
+        decide { $0.forgetAll() }
+    }
+
     // MARK: Rendering
 
     /// Fills an in-memory model with sample contents for `--render-kerb`. Never saved.
@@ -259,6 +291,7 @@ final class KerbModel {
         static let kerb = Files(rawValue: 1)
         static let keep = Files(rawValue: 2)
         static let history = Files(rawValue: 4)
+        static let decisions = Files(rawValue: 8)
     }
 
     private func save(_ files: Files = .kerb) {
@@ -266,6 +299,7 @@ final class KerbModel {
             if files.contains(.kerb) { try kerb.save() }
             if files.contains(.keep) { try keepStore.save() }
             if files.contains(.history) { try history.save() }
+            if files.contains(.decisions) { try decisionsStore.save() }
         } catch {
             log.error("Couldn't save: \(error.localizedDescription, privacy: .private)")
         }

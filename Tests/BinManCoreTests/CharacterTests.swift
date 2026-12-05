@@ -56,6 +56,8 @@ import Testing
             _ = Voice.pickABinBody; _ = Voice.nothingToBin(); _ = Voice.measuringBin
             for v in ["0.10.0", "1.0", "12.345.6789-beta.12+build.99999"] { _ = Voice.updateAvailable(v) }
             _ = Voice.updateWaitsForLorry
+            for days in [0.0, 90, 400] { _ = Voice.askAgainLater(until: Date().addingTimeInterval(days * 86_400)) }
+            _ = Voice.turnedDownEmpty
             for m in moments() { _ = Voice.greeting(m); _ = Voice.poke(m) }
             christmasLines()
             // New situations and small talk.
