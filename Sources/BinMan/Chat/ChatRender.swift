@@ -30,6 +30,12 @@ enum ChatRender {
             ]), appearance: look, to: out("answer"))
 
             snapshot(row([
+                labelled("Code chips at line ends (400 pt)", transcript(ChatSamples.chips, width: width)),
+                labelled("Same at 360 pt", transcript(ChatSamples.chips, width: 360)),
+                labelled("Same at 320 pt", transcript(ChatSamples.chips, width: narrow)),
+            ]), appearance: look, to: out("chips"))
+
+            snapshot(row([
                 labelled("Activity collapsed", transcript(ChatSamples.activity, width: width)),
                 labelled("Activity expanded, first row's result", transcript(ChatSamples.activity, width: width, expand: true)),
                 labelled("Cards: proposed, on the kerb, collected, set aside", transcript(ChatSamples.cards, width: width)),

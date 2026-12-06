@@ -166,6 +166,20 @@ enum ChatSamples {
         [user("What's eating my disk?"), answer(lookedAround + [text(fullMarkdown), proposalBlock(.proposed)])]
     }
 
+    /// Sizes and short names in code spans, placed so they land on line ends: each chip has to
+    /// stay whole (`InlineCodeBreaks`), and the long path at the end still has to wrap.
+    static var chips: [M] {
+        [user("Where's the rest?"),
+         answer([text("""
+         **Bigger wins, but your call:**
+
+         - **The porch pile:** `5.21 GB`, nearly all in `~/Downloads/Creative`.
+         - **Marquee's test folders:** `marketing` (`657 MB`), `jellyfin-test` (`594 MB`) and `silo-test` (`245 MB`). They're in `build`.
+
+         **Not worth much fuss:** old project rubble in `cleanyourtv` is only `41 MB`. I also found possible leftovers from removed apps, such as Blackmagic Design (`625 MB`) and TabNine (`253 MB`). The longest one is `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Templates`.
+         """)])]
+    }
+
     static var activity: [M] {
         [user("Find old project leftovers"),
          answer(lookedAround + [text("Six piles of builder's rubble, 7.9 GB all told. The card below has the ones I'm sure about.")])]

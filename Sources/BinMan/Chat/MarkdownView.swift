@@ -390,6 +390,20 @@ enum MarkdownAttributed {
     }
 }
 
+/// Keeps a short inline-code chip on one line: "253 MB" or `jellyfin-test` split across two
+/// lines reads as two chips. Longer ones (full paths) still wrap, or they'd run off the pane.
+final class InlineCodeBreaks: NSObject, NSLayoutManagerDelegate {
+    static let longestKeptWhole = 24
+
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        guard let storage = layoutManager.textStorage, charIndex > 0, charIndex < storage.length else { return true }
+        var run = NSRange()
+        let whole = NSRange(location: 0, length: storage.length)
+        guard storage.attribute(.chatInlineCode, at: charIndex, longestEffectiveRange: &run, in: whole) != nil else { return true }
+        return run.location == charIndex || run.length > Self.longestKeptWhole
+    }
+}
+
 /// Draws what TextKit doesn't: code-block grounds with their language label, inline-code
 /// backgrounds, quote bars, rules and the streaming caret.
 final class ChatLayoutManager: NSLayoutManager {
@@ -518,11 +532,15 @@ final class MarkdownTextView: NSTextView {
     private var caretTimer: Timer?
     var reduceMotion = false
 
+    /// Shared with the measurer, so both wrap at the same places.
+    private let codeBreaks = InlineCodeBreaks()
+
     private var chatLayout: ChatLayoutManager? { layoutManager as? ChatLayoutManager }
 
     init() {
         let storage = NSTextStorage()
         let layout = ChatLayoutManager()
+        layout.delegate = codeBreaks
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -582,6 +600,7 @@ final class MarkdownTextView: NSTextView {
     /// its frame, so asking it about another width would give the old answer.
     private lazy var measurer: (NSLayoutManager, NSTextContainer) = {
         let layout = NSLayoutManager()
+        layout.delegate = codeBreaks
         let container = NSTextContainer(size: NSSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)

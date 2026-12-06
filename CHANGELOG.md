@@ -2,6 +2,12 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## Unreleased
+
+- Fixed: in head office's replies, a size or short name in code (`253 MB`, `jellyfin-test`) no longer splits across two lines. Long paths still wrap.
+- Changed: the chat fades out under its header, so a card that has scrolled part-way up reads as scrolled, not cut off.
+- For developers: `InlineCodeBreaks` (the layout managers' delegate; code spans of 24 characters or fewer stay whole); `--render-chat` writes `-chips` sheets.
+
 ## 0.17.0 (2026-12-05)
 
 - New: head office can say what's changed. Each scan that finishes is remembered (one a day for two weeks, then one a week for six months), so ask "what's grown since last week?" and he compares, says how far back the comparison really goes, and knows a bin that shrank because you collected from one that shrank by itself. The first message of a chat mentions a bin that has moved by a gigabyte or more. It's kept in `scan-history.json` beside the other records and never leaves your Mac except through that tool.
