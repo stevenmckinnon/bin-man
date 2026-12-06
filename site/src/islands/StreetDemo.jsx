@@ -94,7 +94,9 @@ export default function StreetDemo() {
       const l = demo.layout;
       const centre = (demo.crabX(t) + l.crabCols / 2) * ecell;
       const stageW = el.clientWidth;
-      const left = Math.round(Math.min(Math.max(6, centre - bubbleW / 2), stageW - bubbleW - 6));
+      // Kept inside the page's own margins (the .wrap gutter), so it lines up with the text above and below.
+      const gutter = stageW <= 520 ? 16 : 24;
+      const left = Math.round(Math.min(Math.max(gutter, centre - bubbleW / 2), stageW - bubbleW - gutter));
       b.style.transform = `translateX(${left}px)`;
       b.style.setProperty("--tail", `${Math.round(Math.min(Math.max(12, centre - left - 6), bubbleW - 24))}px`);
 
@@ -309,7 +311,7 @@ export default function StreetDemo() {
             {snap?.canPutBack && (
               <button type="button" className="btn btn-small btn-ghost" onClick={() => demo?.putBack()}>Put it back</button>
             )}
-            <button type="button" className="btn btn-small btn-lorry" onClick={() => demo?.collect()}
+            <button type="button" className="btn btn-small btn-download" onClick={() => demo?.collect()}
               disabled={!!snap?.collecting} aria-describedby="collect-note">
               {snap?.collecting ? "Collecting…" : "Collect"}
             </button>

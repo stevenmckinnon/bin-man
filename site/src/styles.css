@@ -20,7 +20,6 @@
   --hivis: #cded33;
   --hivis-press: #b9d61f;
   --green: #2f7d5b;
-  --green-press: #256649;
   --terra: #b4432a;
   --night: #111942;
   --night-2: #182252;
@@ -120,18 +119,23 @@ h2.display { font-size: 32px; }
 .btn-download:hover { background: var(--hivis-press); }
 .btn-ghost { background: var(--card); color: var(--ink); --line: var(--ink); }
 .btn-ghost:hover { background: var(--paper-2); }
-.btn-lorry { background: var(--green); color: #fff; }
-.btn-lorry:hover { background: var(--green-press); }
 .btn:disabled { cursor: default; opacity: 0.6; transform: none; }
 .btn-small { min-height: 40px; padding: 8px 14px; font-size: 14px; box-shadow: var(--border), 4px 4px 0 0 var(--shadow); }
 .btn-icon { width: 14px; height: 16px; flex: none; }
+@media (prefers-color-scheme: dark) {
+  /* At night the dark ink edge of a filled button reads as a stray shadow on its left and top, so filled buttons
+     drop it and keep only their lift; the outlined button draws its white edge inside its own box, so both
+     buttons' edges sit on the same line. */
+  .btn { --line: transparent; }
+  .btn-ghost { --line: var(--ink); --border: inset 0 0 0 var(--px) var(--line); }
+}
 
 /* ---------- header ---------- */
 
 .site-header {
   position: sticky; top: 0; z-index: 5;
   background: var(--paper);
-  border-bottom: 4px solid var(--ink);
+  border-bottom: 4px solid var(--line);
 }
 .header-inner { display: flex; align-items: center; gap: 24px; min-height: 68px; }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; margin-right: auto; }
@@ -169,6 +173,12 @@ h2.display { font-size: 32px; }
 .cta { margin-top: 26px; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 16px 20px; align-items: center; margin: -4px; }
 .cta-meta { margin-top: 14px; font: 15px/1.4 var(--mono); color: var(--ink-2); }
+.cta-meta-item { white-space: nowrap; }
+@media (max-width: 520px) {
+  /* Stacked on a phone, the two buttons are one pair: the same width, edges on the same lines */
+  .cta-row { flex-direction: column; align-items: stretch; }
+  .cta-row .btn { width: calc(100% - 8px); }
+}
 .cta-req { margin-top: 14px; font-size: 16px; }
 .cta-fallback { margin-top: 6px; font-size: 15px; color: var(--ink-2); }
 .cta-phone { display: none; }
@@ -201,8 +211,8 @@ h2.display { font-size: 32px; }
 .street:not(.is-live) .street-controls { visibility: hidden; }
 
 .bubble {
-  position: absolute; left: 0; top: 10px; z-index: 2;
-  max-width: min(380px, calc(100% - 24px));
+  position: absolute; left: 0; top: 18px; z-index: 2;
+  max-width: min(380px, calc(100% - 48px));
   padding: 8px 10px;
   background: #fff8e7; color: #24252b;
   font: 500 13px/1.4 var(--mono);
@@ -244,7 +254,7 @@ h2.display { font-size: 32px; }
 .label.is-selected .label-size { color: #24252b; }
 .label.is-out .label-name::after { content: " ●"; color: #2f7d5b; }
 .label:focus-visible { outline-offset: -3px; }
-@media (max-width: 519.98px) { .label { font-size: 10px; } }
+@media (max-width: 519.98px) { .label { font-size: 10px; } .bubble { top: 16px; max-width: calc(100% - 32px); } }
 
 .street-controls {
   display: flex; flex-wrap: wrap; gap: 12px 32px; align-items: center; justify-content: space-between;
@@ -295,7 +305,6 @@ h2.display { font-size: 32px; }
 @media (max-width: 520px) { .section-lede { font-size: 18px; } }
 
 .steps { list-style: none; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
-@media (max-width: 900px) { .steps { grid-template-columns: 1fr; max-width: 520px; } }
 .step-art {
   box-shadow: var(--border), var(--lift); margin: 4px 4px 28px; background: #6ec6f0;
   aspect-ratio: 100 / 50; overflow: hidden; position: relative;
@@ -312,8 +321,22 @@ h2.display { font-size: 32px; }
   box-shadow: 0 -3px 0 0 #24252b, 0 3px 0 0 #24252b, -3px 0 0 0 #24252b, 3px 0 0 0 #24252b;
   margin: 3px;
 }
+/* At night the ink edge doesn't show, so the badge's fill is its edge: flush with the text below it */
+@media (prefers-color-scheme: dark) { .step-n, .install-n { margin-left: 0; } }
 
-.real-one { margin-top: 72px; }
+/* A tablet: one step per row, its picture on the left and its words beside it, across the full width. */
+@media (max-width: 900px) {
+  .steps { grid-template-columns: 1fr; }
+  .step { display: grid; grid: auto 1fr / 1fr 1fr; column-gap: 32px; }
+  .step-art { grid-row: span 2; margin-bottom: 4px; }
+}
+/* A phone: stacked, each picture tight to its own heading and a clear gap before the next step's. */
+@media (max-width: 600px) {
+  .steps { gap: 56px; }
+  .step { display: block; }
+  .step-art { margin-bottom: 20px; }
+}
+.real-one { margin-top: 48px; }
 
 /* ---------- the app demos (src/demos): a poster in the stage's exact box, the live stage laid over it ---------- */
 
@@ -328,13 +351,13 @@ h2.display { font-size: 32px; }
 .demo-pause { flex: none; min-width: 84px; }
 /* Hidden until the demo plays, but its room is kept, so the caption never reflows when it appears */
 .demo-pause[hidden] { display: inline-flex; visibility: hidden; }
-.demo-collect .demo-box { width: min(100%, 1072px); aspect-ratio: 1072 / 676; }
+.demo-collect .demo-box { width: min(100%, 1072px); aspect-ratio: 1072 / 604; }
 .demo-office .demo-box { width: min(100%, 1072px); aspect-ratio: 1072 / 680; }
 .demo-binday .demo-box { width: min(100%, 550px); aspect-ratio: 550 / 364; }
 .demo-keep .demo-box { width: min(100%, 560px); aspect-ratio: 560 / 344; }
 /* Below each stage's own breakpoint (its <Stage compact below>), the phone design and its poster */
 @container (max-width: 639.98px) {
-  .demo-collect .demo-box { width: min(100%, 358px); aspect-ratio: 358 / 372; }
+  .demo-collect .demo-box { width: min(100%, 342px); aspect-ratio: 342 / 340; }
   .demo-office .demo-box { width: min(100%, 358px); aspect-ratio: 358 / 520; }
   .demo-collect .demo-poster-wide, .demo-office .demo-poster-wide { display: none; }
   .demo-collect .demo-poster-compact, .demo-office .demo-poster-compact { display: block; }
@@ -387,7 +410,7 @@ h2.display { font-size: 32px; }
 .memory-beats p, .memory-quiet { font-size: 17px; }
 .memory-quiet { margin-top: 22px; color: var(--ink-2); }
 .memory-wont { margin-top: 24px; }
-.section-bins { background: var(--paper-2); border-top: 4px solid var(--ink); border-bottom: 4px solid var(--ink); }
+.section-bins { background: var(--paper-2); border-top: 4px solid var(--line); border-bottom: 4px solid var(--line); }
 /* Ten bins: three rows of three, then the Trash across; five rows of two on a tablet. */
 .bins { list-style: none; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
 @media (max-width: 900px) { .bins { grid-template-columns: repeat(2, 1fr); } }
@@ -397,10 +420,13 @@ h2.display { font-size: 32px; }
 }
 @media (max-width: 600px) { .bins { grid-template-columns: 1fr; } }
 .bin-card { background: var(--card); box-shadow: var(--border), var(--lift); margin: 4px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
-.bin-card .bin { width: 56px; height: 80px; }
+/* The sprite has empty pixels round the bin (room for the lid to open): pulled back so the bin itself lines up
+   with the card's text and sits the card's padding from its top */
+.bin-card .bin { width: 56px; height: 80px; margin: -12px 0 -4px -8px; }
+.bin-card.bin-caution .bin { margin-left: -4px; margin-top: -16px; }
 .bin-nick { font: 400 16px/1.2 var(--display); color: var(--terra); }
 .bin-card h3 { font-size: 20px; margin: 4px 0 10px; }
-.bin-plain { font-size: 16px; margin-top: 12px; color: var(--ink-2); }
+.bin-plain { font-size: 16px; margin-top: 12px; color: var(--ink-2); text-wrap: wrap; }
 @media (max-width: 600px) { .bin-card { flex-direction: row; align-items: flex-start; } .bin-card .bin { flex: none; } }
 
 .section-night { background: var(--night); color: #fff8e7; --ink: #fff8e7; --ink-2: #c9cce0; --link: #9cc2ff; --focus: #9cc2ff; --terra: #ffb199; position: relative; }
@@ -424,7 +450,7 @@ h2.display { font-size: 32px; }
 .points li { padding-left: 28px; position: relative; }
 .points li::before { content: ""; position: absolute; left: 4px; top: 0.6em; width: 8px; height: 8px; background: var(--green); }
 
-.section-office { background: var(--paper-2); border-top: 4px solid var(--ink); border-bottom: 4px solid var(--ink); }
+.section-office { background: var(--paper-2); border-top: 4px solid var(--line); border-bottom: 4px solid var(--line); }
 .office-head { display: flex; align-items: center; gap: 24px; }
 .office-head .crab { width: 130px; height: 100px; flex: none; }
 @media (max-width: 520px) { .office-head { flex-direction: column; align-items: flex-start; gap: 8px; } .office-head .crab { width: 104px; height: 80px; } }
@@ -470,7 +496,7 @@ h2.display { font-size: 32px; }
 
 /* ---------- footer ---------- */
 
-.site-footer { border-top: 4px solid var(--ink); padding: 48px 0 56px; background: var(--paper); }
+.site-footer { border-top: 4px solid var(--line); padding: 48px 0 56px; background: var(--paper); }
 .footer-inner { display: grid; grid-template-columns: 1fr auto; gap: 24px 48px; align-items: start; }
 @media (max-width: 760px) { .footer-inner { grid-template-columns: 1fr; } }
 .footer-brand { display: flex; gap: 18px; align-items: center; }
