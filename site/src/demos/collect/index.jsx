@@ -2,7 +2,6 @@ import { Stage } from "../kit/stage";
 import { Window } from "../kit/window";
 import { Row } from "../kit/parts/Row";
 import { Collapse, Count, Swap, Popover, States, Roll } from "../kit/motion";
-import { Bar } from "../kit/window";
 import { StreetStrip, crabCentre, BinLabels, MacCheck, FolderGlyph, MacButton, ToolbarLead, ToolbarIcons, ICONS } from "../parts.jsx";
 import { Crab } from "../../components/Pixel.jsx";
 import { clock } from "../kit/clock";
@@ -63,7 +62,7 @@ async function script(a) {
   a.set({ sheet: false, lorryAt: clock.now(), line: null });
   await a.wait(500);
   a.set({ gone: true, hauled: true });
-  await a.move({ wide: { x: 700, y: 470 }, compact: { x: 300, y: 330 } }, { duration: 700 });
+  await a.move({ wide: { x: 664, y: 434 }, compact: { x: 284, y: 314 } }, { duration: 700 });
   await a.wait(2300);
   a.mark("payoff");
   a.set({ line: "hauled" });
@@ -79,14 +78,14 @@ async function script(a) {
 }
 
 // Where the pointer rests between loops: on the bin's header, near the first checkbox it goes to.
-const REST = { wide: { x: 330, y: 300 }, compact: { x: 190, y: 150 } };
+const REST = { wide: { x: 294, y: 264 }, compact: { x: 174, y: 134 } };
 
 const WIDE = { strip: { cols: 260, rows: 56 }, bins: 10 };
 const COMPACT = { strip: { cols: 114, rows: 40 }, bins: 4 };
 
 export default function CollectDemo() {
   return (
-    <Stage width={1072} height={676} compact={{ below: 640, width: 358, height: 372 }} initial={initial} poster={poster}
+    <Stage width={1072} height={604} compact={{ below: 640, width: 342, height: 340 }} initial={initial} poster={poster}
       script={script} theme="dark" className="bm bm-collect"
       cursor={{ at: REST }}>
       {(s, rect, layout) => {
@@ -169,16 +168,19 @@ export default function CollectDemo() {
                   </div>
                 </Popover>
               </div>
-              {(
+              {wide && (
                 <aside className="bmc-chat" aria-hidden="true">
                   <div className="bmc-chat__head">
                     <Crab className="bmc-chat__crab" mood="onRadio" />
                     <span className="bmc-chat__who"><span>Bin Man</span><span>Head office on the radio</span></span>
                   </div>
                   <div className="bmc-chat__body">
-                    <Bar w={150} h={26} r={8} tone={2} className="bmc-chat__q" />
-                    <Bar w={190} h={6} tone={2} /><Bar w={210} h={6} tone={2} /><Bar w={120} h={6} tone={2} />
-                    <div className="bmc-chat__card"><Bar w={110} h={7} tone={3} /><Bar w={180} h={6} tone={2} /><Bar w={160} h={6} tone={2} /></div>
+                    <span className="bmc-chat__q">What's eating my disk?</span>
+                    <p className="bmc-chat__a">Six piles of builder's rubble, 7.9 GB all told. The card below has the ones I'm sure about.</p>
+                    <div className="bmc-chat__card">
+                      <span className="bmc-chat__card-title">Old project rubble</span>
+                      <span className="bmc-chat__card-sub">4 folders · 7.99 GB</span>
+                    </div>
                   </div>
                 </aside>
               )}

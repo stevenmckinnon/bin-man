@@ -4,7 +4,7 @@
 // Keep `wide`, `compact` and `below` in step with each demo's <Stage>.
 export const DEMO_META = {
   collect: {
-    wide: [1072, 676], compact: [358, 372], below: 640,
+    wide: [1072, 604], compact: [342, 340], below: 640,
     label: "Animated demo of Bin Man's window. Three folders in the Xcode bin are ticked, and a bag appears on the kerb on the pixel street for each one while the total on the kerb rolls up to 7.91 GB. Collect now is pressed and confirmed, the lorry drives along the street and takes the bags, the folders leave the list, and the bar says 7.91 GB was hauled to the Trash. Then Put it back is pressed and the folders return.",
     caption: "Tick what can go, collect it, and change your mind if you like: it all comes back from the Trash.",
   },

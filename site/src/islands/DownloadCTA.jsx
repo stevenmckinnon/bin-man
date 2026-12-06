@@ -21,7 +21,7 @@ export default function DownloadCTA({ release: initial, variant = "hero" }) {
     release?.size ? bytes(release.size) : null,
     `macOS ${release?.minimumSystemVersion?.replace(/\.0$/, "") || MIN_MACOS} or later`,
     "Free",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).flatMap((item, i) => [i ? " · " : null, <span key={item} className="cta-meta-item">{item}</span>]);
 
   const share = async () => {
     const data = { title: "Bin Man", text: "Bin Man, a bin man for my Mac. Open this on the Mac:", url: SITE_URL };
@@ -56,7 +56,7 @@ export default function DownloadCTA({ release: initial, variant = "hero" }) {
           <button type="button" className="btn btn-download needs-js" onClick={share}>Send this to your Mac</button>
           <a className="btn btn-ghost" href={mail}>Email me the link</a>
         </div>
-        <p className="cta-meta">{meta} · <a href={DOWNLOAD_URL} data-download="">Download anyway</a></p>
+        <p className="cta-meta">{meta} · <span className="cta-meta-item"><a href={DOWNLOAD_URL} data-download="">Download anyway</a></span></p>
         <p className="cta-status" role="status">{status}</p>
       </div>
       {variant === "install" && release?.notes?.length > 0 && (
