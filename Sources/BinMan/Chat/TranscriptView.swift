@@ -20,6 +20,14 @@ struct TranscriptView: View {
                 .background(ScrollViewFinder { scroller.attach($0) })
         }
         .scrollIndicators(.automatic)
+        // Whatever has scrolled up fades out under the header, so a half-scrolled card reads
+        // as scrolled, not cut off. The stack's top padding keeps the first message clear of it.
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [ChatTheme.pane, ChatTheme.pane.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: ChatTheme.Space.l)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .overlay(alignment: .bottom) {
             if scroller.showsJump {
                 JumpPill(unseen: scroller.hasUnseen) { scroller.jumpToLatest(animated: !reduceMotion) }
