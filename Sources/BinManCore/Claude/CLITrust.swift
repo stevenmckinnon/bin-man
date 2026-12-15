@@ -29,8 +29,13 @@ public enum CLITrust: Sendable, Equatable {
     func looksRight(_ path: String) -> Bool {
         guard self == .anthropic else { return true }
         guard let requirement = Self.compiled() else { return false }
+        // Claude Code now ships as an app bundle, with `claude` a link to the program inside it. Its
+        // signature seals the bundle's Info.plist, which is only found from the program's real place:
+        // checked through the link, it fails as if the plist had been changed.
+        guard let real = realpath(path, nil) else { return false }
+        defer { free(real) }
         var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: String(cString: real)) as CFURL, [], &code) == errSecSuccess, let code else { return false }
         let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
         return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
