@@ -2,6 +2,16 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.17.1 (2026-12-15)
+
+Head office picks up again.
+
+- **Talking to the newest Claude Code.** Claude Code now arrives as an app, and I took the new kind for one that isn't Anthropic's, so the chat said my radio wasn't set up. I recognise it now, and the chat works again.
+- **Sizes stay in one piece.** A size or short name in my replies (253 MB, jellyfin-test) no longer splits across two lines.
+- **You can see it's scrolled.** The chat fades out under its header, so one that has scrolled part-way up doesn't look cut off.
+
+As always, nothing moves until you say.
+
 ## Unreleased
 
 - Fixed: head office said Claude Code 2.1.347 and later weren't signed by Anthropic and wouldn't start them. They now ship as an app bundle with `claude` a link into it, and the signature was checked through the link, where the bundle's Info.plist can't be found. The check now uses the program's real path.

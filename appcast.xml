@@ -3,6 +3,23 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.17.1</title>
+            <pubDate>Tue, 15 Dec 2026 19:41:24 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.17.1</link>
+            <sparkle:version>0.17.1</sparkle:version>
+            <sparkle:shortVersionString>0.17.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Head office picks up again.
+
+- **Talking to the newest Claude Code.** Claude Code now arrives as an app, and I took the new kind for one that isn't Anthropic's, so the chat said my radio wasn't set up. I recognise it now, and the chat works again.
+- **Sizes stay in one piece.** A size or short name in my replies (253 MB, jellyfin-test) no longer splits across two lines.
+- **You can see it's scrolled.** The chat fades out under its header, so one that has scrolled part-way up doesn't look cut off.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.17.1/Bin-Man-0.17.1.dmg" length="11315965" type="application/octet-stream" sparkle:edSignature="usnnBpjcZydRhXC9hRsGTOSKraoMoLk0yZsggRjQL9qmamKoYShr1FQOrVeMnd3w/JBfLPBICmyljH6ssXbeCA=="/>
+        </item>
+        <item>
             <title>0.17.0</title>
             <pubDate>Sat, 05 Dec 2026 23:21:49 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.17.0</link>
