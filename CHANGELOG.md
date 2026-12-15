@@ -4,6 +4,7 @@ All notable changes to Bin Man. Versions follow `VERSION`. Release builds use th
 
 ## Unreleased
 
+- Fixed: head office said Claude Code 2.1.347 and later weren't signed by Anthropic and wouldn't start them. They now ship as an app bundle with `claude` a link into it, and the signature was checked through the link, where the bundle's Info.plist can't be found. The check now uses the program's real path.
 - Fixed: in head office's replies, a size or short name in code (`253 MB`, `jellyfin-test`) no longer splits across two lines. Long paths still wrap.
 - Changed: the chat fades out under its header, so a card that has scrolled part-way up reads as scrolled, not cut off.
 - For developers: `InlineCodeBreaks` (the layout managers' delegate; code spans of 24 characters or fewer stay whole); `--render-chat` writes `-chips` sheets.
