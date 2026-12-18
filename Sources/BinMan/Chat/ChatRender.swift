@@ -59,6 +59,14 @@ enum ChatRender {
             ]), appearance: look, to: out("misc"))
 
             snapshot(row([
+                labelled("Christmas: empty, snow falling", pane(scan: true, snow: true) { _ in }),
+                labelled("Christmas: a conversation, cap only", pane(snow: true) { $0.loadSample(ChatSamples.long) }),
+                labelled("Christmas at 320 pt", pane(width: narrow, scan: true, snow: true) { _ in }),
+                labelled("Christmas, with the @ list open", pane(scan: true, kerb: true, draft: "@ca", snow: true) { _ in }),
+                labelled("Any other day", pane(scan: true, snow: false) { _ in }),
+            ]), appearance: look, to: out("christmas"))
+
+            snapshot(row([
                 labelled("@ typed: the kerb, then bins", pane(scan: true, kerb: true, draft: "@") { _ in }),
                 labelled("@ca: matching bins", pane(scan: true, kerb: true, draft: "what's safe in @ca") { _ in }),
                 labelled("Picked: tokens in the composer", pane(scan: true, kerb: true,
@@ -81,13 +89,15 @@ enum ChatRender {
         return app
     }
 
+    /// `snow` defaults to off, so the other sheets look the same whatever day they're rendered on.
     static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true, kerb: Bool = false,
-                     draft: String = "", _ setUp: (ChatStore) -> Void) -> some View {
+                     draft: String = "", snow: Bool = false, _ setUp: (ChatStore) -> Void) -> some View {
         let app = app(scan: scan)
         if kerb { ChatSamples.setUpKerb(app.model.kerb) }
         app.chat.loadSample([], available: available)
         setUp(app.chat)
         return ChatPanel(initialDraft: draft)
+            .environment(\.chatSnowOverride, snow)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)
     }
@@ -109,6 +119,7 @@ enum ChatRender {
         app.model.selectedCategoryID = "caches"
         app.chat.loadSample(ChatSamples.fullAnswer)
         return ContentView()
+            .environment(\.chatSnowOverride, false)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory).environment(app.survey)
             .frame(width: width, height: height)
     }
