@@ -99,6 +99,13 @@ enum SelectAllRender {
             app.model.results = [result]
             app.model.selectedCategoryID = result.id
             app.model.kerb.loadSample(kerb: KerbStore(items: out(result.items.prefix(1), result.category)), hauls: [], restorable: [])
+            // A look a week ago with the first thing a good deal smaller: the header's "Up … in 7 days".
+            let now = ScanSnapshot(results: [result], disk: nil)
+            let was = ScanSnapshot(takenAt: now.takenAt.addingTimeInterval(-7 * 86_400), freeBytes: nil, bins: now.bins.map { bin in
+                ScanSnapshot.Bin(id: bin.id, totalBytes: bin.totalBytes - 600_000_000, itemCount: bin.itemCount,
+                                 items: bin.items.enumerated().map { ScanSnapshot.Item(path: $1.path, bytes: $0 == 0 ? max(0, $1.bytes - 600_000_000) : $1.bytes) })
+            })
+            app.model.loadSample(changes: ScanChanges(from: was, to: now, askedDays: 7, comparedDays: 7))
             return DetailView(confirmEmptyTrash: .constant(false)).environment(app.model).environment(app).environment(app.chat)
                 .frame(width: width, height: height)
         }

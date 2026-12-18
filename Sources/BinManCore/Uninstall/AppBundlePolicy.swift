@@ -300,6 +300,8 @@ public struct SystemVolumeFacts: VolumeFacts {
 /// Which processes are running from inside an app bundle (the app, its helpers, its login item).
 public protocol RunningAppProbe: Sendable {
     func processes(inside bundlePath: String) -> [Int32]
+    /// Processes whose program is this very file, or anything inside this folder.
+    func processes(runningFrom path: String) -> [Int32]
 }
 
 /// From the process table: the user's processes whose program lives inside the bundle.
@@ -314,10 +316,19 @@ public struct ProcessTableProbe: RunningAppProbe {
         let main = inside.filter { ($0.path?.lowercased().dropFirst(prefix.count).hasPrefix("contents/macos/")) == true }
         return (main + inside.filter { !main.contains($0) }).map(\.pid)
     }
+
+    public func processes(runningFrom path: String) -> [Int32] {
+        let own = path.lowercased(), prefix = own + "/"
+        return table.processes().filter { record in
+            guard let program = record.path?.lowercased() else { return false }
+            return program == own || program.hasPrefix(prefix)
+        }.map(\.pid)
+    }
 }
 
 /// Never sees anything running. For tests that don't care.
 public struct NothingRunning: RunningAppProbe {
     public init() {}
     public func processes(inside bundlePath: String) -> [Int32] { [] }
+    public func processes(runningFrom path: String) -> [Int32] { [] }
 }

@@ -290,6 +290,7 @@ public struct PathPolicy: Sendable {
         if let entry = keep.entry(insideResolved: resolved.path) { return .denied(Self.holdsKept(entry)) }
         let lower = parts.map { $0.lowercased() }
         if let why = ModelCaches.refusal(parts: lower) { return .denied(why) }
+        if let why = AITools.refusal(resolved: resolved.path, home: homePath) { return .denied(why) }
         // Group containers are shared app data (password managers, chat apps); none of it is rubbish to us.
         if lower[0] == "library", lower[1] == "group containers" {
             return .denied("That's shared app data in a Group Container.")

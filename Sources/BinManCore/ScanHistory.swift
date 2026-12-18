@@ -201,6 +201,45 @@ public struct ScanChanges: Sendable, Equatable {
     }
 }
 
+extension ScanChanges {
+    /// How much one bin has grown between the two looks, for a line in the bin itself. Growth only:
+    /// a bin that shrank was mostly collected from, and he says that elsewhere.
+    public struct Growth: Sendable, Equatable {
+        public let binID: String
+        public let bytes: Int64
+        /// Calendar days between the looks.
+        public let days: Int
+        /// What grew or turned up, biggest first, at most two.
+        public let biggest: [ItemChange]
+
+        /// "Up 3.1 GB in 7 days. Mostly Marquee (+2 GB) and Notes (new, 800 MB)." Plain, like the
+        /// rest of the window's own words. `naming`: a better name for a path than its last part
+        /// (the app a cache folder belongs to), when the caller has one.
+        public func line(naming: (String) -> String? = { _ in nil }) -> String {
+            let when = days == 1 ? "since yesterday" : "in \(days) days"
+            var text = "Up \(bytes.bytesString) \(when)."
+            let named = biggest.map { item -> String in
+                let name = naming(item.path) ?? ModelCaches.name(forPath: item.path) ?? AITools.name(forPath: item.path)
+                    ?? (item.path as NSString).lastPathComponent
+                return item.status == .new ? "\(name) (new, \(item.now.bytesString))" : "\(name) (+\(item.change.bytesString))"
+            }
+            if !named.isEmpty { text += " Mostly \(named.joined(separator: " and "))." }
+            return text
+        }
+    }
+
+    /// Below this a bin hasn't grown enough to mention.
+    public static let growthFloor: Int64 = 100_000_000
+
+    /// Nil when the looks are less than a day apart, the bin wasn't in both, or it grew by less
+    /// than `growthFloor`. Items are named only when they account for a good part of it.
+    public func growth(ofBin id: String) -> Growth? {
+        guard comparedDays >= 1, let bin = bins.first(where: { $0.id == id }), bin.change >= Self.growthFloor else { return nil }
+        let biggest = items.filter { $0.binID == id && ($0.status == .grown || $0.status == .new) && $0.change * 5 >= bin.change }
+        return Growth(binID: id, bytes: bin.change, days: comparedDays, biggest: Array(biggest.prefix(2)))
+    }
+}
+
 /// Reads and writes `scan-history.json`.
 ///
 /// File: `~/Library/Application Support/BinMan/scan-history.json`, written atomically.

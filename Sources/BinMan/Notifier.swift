@@ -30,6 +30,8 @@ final class Notifier: NSObject {
         case info
         /// Memory turned critical (only if the user asked for it): opens the Memory panel.
         case memory
+        /// The disk is nearly full (once, until it recovers): opens the kerb or the street.
+        case space
     }
 
     /// What the user did with a notification.
@@ -77,6 +79,7 @@ final class Notifier: NSObject {
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: Kind.info.rawValue, actions: [], intentIdentifiers: []),
             UNNotificationCategory(identifier: Kind.memory.rawValue, actions: [], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Kind.space.rawValue, actions: [], intentIdentifiers: []),
         ])
         Task { await refresh() }
     }

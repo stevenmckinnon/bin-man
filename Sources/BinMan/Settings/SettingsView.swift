@@ -547,6 +547,10 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $settings.general.dockBadge) {
                     Text("Show the kerb count on the Dock icon")
                 }
+                Toggle(isOn: $settings.general.notifyLowSpace) {
+                    Text("Notify me when the disk is nearly full")
+                    Text("One notification when free space runs low, saying what's on the kerb or safe to go. Not repeated until there's room again. Uses the same notification permission as bin day.")
+                }
                 Toggle(isOn: $settings.general.offerReplies) {
                     Text("Offer replies")
                     Text("Now and then he gives you a few things to say back, like in a game. Press 1, 2 or 3, or Esc.")

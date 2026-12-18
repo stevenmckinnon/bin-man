@@ -260,6 +260,11 @@ struct DetailView: View {
                     }
                     Text(result.category.detail)
                         .foregroundStyle(.secondary)
+                    if let growth = model.scanChanges?.growth(ofBin: result.category.id) {
+                        Label(growth.line { model.names.name(ofPath: $0)?.title }, systemImage: "arrow.up.right")
+                            .font(.callout.weight(.medium))
+                            .help("Compared with the scan \(growth.days == 1 ? "a day" : "\(growth.days) days") before the latest one")
+                    }
                     Label {
                         Text("“\(result.category.quip)”").italic()
                     } icon: {

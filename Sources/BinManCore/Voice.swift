@@ -382,6 +382,9 @@ public enum Voice {
         case "packages": say(["Package caches. They'll download again if anyone needs them.",
                               "Package caches: npm, pip, Homebrew. Spare parts for the spare parts.",
              "Package caches. Copies of copies. They'll fetch them again."], seasonal: festive)
+        case AITools.binID: say(["Head office's old radios: Claude Code builds it's done with. Editor crumbs too. Safe to bin.",
+                                 "The AI lot. Old Claude Code builds and editor caches. They fetch fresh ones.",
+                                 "Old radios and editor crumbs. Never the one in use. Safe to bin."], seasonal: festive)
         case "downloads": say(["The porch pile. Installers, zips and that PDF. Have a look.",
              "The porch pile. Some treasure, mostly boxes. Have a rummage.",
                                "Downloads nobody's opened in months. Your call, these."], seasonal: festive)
@@ -526,6 +529,7 @@ public enum Voice {
         public static let logs = "Old diaries. Nobody reads 'em unless something's gone wrong."
         public static let xcode = "Builder's rubble (DerivedData) and spare phone parts. Grows back faster than weeds."
         public static let packages = "A warehouse of packages you've already downloaded once. They'll fetch 'em again."
+        public static let aiTools = "Head office's old radios (Claude Code builds it's done with) and the crumbs your code editors drop. Never the one in use."
         public static let downloads = "The porch pile. Installers, zips, that PDF you swore you'd read."
         public static let bigFiles = "Big lumps nobody's touched in a year. Could be treasure, could be an hour of screen recording. Your call."
         public static let backups = "The attic. Old app builds and phone backups. Might be the only copy, so have a proper look."
@@ -869,6 +873,8 @@ public enum Voice {
                                "Build leftovers and phone support files. Xcode makes them again when needed."])
             case "packages": say(["Package caches: npm, Homebrew, pip. They'll download it all again if needed.",
                                   "Copies of packages you've already installed. Safe; next install's a bit slower."])
+            case AITools.binID: say(["AI tools: Claude Code builds it's stopped using, and editor caches. Never the one in use. Safe to bin.",
+                                     "Old Claude Code builds, and the caches VS Code and Cursor keep. They fetch or rebuild what they need."])
             case "downloads": say(["Downloads you haven't opened in months. Installers, zips. Your call, mind.",
                                    "The porch pile: old downloads. Some treasure, mostly packaging. Have a look."])
             case "bigfiles": say(["Big files nobody's touched in ages. Could be treasure. Look before binning.",
@@ -1018,6 +1024,7 @@ public enum Voice {
             case "downloads": say(["Once an app's in Applications, its installer is just packaging. Bin the disk image."])
             case "caches": say(["Caches come back, and that's fine. Binning them is for space, not speed."])
             case "packages": say(["Package caches refill on the next install. Bin them when you're short of space."])
+            case AITools.binID: say(["Claude Code keeps its old builds after an update. Once the new one works, they're just weight."])
             case CleanupCategory.movedOutID: say(["Never having an app back? Then its data can go too. If you might, press Keep these."])
             case "bigfiles": say(["Screen recordings are the usual whoppers. Check Movies and the Desktop."])
             case "backups": say(["Old iPhone backups can be huge. Keep the newest; check before binning the rest."])

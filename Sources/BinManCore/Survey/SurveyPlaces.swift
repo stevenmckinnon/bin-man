@@ -42,6 +42,7 @@ public struct SurveyPlace: Sendable, Equatable {
         "library/developer/xcode/userdata": SurveyPlace("Your Xcode settings, snippets and keys."),
         "library/application support/mobilesync": SurveyPlace("iPhone and iPad backups."),
         "library/application support/mobilesync/backup": SurveyPlace("iPhone and iPad backups. Finder can manage these too, with the device plugged in."),
+        "library/itunes": SurveyPlace("Update files downloaded for your iPhone or iPad. Finder fetches them again if it needs them."),
         "library/application support/claude": SurveyPlace("Claude's app data, which can include a virtual machine it works in.",
                                                            handsOff: "Claude looks after this. Clear it in Claude's own settings, not by hand."),
         ".claude": SurveyPlace("Claude Code's settings and saved conversations."),
@@ -123,7 +124,7 @@ public enum SurveyBins {
             for source in bin.sources {
                 switch source.strategy {
                 // (What a removed app left counts only once "Moved out" has listed it.)
-                case .largeOldFiles, .oldProjects, .handPicked, .movedOut: continue
+                case .largeOldFiles, .oldProjects, .handPicked, .movedOut, .aiTools: continue
                 case .children, .childrenOlderThan, .wholeFolder, .models: break
                 }
                 let root = canonical(source.root.path)

@@ -71,7 +71,7 @@ export default function Home({ release }) {
         <section className="section section-bins" id="bins" aria-labelledby="bins-title">
           <div className="wrap">
             <p className="eyebrow">What he checks</p>
-            <h2 id="bins-title" className="display">Ten bins. One for each kind of clutter.</h2>
+            <h2 id="bins-title" className="display">Eleven bins. One for each kind of clutter.</h2>
             <p className="section-lede">Green bins are safe to bin. Amber ones are your stuff, so have a look first. The dark one with the red lid is the Trash. (Memory isn't a bin. It gets <a href="#memory">a gauge of its own</a>.)</p>
             <ul className="bins">
               {BINS.map((b) => (

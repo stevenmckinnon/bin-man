@@ -566,8 +566,8 @@ final class RecordingTrasher: Trasher {
         #expect(kerb.drop(container, bytes: 1, bins: mac.bins, policy: mac.policy).binID == nil)
     }
 
-    @Test func theStreetHasTenBinsInOrder() {
+    @Test func theStreetHasElevenBinsInOrder() {
         let ids = CleanupCategory.catalog(home: mac.home).map(\.id)
-        #expect(ids == ["caches", "logs", "xcode", "packages", "projects", "leftovers", "downloads", "bigfiles", "backups", "trash"])
+        #expect(ids == ["caches", "logs", "xcode", "packages", "aitools", "projects", "leftovers", "downloads", "bigfiles", "backups", "trash"])
     }
 }

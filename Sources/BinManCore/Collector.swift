@@ -175,6 +175,8 @@ public struct Collector: Sendable {
                         report = Report(item: target.item, outcome: .refused(hold.explanation), problem: .hold(hold))
                     } else if let problem = movedOutProblem(target, at: url, installed: &installed) {
                         report = Report(item: target.item, outcome: .refused(problem.message), problem: problem)
+                    } else if let problem = aiToolsProblem(target, at: url) {
+                        report = Report(item: target.item, outcome: .refused(problem.message), problem: problem)
                     } else {
                         report = attempt(url, item: target.item)
                     }
@@ -195,6 +197,15 @@ public struct Collector: Sendable {
         let index = installed ?? movedOut.world.index()
         installed = index
         return movedOut.problem(with: url, installed: index, policy: policy)
+    }
+
+    /// For an AI tool's thing: why it stays, looked at now. A Claude Code build that has become the
+    /// one in use, or that a session has started on since it went out, isn't pulled from under it.
+    func aiToolsProblem(_ target: Target, at url: URL) -> CollectProblem? {
+        guard let source = target.bin.source(id: target.item.sourceID), case .aiTools(let kind) = source.strategy,
+              let root = PathPolicy.realPath(source.root.path),
+              let problem = AITools.problem(url.path, root: root, kind: kind, running: running) else { return nil }
+        return CollectProblem(code: problem == .running ? .running : .refused, message: problem.message)
     }
 
     /// What `moveToTrash` would say about a "Moved out" thing. For the preview probe.
@@ -279,6 +290,10 @@ public struct Collector: Sendable {
         if case .models(let kind, _) = source.strategy {
             guard kind.isWhole(path, root: root) else { return .denied("It isn't a whole model.") }
             isWholeFolder = true
+        }
+        // An AI tool's thing is one of the few it names, nothing beside them.
+        if case .aiTools(let kind) = source.strategy, !kind.isOne(path, root: root) {
+            return .denied("It isn't one of the things Bin Man takes from there.")
         }
         // A removed app's thing sits directly in its place.
         if case .movedOut = source.strategy, !PathPolicy.samePath((path as NSString).deletingLastPathComponent, root) {

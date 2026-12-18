@@ -107,6 +107,7 @@ final class AppModel {
         }
         keepDockBadgeUpToDate()
         memory.start()
+        watchFreeSpace()
         let scheduler = BinDayScheduler(app: self)
         self.scheduler = scheduler
         scheduler.start()
@@ -190,6 +191,37 @@ final class AppModel {
                 notifier.post(Voice.Memory.criticalNote, kind: .memory, sound: false)
             }
         }
+    }
+
+    // MARK: Free space
+
+    /// Looks at free space a minute after launch and every quarter of an hour after: cheap, and
+    /// the only way a menu bar app that's been left alone finds out the disk has filled.
+    private func watchFreeSpace() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            while let self, !Task.isCancelled {
+                let disk = await Task.detached(priority: .utility) { DiskStats.current() }.value
+                if let disk {
+                    self.model.disk = disk
+                    self.freeSpaceChanged(disk)
+                }
+                try? await Task.sleep(for: .seconds(900))
+            }
+        }
+    }
+
+    /// One notification when the disk is nearly full (`LowSpace`), naming what's ready to go.
+    /// The "already said" flag moves even with the setting off, so switching it on mid-way
+    /// through a full spell doesn't fire for old news.
+    func freeSpaceChanged(_ disk: DiskStats) {
+        let step = LowSpace.step(told: settings.character.lowSpaceTold, disk: disk)
+        if step.told != settings.character.lowSpaceTold { settings.character.lowSpaceTold = step.told }
+        guard step.notify, settings.general.notifyLowSpace else { return }
+        let kerb = model.kerb.kerb
+        let green = model.results.filter { $0.category.safety == .safe && !$0.category.isTrash }.reduce(0) { $0 + $1.totalBytes }
+        notifier.post(Voice.lowSpaceNote(free: disk.available, kerbCount: kerb.count, kerbBytes: kerb.totalBytes, greenBytes: green),
+                      kind: .space, sound: false)
     }
 
     // MARK: Dock badge
@@ -387,6 +419,7 @@ final class AppModel {
             case .result: showMainWindow(route: .hauls)
             case .info: showMainWindow()
             case .memory: showMemory()
+            case .space: showMainWindow(route: model.kerb.kerb.isEmpty ? nil : .kerb)
             }
         case .collectNow:
             Task { await collectForBinDay() }

@@ -411,11 +411,12 @@ h2.display { font-size: 32px; }
 .memory-quiet { margin-top: 22px; color: var(--ink-2); }
 .memory-wont { margin-top: 24px; }
 .section-bins { background: var(--paper-2); border-top: 4px solid var(--line); border-bottom: 4px solid var(--line); }
-/* Ten bins: three rows of three, then the Trash across; five rows of two on a tablet. */
+/* Eleven bins: three rows of three, then the last amber one with the Trash two wide beside it; five rows of two
+   on a tablet, then the Trash across. */
 .bins { list-style: none; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
 @media (max-width: 900px) { .bins { grid-template-columns: repeat(2, 1fr); } }
-@media (min-width: 900.02px) {
-  .bins .bin-caution { grid-column: 1 / -1; flex-direction: row; align-items: flex-start; }
+@media (min-width: 600.02px) {
+  .bins .bin-caution { grid-column: span 2; flex-direction: row; align-items: flex-start; }
   .bins .bin-caution .bin { flex: none; }
 }
 @media (max-width: 600px) { .bins { grid-template-columns: 1fr; } }

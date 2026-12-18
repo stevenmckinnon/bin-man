@@ -148,8 +148,8 @@ enum CharacterRender {
     // MARK: Sample street
 
     nonisolated static let safeties = CleanupCategory.all.map(\.safety)
-    nonisolated static let levels = [4, 2, 4, 1, 3, 2, 3, 0, 2, 1]
-    nonisolated static let kerbBags = [3, 1, 2, 0, 2, 1, 2, 1, 1, 0]
+    nonisolated static let levels = [4, 2, 4, 1, 2, 3, 2, 3, 0, 2, 1]
+    nonisolated static let kerbBags = [3, 1, 2, 0, 1, 2, 1, 2, 1, 1, 0]
 
     /// The street with sample bins, as the scene would draw it with him at `selected`.
     static func scene(width: Double, selected: Int?, hour: Int = 11, minute: Int = 0, mood: CrabMood = .idle,
@@ -277,7 +277,7 @@ enum CharacterRender {
                       awaiting: kerbBags, lorry: 1.1)
                 label("a gull on the lamp with a mince pie; every bin shut")
                 scene(width: 860, selected: nil, almanac: lying, life: true, t: 42, bags: Array(repeating: 0, count: safeties.count),
-                      crate: 0, levels: [1, 2, 1, 2, 1, 0, 1, 2, 1, 1])
+                      crate: 0, levels: [1, 2, 1, 2, 1, 1, 0, 1, 2, 1, 1])
                 label("the gull has had the hat")
                 scene(width: 860, selected: 2, mood: .wincing, almanac: lying, life: true, t: 3, speech: Voice.seagullEasterEgg, seagull: true)
             }
@@ -371,7 +371,7 @@ enum CharacterRender {
                     ForEach(Array(days.enumerated()), id: \.offset) { _, d in
                         Canvas { ctx, size in
                             let w = 1400.0
-                            let layout = StreetLayout(width: w, binCount: 10)
+                            let layout = StreetLayout(width: w, binCount: 11)
                             let s = StreetScene(layout: layout, t: 12.3, frozen: true, hour: d.0, almanac: option == "none" ? Almanac(season: .winter, occasion: nil, weather: .snow) : d.1, life: false, bins: [], crabX: 8,
                                                 crabMood: .idle, crabWalking: false, speech: "", typed: 0, lorryElapsed: nil)
                             s.draw(&ctx)

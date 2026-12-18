@@ -23,13 +23,17 @@ public struct DiskScanner: Sendable {
     private let ownedChildren: [String: Set<String>]
     /// What removed apps left, worked out once for the bins that need it. Nil: not looked for.
     private let movedOut: MovedOutOnce?
+    /// What's running, so a Claude Code build a session is still on isn't offered.
+    private let running: any RunningAppProbe
 
     private static let ioQueue = DispatchQueue(label: "local.binman.scanner", qos: .userInitiated, attributes: .concurrent)
     private static let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "scanner")
 
     public init(bins: [CleanupCategory] = CleanupCategory.all, policy: PathPolicy = PathPolicy(),
-                concurrencyPerBin: Int = 4, installed: InstalledWorld? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+                concurrencyPerBin: Int = 4, installed: InstalledWorld? = nil,
+                running: any RunningAppProbe = ProcessTableProbe(), now: @escaping @Sendable () -> Date = { Date() }) {
         self.bins = bins
+        self.running = running
         self.policy = policy
         self.concurrencyPerBin = max(1, concurrencyPerBin)
         self.now = now
@@ -163,6 +167,17 @@ public struct DiskScanner: Sendable {
             }
             return .units(units)
         }
+        if case .aiTools(let kind) = source.strategy {
+            guard case .allowed(let root) = policy.mayList(source.root) else { return .missing }
+            if policy.keep.entry(coveringResolved: root.path) != nil { return .kept }
+            let units = AITools.found(in: source.root, kind: kind).compactMap { path -> Unit? in
+                let url = URL(fileURLWithPath: path)
+                guard policy.mayBin(url).isAllowed, AITools.problem(path, root: root.path, kind: kind, running: running) == nil else { return nil }
+                let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                return .measure(url, modified: modified, sourceID: source.id, threads: 4, hold: policy.hold(url))
+            }
+            return .units(units)
+        }
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: source.root.path, isDirectory: &isDirectory), isDirectory.boolValue else { return .missing }
@@ -197,7 +212,7 @@ public struct DiskScanner: Sendable {
         case .largeOldFiles(let minBytes, let days):
             return .units([.findLarge(root: root, source: source, minBytes: minBytes, olderThanDays: days)])
 
-        case .handPicked, .movedOut, .models:
+        case .handPicked, .movedOut, .models, .aiTools:
             return .missing
 
         case .oldProjects(let days):

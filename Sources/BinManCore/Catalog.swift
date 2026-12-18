@@ -68,7 +68,7 @@ extension CleanupCategory {
         }
     }
 
-    /// The ten bins on the street. Every path is relative to `home` so tests can point it at a fake one.
+    /// The eleven bins on the street. Every path is relative to `home` so tests can point it at a fake one.
     ///
     /// Package cache locations are the tools' own macOS defaults (checked against each tool's docs);
     /// anyone who has moved theirs simply gets an empty source, never a wrong one.
@@ -131,6 +131,12 @@ extension CleanupCategory {
                 ]
             ),
             CleanupCategory(
+                id: AITools.binID, name: "AI tools", shortName: "AI tools",
+                detail: "Claude Code builds it has stopped using, and the caches VS Code, Cursor, Windsurf and Claude keep. They're downloaded or made again when needed.",
+                quip: Voice.Quip.aiTools, symbol: "sparkles", safety: .safe,
+                sources: AITools.sources(home: home)
+            ),
+            CleanupCategory(
                 id: projectsID, name: "Old projects", shortName: "Projects",
                 detail: "Build and dependency folders in projects you haven't worked on for \(ScanSettings.ageWords(scan.projectsAgeDays)). Each one sits beside the file that makes it again.",
                 quip: Voice.Quip.projects, symbol: "folder.badge.gearshape", safety: .review,
@@ -160,11 +166,15 @@ extension CleanupCategory {
             ),
             CleanupCategory(
                 id: "backups", name: "Backups and archives", shortName: "Backups",
-                detail: "Archived app builds and iPhone or iPad backups. Keep any you might still need.",
+                detail: "Archived app builds, iPhone or iPad backups, and the update files downloaded for them. Keep any you might still need.",
                 quip: Voice.Quip.backups, symbol: "archivebox", safety: .review,
                 sources: [
                     source("backups.xcode-archives", "Xcode Archives", "Library/Developer/Xcode/Archives"),
                     source("backups.ios", "iPhone and iPad backups", "Library/Application Support/MobileSync/Backup"),
+                    // Update files Finder downloaded to update or restore a device. It fetches them again.
+                    source("backups.updates.iphone", "iPhone update files", "Library/iTunes/iPhone Software Updates"),
+                    source("backups.updates.ipad", "iPad update files", "Library/iTunes/iPad Software Updates"),
+                    source("backups.updates.ipod", "iPod update files", "Library/iTunes/iPod Software Updates"),
                 ]
             ),
             CleanupCategory(
