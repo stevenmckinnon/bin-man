@@ -58,6 +58,15 @@ enum ChatRender {
                 labelled("Cards at 320 pt", transcript(Array(ChatSamples.cards.prefix(4)), width: narrow)),
             ]), appearance: look, to: out("misc"))
 
+            snapshot(row([
+                labelled("@ typed: the kerb, then bins", pane(scan: true, kerb: true, draft: "@") { _ in }),
+                labelled("@ca: matching bins", pane(scan: true, kerb: true, draft: "what's safe in @ca") { _ in }),
+                labelled("Picked: tokens in the composer", pane(scan: true, kerb: true,
+                                                                draft: "Is anything in @App caches or @Old downloads worth keeping?") { _ in }),
+                labelled("Sent: tokens in the message", pane(scan: true) { $0.loadSample(ChatSamples.mentioned) }),
+                labelled("No scan yet", pane(draft: "@") { _ in }),
+            ]), appearance: look, to: out("mentions"))
+
             snapshot(window(width: 940, height: 660), appearance: look, to: out("window-940"))
             snapshot(window(width: 1180, height: 760), appearance: look, to: out("window-1180"))
         }
@@ -72,12 +81,13 @@ enum ChatRender {
         return app
     }
 
-    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true,
-                     _ setUp: (ChatStore) -> Void) -> some View {
+    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true, kerb: Bool = false,
+                     draft: String = "", _ setUp: (ChatStore) -> Void) -> some View {
         let app = app(scan: scan)
+        if kerb { ChatSamples.setUpKerb(app.model.kerb) }
         app.chat.loadSample([], available: available)
         setUp(app.chat)
-        return ChatPanel()
+        return ChatPanel(initialDraft: draft)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)
     }
