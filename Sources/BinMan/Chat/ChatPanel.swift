@@ -6,6 +6,9 @@ import SwiftUI
 /// up), then the composer.
 struct ChatPanel: View {
     @Environment(ChatStore.self) private var chat
+    @Environment(BinManModel.self) private var model
+    @Environment(\.chatSnowOverride) private var snowOverride
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft = ""
     @State private var focusToken = 0
 
@@ -24,7 +27,12 @@ struct ChatPanel: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Only while there's nothing to read: flakes never drift behind a conversation.
+                .background {
+                    if snowing, chat.messages.isEmpty, !reduceMotion { Snowfall() }
+                }
                 Composer(draft: $draft, focusToken: $focusToken)
+                    .snowCap(snowing, cornerRadius: ChatTheme.Radius.l)
                     .padding(.horizontal, ChatTheme.Space.l)
                     .padding(.top, ChatTheme.Space.xs)
                     .padding(.bottom, ChatTheme.Space.l)
@@ -34,6 +42,9 @@ struct ChatPanel: View {
         .onChange(of: chat.revealCount) { focusToken += 1 }
         .onAppear { focusToken += 1 }
     }
+
+    /// Christmas, with snow on the street: the same days, so the two always agree.
+    private var snowing: Bool { snowOverride ?? model.almanac.snowLies }
 }
 
 struct ChatHeader: View {

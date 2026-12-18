@@ -58,6 +58,13 @@ enum ChatRender {
                 labelled("Cards at 320 pt", transcript(Array(ChatSamples.cards.prefix(4)), width: narrow)),
             ]), appearance: look, to: out("misc"))
 
+            snapshot(row([
+                labelled("Christmas: empty, snow falling", pane(scan: true, snow: true) { _ in }),
+                labelled("Christmas: a conversation, cap only", pane(snow: true) { $0.loadSample(ChatSamples.long) }),
+                labelled("Christmas at 320 pt", pane(width: narrow, scan: true, snow: true) { _ in }),
+                labelled("Any other day", pane(scan: true, snow: false) { _ in }),
+            ]), appearance: look, to: out("christmas"))
+
             snapshot(window(width: 940, height: 660), appearance: look, to: out("window-940"))
             snapshot(window(width: 1180, height: 760), appearance: look, to: out("window-1180"))
         }
@@ -72,12 +79,14 @@ enum ChatRender {
         return app
     }
 
-    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true,
+    /// `snow` defaults to off, so the other sheets look the same whatever day they're rendered on.
+    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true, snow: Bool = false,
                      _ setUp: (ChatStore) -> Void) -> some View {
         let app = app(scan: scan)
         app.chat.loadSample([], available: available)
         setUp(app.chat)
         return ChatPanel()
+            .environment(\.chatSnowOverride, snow)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)
     }
@@ -99,6 +108,7 @@ enum ChatRender {
         app.model.selectedCategoryID = "caches"
         app.chat.loadSample(ChatSamples.fullAnswer)
         return ContentView()
+            .environment(\.chatSnowOverride, false)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory).environment(app.survey)
             .frame(width: width, height: height)
     }
