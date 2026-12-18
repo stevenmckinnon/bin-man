@@ -307,6 +307,28 @@ final class ChatStore {
         ChatSuggestions.make(bins: model.results.map { .init(id: $0.category.id, name: $0.category.name, bytes: $0.totalBytes) })
     }
 
+    /// What `@` can point at: the kerb, then every bin from the last scan (the list leaves out
+    /// empty ones). Only names, sizes and dates, as everywhere else in the chat.
+    var mentionCandidates: [ChatMention] {
+        let kerb = model.kerb.kerb
+        let kerbThings = kerb.items.sorted { $0.bytes > $1.bytes }
+            .map { ChatMention.Thing(path: $0.path, bytes: $0.bytes, modified: nil) }
+        let bins = model.results.map { result in
+            ChatMention(kind: .bin(id: result.category.id), name: result.category.name, bytes: result.totalBytes,
+                        count: result.items.count,
+                        biggest: result.items.prefix(ChatMentions.thingsSent)
+                            .map { ChatMention.Thing(path: $0.url.path, bytes: $0.bytes, modified: $0.modified) })
+        }
+        return [ChatMention(kind: .kerb, name: ChatMention.kerbName, bytes: kerb.totalBytes, count: kerb.items.count,
+                            biggest: kerbThings)] + bins
+    }
+
+    /// Sends what was typed: shown as typed, `@` mentions and all; sent with the mentions spelled out.
+    func sendTyped(_ text: String) {
+        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        send(ChatMentions.expand(shown, candidates: mentionCandidates), display: shown)
+    }
+
     /// The whole conversation as plain text, for "Copy conversation".
     var transcriptText: String {
         messages.map { m in

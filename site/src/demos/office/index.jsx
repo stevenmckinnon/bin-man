@@ -181,7 +181,7 @@ function ChatPane({ s, wide }) {
         </Collapse>
         </div>
       </div>
-      <Field className="bmo-composer" value="" placeholder="Ask me about anything on your Mac…" focused={!s.asked}
+      <Field className="bmo-composer" value="" placeholder="Ask me about anything on your Mac. @ for a bin…" focused={!s.asked}
         trailing={<span className="bmo-send"><ArrowUp size={12} strokeWidth={2.25} aria-hidden="true" /></span>} />
     </div>
   );

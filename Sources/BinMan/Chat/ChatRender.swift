@@ -62,8 +62,18 @@ enum ChatRender {
                 labelled("Christmas: empty, snow falling", pane(scan: true, snow: true) { _ in }),
                 labelled("Christmas: a conversation, cap only", pane(snow: true) { $0.loadSample(ChatSamples.long) }),
                 labelled("Christmas at 320 pt", pane(width: narrow, scan: true, snow: true) { _ in }),
+                labelled("Christmas, with the @ list open", pane(scan: true, kerb: true, draft: "@ca", snow: true) { _ in }),
                 labelled("Any other day", pane(scan: true, snow: false) { _ in }),
             ]), appearance: look, to: out("christmas"))
+
+            snapshot(row([
+                labelled("@ typed: the kerb, then bins", pane(scan: true, kerb: true, draft: "@") { _ in }),
+                labelled("@ca: matching bins", pane(scan: true, kerb: true, draft: "what's safe in @ca") { _ in }),
+                labelled("Picked: tokens in the composer", pane(scan: true, kerb: true,
+                                                                draft: "Is anything in @App caches or @Old downloads worth keeping?") { _ in }),
+                labelled("Sent: tokens in the message", pane(scan: true) { $0.loadSample(ChatSamples.mentioned) }),
+                labelled("No scan yet", pane(draft: "@") { _ in }),
+            ]), appearance: look, to: out("mentions"))
 
             snapshot(window(width: 940, height: 660), appearance: look, to: out("window-940"))
             snapshot(window(width: 1180, height: 760), appearance: look, to: out("window-1180"))
@@ -80,12 +90,13 @@ enum ChatRender {
     }
 
     /// `snow` defaults to off, so the other sheets look the same whatever day they're rendered on.
-    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true, snow: Bool = false,
-                     _ setUp: (ChatStore) -> Void) -> some View {
+    static func pane(width: CGFloat = ChatTheme.paneDefault, scan: Bool = false, available: Bool = true, kerb: Bool = false,
+                     draft: String = "", snow: Bool = false, _ setUp: (ChatStore) -> Void) -> some View {
         let app = app(scan: scan)
+        if kerb { ChatSamples.setUpKerb(app.model.kerb) }
         app.chat.loadSample([], available: available)
         setUp(app.chat)
-        return ChatPanel()
+        return ChatPanel(initialDraft: draft)
             .environment(\.chatSnowOverride, snow)
             .environment(app).environment(app.model).environment(app.settings).environment(app.chat).environment(app.memory)
             .frame(width: width, height: height)

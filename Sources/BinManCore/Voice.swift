@@ -1336,7 +1336,7 @@ public enum Voice {
     /// The composer's placeholder.
     public static func composerPlaceholder(running: Bool, emptyConversation: Bool) -> String {
         if running { return "Hang on, I'm on the radio…" }
-        return emptyConversation ? "Ask me about anything on your Mac…" : "Anything else?"
+        return emptyConversation ? "Ask me about anything on your Mac. @ for a bin…" : "Anything else?"
     }
 
     public static let chatEmptyTitle = "Right then. What are we looking at?"
