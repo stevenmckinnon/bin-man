@@ -2,6 +2,13 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.18.0
+
+- New: `@` mentions in the chat. Typing `@` lists the kerb and the bins from the last scan (biggest first, empty ones left out), narrowed as you type; arrows choose, Return or Tab adds, Esc closes. A picked bin is a token in the composer and in the sent message, and one backspace takes all of it. Head office gets the plain names and a `[Mentioned]` block with each bin's size, count and three biggest things (path, size, age). The composer's placeholder, in the app and the site's demo, says "@ for a bin".
+- New: at Christmas, snow settles on the chat's composer, and a few flakes fall over the empty pane until there's a conversation. Same days as the street's lying snow (`Almanac.snowLies`), so off down south and with "Dress up for the season" off; no flakes under Reduce Motion.
+- Fixed: `SurveyTests.lookingWhileItWalksIsSafeAndAddsUp` could fail on a fast runner (under Thread Sanitizer on CI) when the walk finished before the test looked once.
+- For developers: `ChatMention` and `ChatMentions` (`matches`, `activeQuery`, `find`, `expand`, all pure) in `BinManCore/Chat/ChatMention.swift`, with `ChatMentionTests`; `MentionController` and `MentionList`; `ChatStore.mentionCandidates` and `sendTyped`; `ChatSnow`, `SnowCap`, `Snowfall` and the `chatSnowOverride` environment value; `--render-chat` writes `-christmas` and `-mentions` sheets, and its other sheets render without snow whatever the date.
+
 ## 0.17.1 (2026-12-15)
 
 Head office picks up again.
@@ -11,8 +18,6 @@ Head office picks up again.
 - **You can see it's scrolled.** The chat fades out under its header, so one that has scrolled part-way up doesn't look cut off.
 
 As always, nothing moves until you say.
-
-## Unreleased
 
 - Fixed: head office said Claude Code 2.1.347 and later weren't signed by Anthropic and wouldn't start them. They now ship as an app bundle with `claude` a link into it, and the signature was checked through the link, where the bundle's Info.plist can't be found. The check now uses the program's real path.
 - Fixed: in head office's replies, a size or short name in code (`253 MB`, `jellyfin-test`) no longer splits across two lines. Long paths still wrap.
