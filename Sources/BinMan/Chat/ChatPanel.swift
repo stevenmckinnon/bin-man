@@ -7,6 +7,8 @@ import SwiftUI
 struct ChatPanel: View {
     @Environment(ChatStore.self) private var chat
     @State private var draft = ""
+    /// Renders: start with this already typed.
+    var initialDraft = ""
     @State private var focusToken = 0
 
     var body: some View {
@@ -32,7 +34,10 @@ struct ChatPanel: View {
         }
         .background(ChatTheme.pane)
         .onChange(of: chat.revealCount) { focusToken += 1 }
-        .onAppear { focusToken += 1 }
+        .onAppear {
+            if draft.isEmpty { draft = initialDraft }
+            focusToken += 1
+        }
     }
 }
 

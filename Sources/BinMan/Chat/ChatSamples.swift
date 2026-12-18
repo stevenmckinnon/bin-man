@@ -24,6 +24,12 @@ enum ChatSamples {
 
     static func text(_ s: String) -> ChatStore.Block { .text(.init(text: s)) }
 
+    /// A question with `@` mentions in it, as it shows once sent.
+    static var mentioned: [M] {
+        [user("Is anything in @App caches or @Old downloads worth keeping?"),
+         answer([text("Right, let's have a look in those two. Caches first: all of it rebuilds itself.")])]
+    }
+
     static func tool(_ id: String, _ name: String, _ input: JSONValue, _ state: ChatStore.ToolBlock.State, summary: String? = nil,
                      result: JSONValue? = nil) -> ChatStore.Block {
         .tool(.init(id: id, name: name, input: input, state: state,

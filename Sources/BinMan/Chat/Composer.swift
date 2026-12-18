@@ -11,6 +11,7 @@ struct Composer: View {
     @Binding var focusToken: Int
     @State private var height: CGFloat = ComposerTextView.lineHeight
     @State private var focused = false
+    @State private var mentions = MentionController()
 
     private var canSend: Bool {
         !chat.isRunning && chat.isAvailable && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -20,7 +21,7 @@ struct Composer: View {
         HStack(alignment: .bottom, spacing: ChatTheme.Space.s) {
             ComposerField(text: $draft, height: $height, focused: $focused, focusToken: focusToken,
                           placeholder: Voice.composerPlaceholder(running: chat.isRunning, emptyConversation: chat.messages.isEmpty),
-                          enabled: chat.isAvailable,
+                          enabled: chat.isAvailable, mentions: mentions,
                           onSubmit: send, onEscape: escape, recall: { chat.lastUserText })
                 .frame(height: height)
                 .padding(.vertical, 1)
@@ -39,6 +40,19 @@ struct Composer: View {
         .animation(.easeOut(duration: 0.12), value: focused)
         .contentShape(Rectangle())
         .onTapGesture { focusToken += 1 }
+        // The `@` list floats just above, the composer's own width.
+        .overlay(alignment: .top) {
+            // A zero-height anchor on the top edge, with the list growing upwards from it.
+            Color.clear.frame(height: 0).overlay(alignment: .bottom) {
+                if mentions.isOpen {
+                    MentionList(controller: mentions)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, ChatTheme.Space.s)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .onAppear { mentions.candidates = { [chat] in chat.mentionCandidates } }
     }
 
     @ViewBuilder private var sendButton: some View {
@@ -72,7 +86,7 @@ struct Composer: View {
         guard canSend else { return }
         let text = draft
         draft = ""
-        chat.send(text)
+        chat.sendTyped(text)
     }
 
     private func escape() -> Bool {
@@ -92,6 +106,7 @@ struct ComposerField: NSViewRepresentable {
     let focusToken: Int
     let placeholder: String
     let enabled: Bool
+    let mentions: MentionController
     let onSubmit: () -> Void
     /// Returns true when it used the key (stopped a run); otherwise focus is let go.
     let onEscape: () -> Bool
@@ -112,6 +127,7 @@ struct ComposerField: NSViewRepresentable {
         view.autoresizingMask = [.width]
         scroll.documentView = view
         context.coordinator.view = view
+        mentions.view = view
         return scroll
     }
 
@@ -121,6 +137,7 @@ struct ComposerField: NSViewRepresentable {
         if view.string != text {
             view.string = text
             view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            mentions.refresh()
         }
         view.placeholder = placeholder
         view.isEditable = enabled
@@ -151,7 +168,49 @@ struct ComposerField: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let view else { return }
             parent.text = view.string
+            parent.mentions.refresh()
             measure()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            parent.mentions.refresh()
+        }
+
+        /// Backspace (or Delete) on any part of a mention takes the whole of it.
+        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            guard replacementString?.isEmpty == true, let whole = parent.mentions.wholeToken(around: range), whole != range else {
+                return true
+            }
+            if textView.shouldChangeText(in: whole, replacementString: "") {
+                textView.textStorage?.replaceCharacters(in: whole, with: "")
+                textView.setSelectedRange(NSRange(location: whole.location, length: 0))
+                textView.didChangeText()
+            }
+            return false
+        }
+
+        /// While the `@` list is open, the arrows, Return, Tab and Esc are its.
+        private func mentionCommand(_ selector: Selector, in textView: NSTextView) -> Bool {
+            let list = parent.mentions
+            guard list.isOpen else { return false }
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)):
+                list.move(-1)
+                return true
+            case #selector(NSResponder.moveDown(_:)):
+                list.move(1)
+                return true
+            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
+                let flags = (textView as? ComposerTextView)?.lastKeyFlags ?? []
+                guard !list.rows.isEmpty, !flags.contains(.shift), !flags.contains(.option) else { return false }
+                list.accept()
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                list.dismiss()
+                return true
+            default:
+                return false
+            }
         }
 
         func measure() {
@@ -166,6 +225,7 @@ struct ComposerField: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if mentionCommand(selector, in: textView) { return true }
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
                 // The key's own modifiers, recorded as it arrived (NSApp.currentEvent can be some other
@@ -194,6 +254,7 @@ struct ComposerField: NSViewRepresentable {
                 if textView.string.isEmpty, let last = parent.recall() {
                     textView.string = last
                     parent.text = last
+                    parent.mentions.refresh()
                     measure()
                     return true
                 }

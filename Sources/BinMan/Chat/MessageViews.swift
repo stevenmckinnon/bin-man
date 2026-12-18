@@ -20,13 +20,14 @@ struct MessageRow: View {
 private let timeFormat: Date.FormatStyle = .dateTime.hour().minute()
 
 struct UserMessageView: View {
+    @Environment(ChatStore.self) private var chat
     let message: ChatStore.Message
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 40)
-            Text(message.plainText)
+            Text(mentionStyled(message.plainText, candidates: chat.mentionCandidates))
                 .font(ChatTheme.Typo.prose)
                 .lineSpacing(2)
                 .textSelection(.enabled)
