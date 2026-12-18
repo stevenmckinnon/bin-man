@@ -3,6 +3,22 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.18.0</title>
+            <pubDate>Fri, 18 Dec 2026 20:05:10 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.18.0</link>
+            <sparkle:version>0.18.0</sparkle:version>
+            <sparkle:shortVersionString>0.18.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Point at a bin, and a bit of snow.
+
+- **Point at a bin.** Type @ in the chat and pick a bin, or the kerb, and I know exactly which one you mean. Its size and its biggest things come along with the question: names, sizes and dates, as ever, never what's inside.
+- **Snow on the radio.** Until 27 December, snow settles on top of the chat box, and a few flakes fall while it's empty. They stop as soon as we're talking. "Dress up for the season" in Settings turns it off, and with Reduce Motion on, no flakes fall.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.18.0/Bin-Man-0.18.0.dmg" length="11493067" type="application/octet-stream" sparkle:edSignature="x5OobvVtIehhZjHz9uJF3/k+1Bpgr4oBNNzNasonIrIRdlPJdCkSRE3rwd5k1XbHPEGQgaIKjlUt4rvJ3cyIBA=="/>
+        </item>
+        <item>
             <title>0.17.1</title>
             <pubDate>Tue, 15 Dec 2026 19:41:24 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.17.1</link>

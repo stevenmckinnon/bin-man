@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.18.0
+## 0.18.0 (2026-12-18)
 
 - New: `@` mentions in the chat. Typing `@` lists the kerb and the bins from the last scan (biggest first, empty ones left out), narrowed as you type; arrows choose, Return or Tab adds, Esc closes. A picked bin is a token in the composer and in the sent message, and one backspace takes all of it. Head office gets the plain names and a `[Mentioned]` block with each bin's size, count and three biggest things (path, size, age). The composer's placeholder, in the app and the site's demo, says "@ for a bin".
 - New: at Christmas, snow settles on the chat's composer, and a few flakes fall over the empty pane until there's a conversation. Same days as the street's lying snow (`Almanac.snowLies`), so off down south and with "Dress up for the season" off; no flakes under Reduce Motion.
