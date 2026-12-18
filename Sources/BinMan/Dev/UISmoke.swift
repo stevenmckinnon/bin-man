@@ -880,7 +880,7 @@ final class UISmoke {
     private func oldProjects() async {
         step("Old projects: its empty state, adding a folder, the grouped list")
         let home = AppPaths.home
-        check(model.bins.count == 10 && model.bins.contains { $0.id == CleanupCategory.projectsID }, "ten bins on the street, Old projects among them")
+        check(model.bins.count == 11 && model.bins.contains { $0.id == CleanupCategory.projectsID }, "eleven bins on the street, Old projects among them")
         check(node("Old projects,", role: .button, exact: false) != nil, "its label is under its bin")
         // With nowhere to look (the stand-in ~/Developer moved aside for a moment): the friendly empty state.
         let developer = home.appendingPathComponent("Developer"), away = home.appendingPathComponent("Developer-away")

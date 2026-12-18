@@ -517,6 +517,7 @@ extension UninstallPlan {
     final class Running: RunningAppProbe, @unchecked Sendable {
         var paths: Set<String> = []
         func processes(inside bundlePath: String) -> [Int32] { paths.contains(bundlePath) ? [4242] : [] }
+        func processes(runningFrom path: String) -> [Int32] { paths.contains(path) ? [4242] : [] }
     }
 
     func setUp() throws -> UninstallPlan {

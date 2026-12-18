@@ -1,6 +1,6 @@
 # Bin Man
 
-A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, old projects' build folders, what removed apps left behind, forgotten downloads, big old files and AI models, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside your files.
+A Mac app with a hermit crab in a hi-vis vest who works a pixel street of wheelie bins. He finds things on your Mac that can safely go (app caches, old logs, Xcode's builder's rubble, package caches, what AI coding tools leave, old projects' build folders, what removed apps left behind, forgotten downloads, big old files and AI models, old backups), you tick what you agree with, and on bin day the lorry takes it to the Trash. Everything can be put back until you empty the Trash. If you have Claude Code, he can radio "head office" (Claude) to look around and suggest more, without ever seeing inside your files.
 
 The Moved out bin lists what removed apps left only when nothing installed could own it. An app on a disk that isn't plugged in can look like it's gone, so have a look before you tick.
 
@@ -36,6 +36,8 @@ From 0.10.0 on, Bin Man keeps itself up to date with [Sparkle](https://sparkle-p
 Drag files or folders onto the street or the menu bar icon to put them out too. The menu bar shows free space (with the kerb's share marked), the kerb, the next bin day and the last haul, which it can put back for a day.
 
 **Old projects.** The Old projects bin finds `node_modules`, `.build`, `target`, `Pods`, `.venv` and similar folders in projects you haven't worked on for a while (90 days by default), each only when the file that rebuilds it is right beside it. It looks in `~/Developer`, `~/Projects`, `~/Code` and the other usual places that exist, plus any folder you add. "Keep this project" stops it suggesting anything inside one.
+
+**AI tools.** The AI tools bin lists Claude Code builds it has stopped using (never the one `claude` starts, the newest, or one a session is still running on) and the caches VS Code, Cursor, Windsurf, Antigravity and Claude keep in Application Support. It leaves their settings, sign-ins, extensions and chats alone.
 
 **What's eating my disk?** Click the free-space gauge (or ⌘D) for the weigh-in: he weighs your home folder and shows the biggest lumps first, and you can look inside them. It says where the space went, not what to bin.
 
@@ -119,7 +121,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--tcc-probe FILE` | Whether a program started the way head office's `claude` is gets this copy's Full Disk Access. Start it with `open "build/Bin Man Dev.app" --args --tcc-probe /absolute/report.txt` from a build that has Full Disk Access; it opens `~/Library/Safari` without listing or reading it, writes allowed or denied to `FILE`, and quits. |
 | `--stream-check` | A scripted fast turn through the chat store and an offscreen pane; checks coalescing and pinning. |
 | `--render-dmg-background PNG` (`--render-dmg-preview PNG`) | The installer window's background, 1x and @2x (and a preview with stand-in icons). |
-| `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…` | Read-only looks at this Mac: the old projects he'd list, or what an app's uninstall card would show (with the match evidence). They print and change nothing. |
+| `--projects-probe [folders…] [--days N]`, `--uninstall-probe APP…`, `--aitools-probe` | Read-only looks at this Mac: the old projects he'd list, what an app's uninstall card would show (with the match evidence), or what the AI tools bin would list and which Claude Code builds it leaves and why. They print and change nothing. |
 | `--render-uninstall`, `--render-projects` | The uninstall card in every state (light and dark) and the Old projects list. |
 | `--render-street`, `--render-moods`, `--render-kerb`, `--render-chat`, `--render-settings`, `--render-menubar`, `--render-staging`, `--render-seasons`, `--render-life`, `--render-lorry`, `--render-onboarding`, `--render-find`, `--render-shelf`, `--render-about`, `--render-icon-sizes`, `--render-cg-street`, `--render-icon` (`--small`, `--dev`), `--render-sound DIR` | Offscreen PNGs (and WAVs) of the art and screens, with sample contents in memory. |
 | `--almanac season/occasion/weather` | Pretend it's another day on the street. |

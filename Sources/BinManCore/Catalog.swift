@@ -68,7 +68,7 @@ extension CleanupCategory {
         }
     }
 
-    /// The ten bins on the street. Every path is relative to `home` so tests can point it at a fake one.
+    /// The eleven bins on the street. Every path is relative to `home` so tests can point it at a fake one.
     ///
     /// Package cache locations are the tools' own macOS defaults (checked against each tool's docs);
     /// anyone who has moved theirs simply gets an empty source, never a wrong one.
@@ -129,6 +129,12 @@ extension CleanupCategory {
                     source("packages.cocoapods", "CocoaPods", "Library/Caches/CocoaPods", .wholeFolder),
                     source("packages.homebrew", "Homebrew", "Library/Caches/Homebrew", .wholeFolder),
                 ]
+            ),
+            CleanupCategory(
+                id: AITools.binID, name: "AI tools", shortName: "AI tools",
+                detail: "Claude Code builds it has stopped using, and the caches VS Code, Cursor, Windsurf and Claude keep. They're downloaded or made again when needed.",
+                quip: Voice.Quip.aiTools, symbol: "sparkles", safety: .safe,
+                sources: AITools.sources(home: home)
             ),
             CleanupCategory(
                 id: projectsID, name: "Old projects", shortName: "Projects",

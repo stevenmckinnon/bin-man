@@ -245,8 +245,10 @@ struct StreetView: View {
 
     private func labels(layout: StreetLayout, categories: [CleanupCategory]) -> some View {
         let extras = model.streetKerb.extras
-        // Ten bins on the narrowest street: every label a little smaller, rather than just the long ones.
+        // Ten or more bins on the narrowest street: every label a little smaller, rather than just the long ones.
         let tight = layout.pitch * layout.cell < 62
+        // Eleven: the long names would touch their neighbours, so every label is a size smaller again, with a gap.
+        let gap: Double = layout.pitch * layout.cell < 48 ? 4 : 0
         return ZStack(alignment: .topLeading) {
             Color.clear
             if !extras.isEmpty { extrasLabel(extras, layout: layout) }
@@ -264,12 +266,12 @@ struct StreetView: View {
                         Text(bytes > 0 ? bytes.bytesString : measuring ? "…" : "–")
                             .foregroundStyle(isSelected ? .primary : .secondary)
                     }
-                    .font(.system(size: tight ? 8 : 10, design: .monospaced))
+                    .font(.system(size: gap > 0 ? 7 : tight ? 8 : 10, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .padding(.horizontal, tight ? 0 : 4)
                     .padding(.vertical, 3)
-                    .frame(width: labelWidth(index, of: categories.count, layout: layout, extras: !extras.isEmpty))
+                    .frame(width: labelWidth(index, of: categories.count, layout: layout, extras: !extras.isEmpty) - gap)
                     .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.3)) : AnyShapeStyle(.clear),
                                 in: RoundedRectangle(cornerRadius: 5))
                     .opacity(bytes > 0 || isSelected ? 1 : 0.5)

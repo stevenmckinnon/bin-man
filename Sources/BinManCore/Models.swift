@@ -36,6 +36,8 @@ public struct CleanupSource: Identifiable, Sendable, Hashable {
         case movedOut(AppLeftovers.Place)
         /// Downloaded AI models at least this big, each whole (`ModelCaches`).
         case models(ModelCaches.Kind, minBytes: Int64)
+        /// What AI coding tools would fetch or make again: old builds, editors' caches (`AITools`).
+        case aiTools(AITools.Kind)
     }
 
     public let id: String
@@ -141,7 +143,7 @@ public struct ScanItem: Identifiable, Sendable, Hashable {
     /// Found, but this user can't move it (scans keep these out of `items`, in `held`).
     public let hold: HoldReason?
 
-    public var name: String { modelName ?? url.lastPathComponent }
+    public var name: String { modelName ?? AITools.name(forPath: path) ?? url.lastPathComponent }
 
     public init(url: URL, bytes: Int64, modified: Date?, sourceID: String, project: ProjectDetail? = nil,
                 leftover: LeftoverDetail? = nil, hold: HoldReason? = nil) {

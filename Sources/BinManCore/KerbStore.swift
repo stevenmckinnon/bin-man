@@ -35,7 +35,7 @@ public struct KerbItem: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var url: URL { URL(fileURLWithPath: path) }
-    public var name: String { ModelCaches.name(forPath: path) ?? url.lastPathComponent }
+    public var name: String { ModelCaches.name(forPath: path) ?? AITools.name(forPath: path) ?? url.lastPathComponent }
 
     public var uninstall: UninstallTag? {
         if case .uninstall(let tag) = origin { tag } else { nil }
@@ -333,6 +333,13 @@ public struct KerbStore: Sendable {
                 // Models are only ever whole ones.
                 if case .models(let kind, _) = source.strategy {
                     if let root = PathPolicy.realPath(source.root.path), kind.isWhole(resolved, root: root), root.count > (best?.rootLength ?? -1) {
+                        best = (bin, source, root.count)
+                    }
+                    continue
+                }
+                // An AI tool's things are only the ones it names: never its settings beside them.
+                if case .aiTools(let kind) = source.strategy {
+                    if let root = PathPolicy.realPath(source.root.path), kind.isOne(resolved, root: root), root.count > (best?.rootLength ?? -1) {
                         best = (bin, source, root.count)
                     }
                     continue

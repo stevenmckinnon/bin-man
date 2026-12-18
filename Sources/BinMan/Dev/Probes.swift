@@ -13,6 +13,7 @@ import Foundation
 /// - `--names-probe [--names]`: how many rows of App caches and Logs would show an app's name, and how
 ///   long that takes; `--names` lists them.
 /// - `--models-probe`: the AI models the Big files bin would list.
+/// - `--aitools-probe`: what the AI tools bin would list, and each Claude Code build it leaves and why.
 /// - `--uninstall-probe <path to .app>`: what the uninstall card would list for that app, with
 ///   the match evidence, what's left alone and why, or why it would be refused.
 @MainActor
@@ -30,6 +31,7 @@ enum Probes {
         if args.contains("--leftovers-probe") { leftovers(verbose: args.contains("--why")); return true }
         if args.contains("--names-probe") { appNames(list: args.contains("--names")); return true }
         if args.contains("--models-probe") { models(); return true }
+        if args.contains("--aitools-probe") { aiTools(); return true }
         if let i = args.firstIndex(of: "--uninstall-probe") {
             let paths = args.dropFirst(i + 1).prefix { !$0.hasPrefix("--") }
             for path in paths { uninstall(path) }
@@ -209,6 +211,36 @@ enum Probes {
             print("\(item.name)  \(item.bytes.bytesString)  \(display(item.url.path))")
         }
         print("\(results.flatMap(\.items).filter { $0.modelName != nil }.count) models")
+    }
+
+    static func aiTools() {
+        let home = AppPaths.home
+        let policy = PathPolicy(home: home, keep: keep)
+        let bins = CleanupCategory.catalog(home: home).filter { $0.id == AITools.binID }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var results: [ScanResult] = []
+        Task.detached {
+            for bin in bins { results.append(await DiskScanner(bins: bins, policy: policy).scan(bin)) }
+            done.signal()
+        }
+        while done.wait(timeout: .now() + 0.05) == .timedOut { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        for result in results {
+            for section in result.sections {
+                print("\(section.source.name)  \(section.totalBytes.bytesString)")
+                for item in section.items { print("  \(item.name)  \(item.bytes.bytesString)  \(display(item.url.path))") }
+            }
+            for item in result.held { print("held (\(item.hold.map { "\($0)" } ?? "?")): \(display(item.url.path))") }
+            print("\(result.items.count) things, \(result.totalBytes.bytesString)")
+        }
+        // The builds that stay, and why: the part worth reading before trusting the list above.
+        for source in bins.flatMap(\.sources) {
+            guard case .aiTools(.claudeBuilds) = source.strategy, let root = PathPolicy.realPath(source.root.path) else { continue }
+            for path in AITools.found(in: source.root, kind: .claudeBuilds) {
+                if let problem = AITools.problem(path, root: root, kind: .claudeBuilds, running: ProcessTableProbe()) {
+                    print("left: \(display(path))  (\(problem.message))")
+                }
+            }
+        }
     }
 
     static func uninstall(_ raw: String) {

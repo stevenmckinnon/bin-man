@@ -123,7 +123,7 @@ public enum SurveyBins {
             for source in bin.sources {
                 switch source.strategy {
                 // (What a removed app left counts only once "Moved out" has listed it.)
-                case .largeOldFiles, .oldProjects, .handPicked, .movedOut: continue
+                case .largeOldFiles, .oldProjects, .handPicked, .movedOut, .aiTools: continue
                 case .children, .childrenOlderThan, .wholeFolder, .models: break
                 }
                 let root = canonical(source.root.path)
