@@ -166,11 +166,15 @@ extension CleanupCategory {
             ),
             CleanupCategory(
                 id: "backups", name: "Backups and archives", shortName: "Backups",
-                detail: "Archived app builds and iPhone or iPad backups. Keep any you might still need.",
+                detail: "Archived app builds, iPhone or iPad backups, and the update files downloaded for them. Keep any you might still need.",
                 quip: Voice.Quip.backups, symbol: "archivebox", safety: .review,
                 sources: [
                     source("backups.xcode-archives", "Xcode Archives", "Library/Developer/Xcode/Archives"),
                     source("backups.ios", "iPhone and iPad backups", "Library/Application Support/MobileSync/Backup"),
+                    // Update files Finder downloaded to update or restore a device. It fetches them again.
+                    source("backups.updates.iphone", "iPhone update files", "Library/iTunes/iPhone Software Updates"),
+                    source("backups.updates.ipad", "iPad update files", "Library/iTunes/iPad Software Updates"),
+                    source("backups.updates.ipod", "iPod update files", "Library/iTunes/iPod Software Updates"),
                 ]
             ),
             CleanupCategory(

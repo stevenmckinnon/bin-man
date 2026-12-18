@@ -471,8 +471,12 @@ final class BinManModel {
     }
 
     /// The latest comparison of looks round (the last week's, or as far back as there is), for head
-    /// office's briefing. Worked out off the main thread at launch and whenever a look is recorded.
-    @ObservationIgnored private(set) var scanChanges: ScanChanges?
+    /// office's briefing and each bin's "Up 3 GB in 7 days". Worked out off the main thread at
+    /// launch and whenever a look is recorded.
+    private(set) var scanChanges: ScanChanges?
+
+    /// Renders and the smoke run: a comparison without a history file.
+    func loadSample(changes: ScanChanges?) { scanChanges = changes }
     /// Each update waits for the one before, so two scans close together can't lose a look.
     @ObservationIgnored private var looksUpdate: Task<Void, Never>?
 

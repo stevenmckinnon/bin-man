@@ -183,6 +183,37 @@ import Testing
         #expect(ScanHistory(snapshots: [snap(day(0))]).changes(since: 7, now: day(0), calendar: calendar) == nil)
         #expect(ScanHistory().changes(since: 7, now: day(0), calendar: calendar) == nil)
     }
+
+    // MARK: A bin's own line
+
+    @Test func aBinSaysHowMuchItGrewAndWhatMostly() {
+        let gb: Int64 = 1_000_000_000
+        let was = snap(day(0), [bin("xcode", [("/u/DerivedData/Marquee", 1 * gb), ("/u/DerivedData/Old", 1 * gb)]),
+                                bin("logs", [("/u/Logs/a", 50_000_000)]), bin("caches", [("/u/Caches/a", 2 * gb)])])
+        let now = snap(day(7), [bin("xcode", [("/u/DerivedData/Marquee", 3 * gb), ("/u/DerivedData/Old", 1 * gb), ("/u/DerivedData/Notes", 800_000_000),
+                                              ("/u/DerivedData/tiny", 10_000_000)]),
+                                bin("logs", [("/u/Logs/a", 90_000_000)]), bin("caches", [("/u/Caches/a", 1 * gb)]),
+                                bin("aitools", [("/u/x", 5 * gb)])])
+        let changes = ScanChanges(from: was, to: now, askedDays: 7, comparedDays: 7)
+        let growth = changes.growth(ofBin: "xcode")
+        #expect(growth?.bytes == 2_810_000_000 && growth?.days == 7)
+        #expect(growth?.biggest.map(\.path) == ["/u/DerivedData/Marquee", "/u/DerivedData/Notes"])
+        #expect(growth?.line() == "Up \(Int64(2_810_000_000).bytesString) in 7 days. Mostly Marquee (+\((2 * gb).bytesString)) and Notes (new, \(Int64(800_000_000).bytesString)).")
+        #expect(changes.growth(ofBin: "logs") == nil, "40 MB isn't worth a line")
+        #expect(changes.growth(ofBin: "caches") == nil, "a bin that shrank says nothing")
+        #expect(changes.growth(ofBin: "aitools") == nil, "a bin that's new isn't growth")
+        #expect(changes.growth(ofBin: "nope") == nil)
+    }
+
+    @Test func noLineTheSameDayAndNoNamesForSmallParts() {
+        let gb: Int64 = 1_000_000_000
+        let was = snap(day(0), [bin("caches", [("/u/Caches/a", 1 * gb)], count: 900, total: 5 * gb)])
+        let now = snap(day(1), [bin("caches", [("/u/Caches/a", 1 * gb + 50_000_000)], count: 900, total: 7 * gb)])
+        #expect(ScanChanges(from: was, to: now, askedDays: 7, comparedDays: 0).growth(ofBin: "caches") == nil)
+        let growth = ScanChanges(from: was, to: now, askedDays: 7, comparedDays: 1).growth(ofBin: "caches")
+        #expect(growth?.biggest.isEmpty == true)
+        #expect(growth?.line() == "Up \((2 * gb).bytesString) since yesterday.")
+    }
 }
 
 extension ScanSnapshot {

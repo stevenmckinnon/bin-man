@@ -76,9 +76,12 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
     public var offerReplies: Bool
     /// He and the street dress up for Christmas, Halloween and the rest, with a few lines to match.
     public var dressUp: Bool
+    /// One notification when the disk is nearly full, saying what's ready to go.
+    public var notifyLowSpace: Bool
 
     public init(soundsOn: Bool = true, soundVolume: Double = 0.6, showMenuBarIcon: Bool = true, dockBadge: Bool = true,
-                rummage: RummageFrequency = .sometimes, hintsShown: Set<String> = [], offerReplies: Bool = true, dressUp: Bool = true) {
+                rummage: RummageFrequency = .sometimes, hintsShown: Set<String> = [], offerReplies: Bool = true, dressUp: Bool = true,
+                notifyLowSpace: Bool = true) {
         self.soundsOn = soundsOn
         self.soundVolume = min(1, max(0, soundVolume))
         self.showMenuBarIcon = showMenuBarIcon
@@ -87,9 +90,10 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
         self.hintsShown = hintsShown
         self.offerReplies = offerReplies
         self.dressUp = dressUp
+        self.notifyLowSpace = notifyLowSpace
     }
 
-    private enum Keys: String, CodingKey { case soundsOn, soundVolume, showMenuBarIcon, dockBadge, rummage, hintsShown, offerReplies, dressUp }
+    private enum Keys: String, CodingKey { case soundsOn, soundVolume, showMenuBarIcon, dockBadge, rummage, hintsShown, offerReplies, dressUp, notifyLowSpace }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -101,7 +105,8 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
                   rummage: (try? c.decodeIfPresent(RummageFrequency.self, forKey: .rummage)).flatMap { $0 } ?? d.rummage,
                   hintsShown: try c.decodeIfPresent(Set<String>.self, forKey: .hintsShown) ?? d.hintsShown,
                   offerReplies: (try? c.decodeIfPresent(Bool.self, forKey: .offerReplies)).flatMap { $0 } ?? d.offerReplies,
-                  dressUp: (try? c.decodeIfPresent(Bool.self, forKey: .dressUp)).flatMap { $0 } ?? d.dressUp)
+                  dressUp: (try? c.decodeIfPresent(Bool.self, forKey: .dressUp)).flatMap { $0 } ?? d.dressUp,
+                  notifyLowSpace: (try? c.decodeIfPresent(Bool.self, forKey: .notifyLowSpace)).flatMap { $0 } ?? d.notifyLowSpace)
     }
 }
 
@@ -135,12 +140,15 @@ public struct CharacterState: Codable, Equatable, Sendable {
     /// Boxes you've told him you put something in the honesty box for. Only ever said by you, and
     /// it never leaves the Mac.
     public var paidUp: Set<String>
+    /// He's already said the disk is nearly full, and it hasn't recovered since (`LowSpace`).
+    public var lowSpaceTold: Bool
 
     public static let seenCap = 300
 
     public init(onboarded: Bool = false, lastOpened: Date? = nil, scansFinished: Int = 0, quietScans: Int = 0,
                 lastRummage: Date? = nil, rummageCount: Int = 0, rummageSeen: [String] = [], trophiesSeen: Set<String>? = nil,
-                firstLaunch: Date? = nil, binRun: BinRunRecord? = nil, wearing: Wearing? = nil, paidUp: Set<String> = []) {
+                firstLaunch: Date? = nil, binRun: BinRunRecord? = nil, wearing: Wearing? = nil, paidUp: Set<String> = [],
+                lowSpaceTold: Bool = false) {
         self.onboarded = onboarded
         self.lastOpened = lastOpened
         self.scansFinished = scansFinished
@@ -153,11 +161,12 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.binRun = binRun
         self.wearing = wearing
         self.paidUp = paidUp
+        self.lowSpaceTold = lowSpaceTold
     }
 
     private enum Keys: String, CodingKey {
         case onboarded, lastOpened, scansFinished, quietScans, lastRummage, rummageCount, rummageSeen, trophiesSeen, firstLaunch
-        case binRun, wearing, paidUp
+        case binRun, wearing, paidUp, lowSpaceTold
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,7 +175,7 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.init(onboarded: v(.onboarded) ?? false, lastOpened: v(.lastOpened), scansFinished: v(.scansFinished) ?? 0,
                   quietScans: v(.quietScans) ?? 0, lastRummage: v(.lastRummage), rummageCount: v(.rummageCount) ?? 0,
                   rummageSeen: v(.rummageSeen) ?? [], trophiesSeen: v(.trophiesSeen), firstLaunch: v(.firstLaunch),
-                  binRun: v(.binRun), wearing: v(.wearing), paidUp: v(.paidUp) ?? [])
+                  binRun: v(.binRun), wearing: v(.wearing), paidUp: v(.paidUp) ?? [], lowSpaceTold: v(.lowSpaceTold) ?? false)
     }
 
     public mutating func markSeen(_ path: String) {

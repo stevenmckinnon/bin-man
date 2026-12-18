@@ -42,6 +42,7 @@ public struct SurveyPlace: Sendable, Equatable {
         "library/developer/xcode/userdata": SurveyPlace("Your Xcode settings, snippets and keys."),
         "library/application support/mobilesync": SurveyPlace("iPhone and iPad backups."),
         "library/application support/mobilesync/backup": SurveyPlace("iPhone and iPad backups. Finder can manage these too, with the device plugged in."),
+        "library/itunes": SurveyPlace("Update files downloaded for your iPhone or iPad. Finder fetches them again if it needs them."),
         "library/application support/claude": SurveyPlace("Claude's app data, which can include a virtual machine it works in.",
                                                            handsOff: "Claude looks after this. Clear it in Claude's own settings, not by hand."),
         ".claude": SurveyPlace("Claude Code's settings and saved conversations."),
