@@ -506,10 +506,12 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         let s = DiskSurvey(policy: policy(home), options: options(floor: 20_000, threads: 6))
         s.start()
         var looks = 0
-        while !s.progress.isOver {
+        // At least one look, however quickly the walk finishes: on a fast runner it can be over
+        // before a `while` would check even once (it was, under Thread Sanitizer on CI).
+        repeat {
             if let f = s.folder() { #expect(f.rows.reduce(Int64(0)) { $0 + $1.bytes } == f.bytes) }
             looks += 1
-        }
+        } while !s.progress.isOver
         #expect(looks > 0)
         #expect(addsUp(s))
         #expect(s.progress.bytes == size(home.url))
