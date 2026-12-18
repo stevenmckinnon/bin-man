@@ -51,6 +51,7 @@ export function lid(id, size) {
     case "logs": return say(id, [`Old diaries. ${s}. Nobody reads them unless something's broken.`, `Logs: ${s} of "all fine, all fine, all fine".`]);
     case "xcode": return say(id, [`Ooh. ${s} in Xcode. DerivedData again. Never learns.`, `${s} of builder's rubble (DerivedData). It grows back, you know. Like weeds.`]);
     case "packages": return say(id, [`Package caches: ${s}. They'll download again if anyone needs them.`, `${s} of npm, pip and Homebrew. Spare parts for the spare parts.`]);
+    case "aitools": return say(id, [`Head office's old radios: ${s} of Claude Code builds it's done with, and editor crumbs. Safe to bin.`, `The AI lot: ${s}. Old Claude Code builds and editor caches. Never the one in use.`]);
     case "projects": return say(id, [`Old projects, ${s}. Have a look: you'll need the internet to get any of it back.`, `${s} in projects nobody's touched. The files that rebuild it are right beside it.`]);
     case "leftovers": return say(id, ["Apps that moved out and left a cupboard full. Crumbs can go; check their papers first.", "No forwarding address, this lot. Caches are safe enough; settings are your call.", "Moved out. If you're ever having one of these apps back, keep its data."]);
     case "downloads": return say(id, [`The porch pile. ${s} of installers, zips and that PDF. Have a look.`, `${s} of downloads nobody's opened in months. Your call, these.`]);

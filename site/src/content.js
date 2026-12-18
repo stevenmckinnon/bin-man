@@ -16,15 +16,16 @@ export const HERO = {
   kicker: "Free for macOS 14 and later",
   headline: "A bin man for your Mac.",
   lede:
-    "Bin Man finds the clutter on your Mac that's safe to delete: app caches, old logs, Xcode's leftovers, package caches, old projects' build folders, what removed apps left behind and forgotten downloads. You tick what goes. Collection only ever moves things to the Trash, so you can put them back while they're there. And when memory gets tight, he tells you straight what's using it.",
+    "Bin Man finds the clutter on your Mac that's safe to delete: app caches, old logs, Xcode's leftovers, package caches, what AI coding tools leave, old projects' build folders, what removed apps left behind and forgotten downloads. You tick what goes. Collection only ever moves things to the Trash, so you can put them back while they're there. And when memory gets tight, he tells you straight what's using it.",
 };
 
-/** The ten bins, in the app's order (Catalog.swift). Demo sizes are made up but typical. */
+/** The eleven bins, in the app's order (Catalog.swift). Demo sizes are made up but typical. */
 export const BINS = [
   { id: "caches", name: "App caches", short: "Caches", nick: "Crumbs", safety: "safe", demo: 3.7e9 },
   { id: "logs", name: "Logs", short: "Logs", nick: "Old diaries", safety: "safe", demo: 412e6 },
   { id: "xcode", name: "Xcode", short: "Xcode", nick: "Builder's rubble", safety: "safe", demo: 18.6e9 },
   { id: "packages", name: "Package caches", short: "Packages", nick: "The warehouse", safety: "safe", demo: 6.2e9 },
+  { id: "aitools", name: "AI tools", short: "AI tools", nick: "Old radios", safety: "safe", demo: 2.0e9 },
   { id: "projects", name: "Old projects", short: "Projects", nick: "Round the back", safety: "review", demo: 4.8e9 },
   { id: "leftovers", name: "Moved out", short: "Moved out", nick: "The cupboards", safety: "review", demo: 2.1e9 },
   { id: "downloads", name: "Old downloads", short: "Downloads", nick: "The porch pile", safety: "review", demo: 2.9e9 },
@@ -39,6 +40,7 @@ export const BIN_PLAIN = {
   logs: "Diagnostic logs apps write in ~/Library/Logs. Only useful when you're chasing a crash.",
   xcode: "DerivedData, device support files and simulator caches. Xcode rebuilds or downloads them again when it needs them.",
   packages: "Copies your developer tools already downloaded once: npm, pnpm, Yarn, Bun, pip, Cargo, Gradle, CocoaPods, Homebrew. They fetch them again on the next install.",
+  aitools: "Claude Code builds it has stopped using: never the one you're on, the newest, or one a session is still running on. And the caches VS Code, Cursor, Windsurf, Antigravity and Claude keep in Application Support. Their settings, sign-ins, extensions and chats are left alone.",
   projects: "Build and dependency folders (node_modules, .build, target and the like) in projects you haven't worked on for 90 days (you can change that). Each is only listed when the file that makes it again sits beside it. He looks in your code folders, like ~/Developer, never your whole home folder.",
   leftovers: "What apps that aren't installed any more left in your Library. Exact bundle id matches only, and only when nothing on your Mac could still own it. Anything unsure isn't listed. Caches and logs can go together; an app's data you tick one thing at a time. An app on a disk that isn't plugged in can look like it's gone, so look first.",
   downloads: "Things in Downloads you haven't touched in 90 days (you can change that). Installers, zips, forgotten PDFs. Your call, so have a look.",
