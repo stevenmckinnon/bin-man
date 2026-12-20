@@ -1,8 +1,8 @@
 # Homebrew cask for Bin Man. scripts/release.sh keeps version and sha256 current, and publishes it (without
 # this comment) to stevenmckinnon/homebrew-tap as Casks/bin-man.rb.
 cask "bin-man" do
-  version "0.18.0"
-  sha256 "6ae15c13d45abacf6cecae5c69edd02c5581884f66d85cb2603e6c4b3ed301e0"
+  version "0.19.0"
+  sha256 "cf94eecf62f8e9a842382f73c059aac2745c6aaaff3107270d144ee84680edba"
 
   url "https://github.com/stevenmckinnon/bin-man/releases/download/v#{version}/Bin-Man-#{version}.dmg"
   name "Bin Man"

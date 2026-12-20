@@ -2,6 +2,22 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.19.0 (2026-12-20)
+
+A bin for the AI tools.
+
+- **AI tools, a new green bin.** Claude Code keeps its old builds after every update, a few hundred MB apiece. I list the ones it's done with: never the one you're using, never the newest, and never one a session is still running on.
+- **Editor crumbs.** The caches VS Code, Cursor, Windsurf, Antigravity and Claude keep outside the usual place go in the same bin. Only the caches: their settings, sign-ins, extensions and chats I leave alone.
+- **Head office can't bin its own radio.** Claude Code's own folder is off limits to its suggestions, apart from those old builds.
+- **What grew.** Open a bin that's put on weight since last week and I'll say by how much, and what mostly did it. No head office needed.
+- **A word when the disk's nearly full.** One notification when free space runs low, saying what's on the kerb or safe to go. Once, not a nag, and you can switch it off in Settings.
+- **Device update files.** The update files Finder downloads for an iPhone or iPad sit in Backups now. Finder fetches them again if it needs them.
+- **New versions turn up on the street.** When there's a newer me, a van drops a parcel on the wall at the end of the street, my menu bar icon gets a dot, and its menu says the version's out. Click any of them to see what's changed. No window jumps in front of your work any more.
+- **What's new, in my words.** Bin Man › What's New in Bin Man shows this list any time. From the next update on, I'll mention what's changed the first time it runs.
+- **Eleven bins on the street.** On a narrow window the labels are a touch smaller, so they all fit.
+
+As always, nothing moves until you say.
+
 ## 0.18.0 (2026-12-18)
 
 - New: `@` mentions in the chat. Typing `@` lists the kerb and the bins from the last scan (biggest first, empty ones left out), narrowed as you type; arrows choose, Return or Tab adds, Esc closes. A picked bin is a token in the composer and in the sent message, and one backspace takes all of it. Head office gets the plain names and a `[Mentioned]` block with each bin's size, count and three biggest things (path, size, age). The composer's placeholder, in the app and the site's demo, says "@ for a bin".
