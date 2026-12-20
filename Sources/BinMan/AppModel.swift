@@ -34,6 +34,7 @@ final class AppModel {
     /// so notifications and the menu bar can bring things forward.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
     @ObservationIgnored var openSettingsAction: (() -> Void)?
+    @ObservationIgnored var openWhatsNewAction: (() -> Void)?
 
     @ObservationIgnored private var scheduler: BinDayScheduler?
     @ObservationIgnored private var started = false
@@ -105,6 +106,7 @@ final class AppModel {
             model.holdFirstScan = true
             welcomeStep = .hello
         }
+        noticeUpdate()
         keepDockBadgeUpToDate()
         memory.start()
         watchFreeSpace()
@@ -149,6 +151,10 @@ final class AppModel {
             showMemory()
         case .showWeighIn:
             showWeighIn()
+        case .showUpdate:
+            Updater.shared.checkNow()
+        case .showWhatsNew:
+            showWhatsNew()
         default:
             break
         }
@@ -439,6 +445,23 @@ final class AppModel {
         model.clearReplies()
         model.speech = Voice.updateAvailable(version)
         model.act(.waving, for: 2)
+        model.offer(.updateFound)
+    }
+
+    /// The first launch after an update: he says so once, after the first look round (see
+    /// `BinManModel.whatsNewVersion`). The first run ever only remembers the version.
+    /// `--debug-whats-new`: as if this were the first launch after updating, remembering nothing.
+    private func noticeUpdate() {
+        let debug = Self.developerFlag("--debug-whats-new")
+        let step = WhatsNew.step(lastSeen: debug ? "0.0.1" : settings.character.lastVersion, running: Updater.runningVersion)
+        if let remember = step.remember, !debug { settings.character.lastVersion = remember }
+        if step.show, welcomeStep == nil { model.whatsNewVersion = step.remember }
+    }
+
+    /// Bin Man ▸ What's New, About, and his "What's new?" reply.
+    func showWhatsNew() {
+        openWhatsNewAction?()
+        NSApp.activate()
     }
 
     /// The updater will quit the app to install. Collections are waited for (see

@@ -121,6 +121,12 @@ struct BinManApp: App {
             MemoryRender.write(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
+        // `BinMan --render-updates out.png`: the menu bar icon with and without the update dot, and
+        // What's New with sample notes, light and dark.
+        if let i = args.firstIndex(of: "--render-updates"), i + 1 < args.count {
+            DevRender.updates(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
         if let i = args.firstIndex(of: "--render-menubar"), i + 1 < args.count {
             DevRender.menuBar(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
@@ -188,6 +194,13 @@ struct BinManApp: App {
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
+
+        Window("What's New", id: "whatsNew") {
+            WhatsNewView()
+                .environment(\.wornHat, app.model.hat)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
 
         Settings {
             SettingsView()
@@ -343,6 +356,7 @@ enum CrabIcon {
     static let menuBarHat: NSImage = menuBar(wearing: LostProperty.santa)
 
     private static var dressed: [Kit: NSImage] = [:]
+    private static var dotted: [Kit?: NSImage] = [:]
 
     /// Him in the menu bar with that on his head (drawn once each).
     static func menuBar(wearing kit: Kit?) -> NSImage {
@@ -351,6 +365,44 @@ enum CrabIcon {
         let made = menuBarImage(hat: kit)
         dressed[kit] = made
         return made
+    }
+
+    /// The same, with a dot in the top corner: a new version is waiting.
+    static func menuBar(wearing kit: Kit?, dot: Bool) -> NSImage {
+        let plain = menuBar(wearing: kit)
+        guard dot else { return plain }
+        if let made = dotted[kit] { return made }
+        let made = withDot(plain)
+        dotted[kit] = made
+        return made
+    }
+
+    /// A pixel dot (5 × 5 pt, corners off) at the top right, with a 1 pt gap cut out of him round
+    /// it so it reads against the crab in light and dark menu bars.
+    private static func withDot(_ base: NSImage) -> NSImage {
+        let size = base.size
+        let out = NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect)
+            guard let context = NSGraphicsContext.current?.cgContext else { return true }
+            func shape(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat) -> CGPath {
+                // A square with its corner points knocked off, on whole points.
+                let path = CGMutablePath()
+                path.addRect(CGRect(x: x + 1, y: y, width: side - 2, height: side))
+                path.addRect(CGRect(x: x, y: y + 1, width: side, height: side - 2))
+                return path
+            }
+            let side: CGFloat = 5
+            let x = size.width - side - 1, y = size.height - side
+            context.setBlendMode(.clear)
+            context.addPath(shape(x - 1, y - 1, side + 2))
+            context.fillPath()
+            context.setBlendMode(.normal)
+            context.setFillColor(NSColor.systemRed.cgColor)
+            context.addPath(shape(x, y, side))
+            context.fillPath()
+            return true
+        }
+        return out
     }
 
     private static func menuBarImage(hat: Kit?) -> NSImage {

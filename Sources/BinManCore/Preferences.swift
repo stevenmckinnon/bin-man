@@ -142,13 +142,15 @@ public struct CharacterState: Codable, Equatable, Sendable {
     public var paidUp: Set<String>
     /// He's already said the disk is nearly full, and it hasn't recovered since (`LowSpace`).
     public var lowSpaceTold: Bool
+    /// The newest version of Bin Man that has run, for "what's new" after an update (`WhatsNew`).
+    public var lastVersion: String?
 
     public static let seenCap = 300
 
     public init(onboarded: Bool = false, lastOpened: Date? = nil, scansFinished: Int = 0, quietScans: Int = 0,
                 lastRummage: Date? = nil, rummageCount: Int = 0, rummageSeen: [String] = [], trophiesSeen: Set<String>? = nil,
                 firstLaunch: Date? = nil, binRun: BinRunRecord? = nil, wearing: Wearing? = nil, paidUp: Set<String> = [],
-                lowSpaceTold: Bool = false) {
+                lowSpaceTold: Bool = false, lastVersion: String? = nil) {
         self.onboarded = onboarded
         self.lastOpened = lastOpened
         self.scansFinished = scansFinished
@@ -162,11 +164,12 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.wearing = wearing
         self.paidUp = paidUp
         self.lowSpaceTold = lowSpaceTold
+        self.lastVersion = lastVersion
     }
 
     private enum Keys: String, CodingKey {
         case onboarded, lastOpened, scansFinished, quietScans, lastRummage, rummageCount, rummageSeen, trophiesSeen, firstLaunch
-        case binRun, wearing, paidUp, lowSpaceTold
+        case binRun, wearing, paidUp, lowSpaceTold, lastVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -175,7 +178,8 @@ public struct CharacterState: Codable, Equatable, Sendable {
         self.init(onboarded: v(.onboarded) ?? false, lastOpened: v(.lastOpened), scansFinished: v(.scansFinished) ?? 0,
                   quietScans: v(.quietScans) ?? 0, lastRummage: v(.lastRummage), rummageCount: v(.rummageCount) ?? 0,
                   rummageSeen: v(.rummageSeen) ?? [], trophiesSeen: v(.trophiesSeen), firstLaunch: v(.firstLaunch),
-                  binRun: v(.binRun), wearing: v(.wearing), paidUp: v(.paidUp) ?? [], lowSpaceTold: v(.lowSpaceTold) ?? false)
+                  binRun: v(.binRun), wearing: v(.wearing), paidUp: v(.paidUp) ?? [], lowSpaceTold: v(.lowSpaceTold) ?? false,
+                  lastVersion: v(.lastVersion))
     }
 
     public mutating func markSeen(_ path: String) {

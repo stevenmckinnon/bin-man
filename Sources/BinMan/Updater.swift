@@ -22,12 +22,18 @@ final class Updater {
     private(set) var canCheck = false
     private(set) var automaticallyChecks = false
     private(set) var lastCheck: Date?
-    /// The newest version Sparkle has offered this session.
-    private(set) var foundVersion: String?
+    /// A newer version Sparkle has found that hasn't been installed, skipped or put off yet: the
+    /// menu bar dot and the glance's pill. Kept across launches, and dropped once the running copy
+    /// has caught up with it.
+    private(set) var waitingVersion: String?
     private(set) var lastError: String?
 
     @ObservationIgnored private var api: API?
+    /// `--update-test-scheduled` (scripts/update-test.sh): a scheduled check, then the pill, then
+    /// "Remind Me Later", each step reported.
+    @ObservationIgnored private var scheduledTest = false
     @ObservationIgnored private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "updates")
+    private static let waitingKey = "BinManUpdateWaiting"
 
     var isAvailable: Bool { decision.isActive }
 
@@ -36,6 +42,19 @@ final class Updater {
         decision = UpdatePolicy.decide(bundlePath: bundle.bundleURL.path, bundleID: bundle.bundleIdentifier,
                                        info: bundle.infoDictionary ?? [:], arguments: CommandLine.arguments,
                                        isolated: AppPaths.isIsolated)
+        // `--debug-update-waiting 0.99.0`: pretend Sparkle found that, to see the dot and the pill
+        // in a development build (clicking them does nothing there).
+        #if !BINMAN_RELEASED
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--debug-update-waiting"), i + 1 < args.count {
+            waitingVersion = args[i + 1]
+        }
+        #endif
+    }
+
+    /// The running copy's version ("0.19.0"), or nil for a bare `swift build` binary.
+    nonisolated static var runningVersion: String? {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     }
 
     /// The app's version, for Settings and About.
@@ -70,11 +89,17 @@ final class Updater {
             return
         }
         started = true
+        waitingVersion = UpdateNotice.stillWaiting(UserDefaults.standard.string(forKey: Self.waitingKey), running: Self.runningVersion)
+        if waitingVersion == nil { UserDefaults.standard.removeObject(forKey: Self.waitingKey) }
         refresh()
         // The end-to-end update test (scripts/update-test.sh): straight to a silent check.
         if testFeed != nil, CommandLine.arguments.contains("--update-test") {
             report("starting the silent check")
             api.checkSilently()
+        } else if testFeed != nil, CommandLine.arguments.contains("--update-test-scheduled") {
+            scheduledTest = true
+            report("starting a scheduled check")
+            api.checkScheduled()
         } else if testFeed != nil, CommandLine.arguments.contains("--update-test-window") {
             // The same check a person starts from the menu: Sparkle's window, release notes and all.
             report("opening Sparkle's update window")
@@ -82,7 +107,8 @@ final class Updater {
         }
     }
 
-    /// "Check for Updates…": Sparkle's own window takes it from here.
+    /// "Check for Updates…", and the dot's pill: Sparkle's own window takes it from here. With an
+    /// update waiting from a scheduled check, that's the one it shows.
     func checkNow() {
         guard let api, canCheck else { return }
         api.checkNow()
@@ -107,7 +133,7 @@ final class Updater {
             if case .inert(let why) = decision { return "Updates are off: \(why.prefix(1).lowercased() + why.dropFirst())." }
             return ""
         }
-        if let foundVersion { return "Version \(foundVersion) is available." }
+        if let waitingVersion { return "Version \(waitingVersion) is available." }
         if let lastError { return lastError }
         let checked = lastCheck.map { "Last checked \(RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: .now))." } ?? "Not checked yet."
         return (automaticallyChecks ? "Checks for updates once a day. " : "Automatic checks are off. ") + checked
@@ -119,10 +145,17 @@ final class Updater {
         switch event {
         case 1: // can check
             canCheck = text == "1"
-        case 2: // an update is about to be shown
-            foundVersion = text
+        case 2: // a scheduled check found one, and left it to us to mention
+            setWaiting(text)
             report("update found: \(text)")
             AppModel.shared?.updateFound(text)
+            if scheduledTest { Task { await runScheduledTest() } }
+        case 7: // installed, skipped or put off
+            setWaiting(nil)
+            report("update session finished; waiting \(waitingVersion ?? "none"), saved \(savedWaiting ?? "none")")
+        case 8: // Sparkle's window is showing it (a check someone asked for)
+            setWaiting(text)
+            report("update shown: \(text)")
         case 3: // a check finished
             lastError = text.isEmpty ? nil : text
             refresh()
@@ -137,6 +170,58 @@ final class Updater {
             break
         }
         return 0
+    }
+
+    private var savedWaiting: String? { UserDefaults.standard.string(forKey: Self.waitingKey) }
+
+    /// The scheduled-check test, after Sparkle has left the update to us: nothing on screen by
+    /// itself, then the pill opens Sparkle's window, then "Remind Me Later" (which ends the session,
+    /// reported by the event above).
+    private func runScheduledTest() async {
+        report("waiting \(waitingVersion ?? "none"), saved \(savedWaiting ?? "none"), can check \(canCheck)")
+        try? await Task.sleep(for: .seconds(4))
+        if let window = Self.updateWindow() {
+            report("an update window opened by itself: \(window.title)")
+            return
+        }
+        report("no update window after 4 s")
+        report("clicking the pill")
+        checkNow()
+        var shown: NSWindow?
+        for _ in 0..<30 where shown == nil {
+            try? await Task.sleep(for: .milliseconds(500))
+            shown = Self.updateWindow()
+        }
+        guard let shown else {
+            report("no update window after clicking the pill")
+            return
+        }
+        report("update window shown: \(shown.title)")
+        try? await Task.sleep(for: .seconds(2))
+        guard let later = Self.button("Remind Me Later", in: shown.contentView) else {
+            report("no Remind Me Later button")
+            return
+        }
+        later.performClick(nil)
+        report("pressed Remind Me Later")
+    }
+
+    private static func updateWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.title.localizedCaseInsensitiveContains("update") }
+    }
+
+    private static func button(_ title: String, in view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let button = view as? NSButton, button.title == title { return button }
+        for sub in view.subviews { if let found = button(title, in: sub) { return found } }
+        return nil
+    }
+
+    private func setWaiting(_ version: String?) {
+        let version = version.flatMap { $0.isEmpty ? nil : $0 }
+        waitingVersion = version
+        if let version { UserDefaults.standard.set(version, forKey: Self.waitingKey) }
+        else { UserDefaults.standard.removeObject(forKey: Self.waitingKey) }
     }
 
     /// Progress, to the log; the update test also reads it from stderr.
@@ -155,6 +240,7 @@ final class Updater {
         let start: @convention(c) (UnsafePointer<CChar>?, Callback) -> Bool
         let checkNow: @convention(c) () -> Void
         let checkSilently: @convention(c) () -> Void
+        let checkScheduled: @convention(c) () -> Void
         let automatic: @convention(c) () -> Bool
         let setAutomatic: @convention(c) (Bool) -> Void
         let lastCheck: @convention(c) () -> Double
@@ -173,11 +259,12 @@ final class Updater {
             guard let start = symbol("binman_updates_start", as: (@convention(c) (UnsafePointer<CChar>?, Callback) -> Bool).self),
                   let checkNow = symbol("binman_updates_check_now", as: (@convention(c) () -> Void).self),
                   let checkSilently = symbol("binman_updates_check_silently", as: (@convention(c) () -> Void).self),
+                  let checkScheduled = symbol("binman_updates_check_scheduled", as: (@convention(c) () -> Void).self),
                   let automatic = symbol("binman_updates_automatic", as: (@convention(c) () -> Bool).self),
                   let setAutomatic = symbol("binman_updates_set_automatic", as: (@convention(c) (Bool) -> Void).self),
                   let lastCheck = symbol("binman_updates_last_check", as: (@convention(c) () -> Double).self)
             else { return nil }
-            return API(start: start, checkNow: checkNow, checkSilently: checkSilently, automatic: automatic,
+            return API(start: start, checkNow: checkNow, checkSilently: checkSilently, checkScheduled: checkScheduled, automatic: automatic,
                        setAutomatic: setAutomatic, lastCheck: lastCheck)
         }
     }

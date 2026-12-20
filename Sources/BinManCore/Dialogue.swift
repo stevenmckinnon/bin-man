@@ -30,6 +30,10 @@ public enum ReplyAction: Hashable, Sendable {
     case showMemory
     /// Opens the weigh-in ("What's eating my disk?").
     case showWeighIn
+    /// Opens the update Sparkle found (its window, with the release notes). Installs nothing by itself.
+    case showUpdate
+    /// Opens What's New for the version that's running.
+    case showWhatsNew
 }
 
 /// A question for head office: what's sent, and what the transcript shows.
@@ -113,6 +117,10 @@ public enum DialogueEvent: Hashable, Sendable {
     case idle
     /// Memory pressure turned tight while the window was open (once an episode: `MemoryEpisodes`).
     case memoryTight
+    /// A newer version is out and waiting (Sparkle found it).
+    case updateFound
+    /// The first launch after an update.
+    case updated
 
     /// For "offer this kind at most once a session".
     public var kind: String {
@@ -126,6 +134,8 @@ public enum DialogueEvent: Hashable, Sendable {
         case .poked: "poked"
         case .idle: "idle"
         case .memoryTight: "memory"
+        case .updateFound: "update"
+        case .updated: "updated"
         }
     }
 }
@@ -244,7 +254,7 @@ public enum Dialogue {
             // Every look round you asked for, but not twice inside a couple of minutes.
             guard let last = session.lastOffered else { return true }
             return now.timeIntervalSince(last) > 120 || !session.offered.contains(event.kind)
-        case .kerbWaiting, .binDayToday, .idle:
+        case .kerbWaiting, .binDayToday, .idle, .updateFound, .updated:
             return !session.offered.contains(event.kind)
         }
     }
@@ -317,6 +327,14 @@ public enum Dialogue {
             out.append(Reply("showMemory", "Show me", action: .showMemory))
             out.append(notNow(s, "Not now"))
 
+        case .updateFound:
+            out.append(Reply("showUpdate", "Show me", action: .showUpdate))
+            out.append(notNow(s, "Later"))
+
+        case .updated:
+            out.append(Reply("whatsNew", "What's new?", action: .showWhatsNew))
+            out.append(notNow(s, "Lovely"))
+
         case .idle:
             out.append(Reply("chat", "Go on then", next: .chatMenu))
             out.append(Reply(Reply.notNowID, "Not now", action: .dismiss))
@@ -378,7 +396,7 @@ public enum Dialogue {
         case .rescan: return !s.busy
         case .showBiggestBin: return s.biggestBin != nil
         case .playGame: return !s.busy && s.gameAvailable
-        case .showMemory, .showWeighIn: return true
+        case .showMemory, .showWeighIn, .showUpdate, .showWhatsNew: return true
         }
     }
 

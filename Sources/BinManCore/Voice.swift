@@ -1438,9 +1438,21 @@ public enum Voice {
     public static func updateAvailable(_ version: String) -> String {
         let v = short(version, 16)
         return say(["New version of me's out: \(v). Have a look at what's changed, then it's your call.",
-                    "Fresh vest from the depot: version \(v). The details are in the window.",
+                    "Fresh vest from the depot: version \(v). Say the word and I'll show you.",
                     "Version \(v)'s turned up. Same crab, a few new tricks.",
                     "Depot says there's a newer me (\(v)). Install it whenever suits."])
+    }
+
+    /// The first launch after an update. `headline` is the release notes' first line ("A bin for
+    /// the AI tools."), left out when it won't fit.
+    public static func updated(_ version: String, headline: String?) -> String {
+        let v = short(version, 16)
+        let lead = say(["Back from the depot as \(v).", "New vest on: I'm \(v) now.", "Updated to \(v), and none the worse for it."])
+        if let headline = headline?.trimmingCharacters(in: .whitespaces), !headline.isEmpty {
+            let line = lead + " " + headline
+            if line.count <= bubbleLimit { return line }
+        }
+        return lead + " Want to see what's changed?"
     }
 
     /// Asked to quit for an update while the lorry's out: it waits.

@@ -131,6 +131,10 @@ for image in "$APP/Contents/MacOS/BinMan" "$APP/Contents/Frameworks/libBinManUpd
 done
 # The guide and privacy notes, for Help › Bin Man Help.
 cp README.md PRIVACY.md "$APP/Contents/Resources/"
+# What's New: this version's release notes, when there are some (a release always has them).
+if [ -f "release-notes/$VERSION.md" ]; then
+  cp "release-notes/$VERSION.md" "$APP/Contents/Resources/WhatsNew.md"
+fi
 
 # Render the crab into an .icns. The development build's has hazard stripes and a DEV sign (--dev).
 ICONSET="build/AppIcon.iconset"

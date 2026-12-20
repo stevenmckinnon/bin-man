@@ -140,6 +140,8 @@ enum DevRender {
             [state("drop targeted", full, .init(dropTargeted: true)),
              state("drop targeted, lorry loading", full, .init(dropTargeted: true, work: .collecting)),
              state("Santa hat", full, hat: LostProperty.santa), state("nearly full disk, big numbers", huge)],
+            [state("update waiting", full, .init(updateWaiting: "0.19.0")),
+             state("update waiting, long version", empty, .init(updateWaiting: "12.345.6789-beta.12"))],
         ]
         func sheet(contrast: Bool) -> some View {
             HStack(alignment: .top, spacing: 20) {
@@ -170,5 +172,46 @@ enum DevRender {
             guard let look = NSAppearance(named: name) else { continue }
             ChatRender.snapshot(sheet(contrast: suffix.hasPrefix("-contrast")), appearance: look, to: URL(fileURLWithPath: base + suffix + ".png"))
         }
+    }
+
+    /// The update notice: the menu bar icon plain, dotted and dotted in a hat, on light and dark
+    /// menu bars (drawn at 4×), and What's New from sample notes.
+    static func updates(to url: URL) {
+        let sample = """
+        A bin for the AI tools.
+
+        - **AI tools, a new green bin.** Claude Code keeps its old builds after every update, a few hundred MB apiece.
+        - **What grew.** Open a bin that's put on weight since last week and I'll say by how much, and what mostly did it.
+        - **A word when the disk's nearly full.** One notification when free space runs low. Once, not a nag.
+        - A change with no lead-in, and `code` and *emphasis* in it.
+
+        As always, nothing moves until you say.
+        """
+        func icons(dark: Bool) -> some View {
+            HStack(spacing: 28) {
+                ForEach(Array([(nil, false), (nil, true), (LostProperty.santa, true)].enumerated()), id: \.offset) { _, pair in
+                    Image(nsImage: CrabIcon.menuBar(wearing: pair.0, dot: pair.1))
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 96, height: 64)
+                }
+            }
+            .padding(20)
+            .background(dark ? Color(white: 0.16) : Color(white: 0.93))
+        }
+        func window(_ notes: ReleaseNotes?) -> some View {
+            WhatsNewView(notes: notes, version: "0.19.0")
+                .background(Color(nsColor: .windowBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        let sheet = VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 16) { icons(dark: false); icons(dark: true) }
+            HStack(alignment: .top, spacing: 16) { window(ReleaseNotes.parse(sample)); window(nil) }
+        }
+        .padding(16)
+        .background(Color(nsColor: .underPageBackgroundColor))
+        let base = url.deletingPathExtension().path
+        Snapshot.write(sheet, to: URL(fileURLWithPath: base + ".png"), appearance: .aqua)
+        Snapshot.write(sheet, to: URL(fileURLWithPath: base + "-dark.png"), appearance: .darkAqua)
     }
 }

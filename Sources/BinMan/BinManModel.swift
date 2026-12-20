@@ -296,6 +296,9 @@ final class BinManModel {
     // MARK: Scanning
 
     private var launched = false
+    /// Set at launch when this is the first run of a newer version: he mentions it after the
+    /// launch's look round, once.
+    var whatsNewVersion: String?
 
     /// Renders: the window's launch work (loading the last scan, scanning) is skipped, so sample
     /// contents stay put.
@@ -380,7 +383,13 @@ final class BinManModel {
         character.scansFinished += 1
         character.quietScans = totalReclaimable < 50_000_000 ? character.quietScans + 1 : 0
         settings.character = character
-        if !quietScan {
+        if !quietScan, let version = whatsNewVersion, !game.isUp {
+            // Just updated: that's the news this time, not the look round.
+            whatsNewVersion = nil
+            speech = Voice.updated(version, headline: WhatsNewNotes.current?.headline)
+            act(.waving, for: 2)
+            offer(.updated)
+        } else if !quietScan {
             sayScanDone(total: totalReclaimable, safe: safe, firstScan: firstScan, quietStreak: character.quietScans)
             offer(.scanFinished)
             offerFindSoon()
@@ -1346,7 +1355,7 @@ final class BinManModel {
         case .putBackLast:
             guard let haul = kerb.latestHaul else { return }
             Task { await putBack(haul.id) }
-        case .ask, .openSettings, .showMemory, .showWeighIn:
+        case .ask, .openSettings, .showMemory, .showWeighIn, .showUpdate, .showWhatsNew:
             act(.clipboard, for: 1.2)
             performAppAction?(action)
         case .openShelf:

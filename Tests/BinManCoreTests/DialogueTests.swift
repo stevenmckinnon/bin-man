@@ -57,7 +57,7 @@ import Testing
     }
 
     static var events: [DialogueEvent] {
-        [.scanFinished, .kerbWaiting, .binDayToday, .collected, .putBack, .poked, .idle] + binIDs.map { .bigBin($0) } + [.bigBin("nope")]
+        [.scanFinished, .kerbWaiting, .binDayToday, .collected, .putBack, .poked, .idle, .updateFound, .updated] + binIDs.map { .bigBin($0) } + [.bigBin("nope")]
     }
 
     static var allTopics: [Topic] {
