@@ -117,7 +117,7 @@ Releases are made with `scripts/release.sh <version>` (maintainers only: it need
 | `--fake-chat` | Head office replaced by a scripted turn: no Claude usage. |
 | `--no-welcome` | Skip the first-run welcome this once, without remembering. |
 | `--debug-binday` (`--debug-binday-in S`, `--debug-now-offset S`, `--debug-binday-auto`, `--debug-close-window S`) | Try bin day without waiting; in memory only, and it never collects. |
-| `--debug-update-waiting VERSION`, `--debug-whats-new` | Pretend an update is waiting (the menu bar dot and the glance's pill), or that this launch followed an update (his line and What's New). |
+| `--debug-update-waiting VERSION`, `--debug-whats-new` | Pretend an update is waiting (the menu bar dot, the glance's pill and the parcel van), or that this launch followed an update (his line and What's New). |
 | `--chat-probe "msg" ["follow-up"…]` (`--store`, `--cancel-after S`, `--raw FILE`) | Real head-office turns from the command line, printing every event. Costs real usage. |
 | `--tcc-probe FILE` | Whether a program started the way head office's `claude` is gets this copy's Full Disk Access. Start it with `open "build/Bin Man Dev.app" --args --tcc-probe /absolute/report.txt` from a build that has Full Disk Access; it opens `~/Library/Safari` without listing or reading it, writes allowed or denied to `FILE`, and quits. |
 | `--stream-check` | A scripted fast turn through the chat store and an offscreen pane; checks coalescing and pinning. |

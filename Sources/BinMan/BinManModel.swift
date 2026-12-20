@@ -46,6 +46,8 @@ final class BinManModel {
     var lorryStart: Date?
     /// What was on the kerb when it set off, so bags stay put until the lorry reaches them.
     var lorryKerb = StreetKerb()
+    /// A new version waiting, as a parcel on the street's wall (see `AppModel.keepParcelUpToDate`).
+    var parcel: StreetParcel?
     /// What's on the kerb now, as the street shows it.
     var streetKerb: StreetKerb { StreetKerb(kerb.kerb, streetBins: Set(bins.map(\.id))) }
 
@@ -999,6 +1001,23 @@ final class BinManModel {
     }
 
     /// Someone clicked the crab.
+    /// The parcel's been clicked: he opens it and Sparkle's window follows. Once is enough; it
+    /// stays open on the wall until the update's installed or put off.
+    func openParcel() {
+        guard var parcel, parcel.opened == nil, !game.isUp else { return }
+        touch()
+        clearReplies()
+        parcel.opened = Date()
+        self.parcel = parcel
+        sounds.play(.snip)
+        act(.happy, for: 1.5)
+        speech = Voice.parcelOpened(parcel.version)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.7))
+            self?.performAppAction?(.showUpdate)
+        }
+    }
+
     func poke() {
         let wasAsleep = sleeping
         touch()
@@ -1539,4 +1558,13 @@ enum AlmanacOverride {
         let special = parts.count > 3 ? Almanac.ChristmasDay(rawValue: parts[3]) : nil
         value = Almanac(season: season, occasion: occasion, weather: weather, christmasDay: special)
     }
+}
+
+/// The update parcel on the street. `arrived` is when its van set off: nil until the street's been
+/// seen with it waiting (so the delivery isn't missed), `.distantPast` for one already there at
+/// launch. `opened` once he's opened it.
+struct StreetParcel: Equatable {
+    var version: String
+    var arrived: Date?
+    var opened: Date?
 }
