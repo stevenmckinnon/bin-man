@@ -46,6 +46,7 @@ struct ActionBridge: View {
                 let openWindow = openWindow, openSettings = openSettings
                 app.openMainWindowAction = { openWindow(id: "main") }
                 app.openSettingsAction = { openSettings() }
+                app.openWhatsNewAction = { openWindow(id: "whatsNew") }
             }
             .accessibilityHidden(true)
     }

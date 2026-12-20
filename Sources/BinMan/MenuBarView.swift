@@ -19,6 +19,8 @@ struct MenuBarView: View {
         var dropTargeted = false
         var work: Work?
         var now: Date?
+        /// A version waiting to be installed (the footer's pill).
+        var updateWaiting: String?
     }
 
     /// What he's busy with. One thing at a time.
@@ -235,7 +237,13 @@ struct MenuBarView: View {
                 .accessibilityLabel("Settings")
             Button("Shelf") { app.showMainWindow(route: .shelf) }
                 .help("The trophy shelf")
-            if Updater.shared.isAvailable {
+            if let version = updateWaiting {
+                Button { Updater.shared.checkNow() } label: { Text("\(version) is out").lineLimit(1) }
+                    .buttonStyle(UpdatePill())
+                    .help("Version \(version) is available. See what's changed and install it.")
+                    .accessibilityLabel("Version \(version) is available. Show the update.")
+                    .padding(.leading, 4)
+            } else if Updater.shared.isAvailable {
                 Button("Updates") { Updater.shared.checkNow() }
                     .disabled(!Updater.shared.canCheck)
                     .help("Check for Updates…")
@@ -249,6 +257,11 @@ struct MenuBarView: View {
         .buttonStyle(GlanceFooterButton())
         .padding(.horizontal, -GlanceFooterButton.inset)
         .padding(.bottom, -4)
+    }
+
+    private var updateWaiting: String? {
+        if let pretend { return pretend.updateWaiting }
+        return Updater.shared.waitingVersion
     }
 }
 
@@ -430,6 +443,26 @@ private struct GlanceFooterButton: ButtonStyle {
     }
 }
 
+/// The footer's "0.19.0 is out": the one coloured thing down there, so it's seen without shouting.
+private struct UpdatePill: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hover { hovering in
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                configuration.label
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.accentColor.opacity(configuration.isPressed ? 0.75 : hovering ? 0.9 : 1)))
+            .contentShape(Capsule())
+        }
+    }
+}
+
 private struct Hover<Content: View>: View {
     @State private var hovering = false
     @ViewBuilder let content: (Bool) -> Content
@@ -499,9 +532,12 @@ private struct DropHint: View {
 /// notifications can open the window even when it's never been shown this session.
 struct MenuBarLabel: View {
     @Environment(AppModel.self) private var app
+    private let updater = Updater.shared
 
     var body: some View {
-        Image(nsImage: CrabIcon.menuBar(wearing: app.model.hat))
+        let waiting = updater.waitingVersion
+        Image(nsImage: CrabIcon.menuBar(wearing: app.model.hat, dot: waiting != nil))
+            .accessibilityLabel(waiting.map { "Bin Man, version \($0) is available" } ?? "Bin Man")
             .background(ActionBridge())
     }
 }

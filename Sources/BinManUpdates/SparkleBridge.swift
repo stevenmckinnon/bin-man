@@ -13,7 +13,8 @@ import Sparkle
 enum BridgeEvent: Int32 {
     /// `canCheckForUpdates` changed; text "1" or "0".
     case canCheckChanged = 1
-    /// An update is about to be shown to the person; text is its version ("0.11.0").
+    /// A scheduled check found an update and left it to the app to mention (the menu bar dot, the
+    /// glance, his line); text is its version ("0.11.0"). Sparkle's window waits until asked for.
     case updateFound = 2
     /// A check finished; text is empty, or the error's description.
     case checkFinished = 3
@@ -24,6 +25,10 @@ enum BridgeEvent: Int32 {
     case isBusy = 5
     /// Progress notes for the developer test (`--update-test`): text says what happened.
     case log = 6
+    /// The update session ended: installed, skipped, or "Remind Me Later". Nothing's waiting now.
+    case sessionFinished = 7
+    /// Sparkle's window is showing an update itself (a check someone started); text is its version.
+    case updateShown = 8
 }
 
 typealias BridgeCallback = @convention(c) (Int32, UnsafePointer<CChar>?) -> Int32
@@ -164,19 +169,24 @@ final class SparkleBridge: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDe
 
     // MARK: SPUStandardUserDriverDelegate
 
-    /// Bin Man spends a lot of time with no window, in the menu bar: scheduled updates are shown
-    /// gently rather than jumping in front of whatever someone's doing.
+    /// Bin Man spends a lot of time with no window, in the menu bar: a scheduled check never puts
+    /// a window in front of whatever someone's doing. The app shows a dot on the menu bar icon and
+    /// a pill in the glance instead, and Sparkle's window opens when one is clicked (`checkNow`
+    /// brings the waiting update into focus).
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
     nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool) -> Bool {
-        true
+        false
     }
 
-    /// Whenever Sparkle is about to show an update, he mentions it on the street.
     nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
                                                                state: SPUUserUpdateState) {
         let version = update.displayVersionString
-        MainActor.assumeIsolated { _ = send(.updateFound, version) }
+        MainActor.assumeIsolated { _ = send(handleShowingUpdate ? .updateShown : .updateFound, version) }
+    }
+
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        MainActor.assumeIsolated { _ = send(.sessionFinished) }
     }
 }
 

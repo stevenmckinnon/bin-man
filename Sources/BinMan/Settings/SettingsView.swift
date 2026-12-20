@@ -615,11 +615,11 @@ struct UpdateSettings: View {
                     }
                 }
                 HStack {
-                    if let version = updater.foundVersion {
+                    if let version = updater.waitingVersion {
                         Text("Version \(version) is available.").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Check Now") { updater.checkNow() }
+                    Button(updater.waitingVersion == nil ? "Check Now" : "Show Update") { updater.checkNow() }
                         .disabled(!updater.canCheck)
                 }
             }

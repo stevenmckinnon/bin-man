@@ -22,12 +22,15 @@ final class Updater {
     private(set) var canCheck = false
     private(set) var automaticallyChecks = false
     private(set) var lastCheck: Date?
-    /// The newest version Sparkle has offered this session.
-    private(set) var foundVersion: String?
+    /// A newer version Sparkle has found that hasn't been installed, skipped or put off yet: the
+    /// menu bar dot and the glance's pill. Kept across launches, and dropped once the running copy
+    /// has caught up with it.
+    private(set) var waitingVersion: String?
     private(set) var lastError: String?
 
     @ObservationIgnored private var api: API?
     @ObservationIgnored private let log = Logger(subsystem: "uk.co.stevenmckinnon.binman", category: "updates")
+    private static let waitingKey = "BinManUpdateWaiting"
 
     var isAvailable: Bool { decision.isActive }
 
@@ -36,6 +39,19 @@ final class Updater {
         decision = UpdatePolicy.decide(bundlePath: bundle.bundleURL.path, bundleID: bundle.bundleIdentifier,
                                        info: bundle.infoDictionary ?? [:], arguments: CommandLine.arguments,
                                        isolated: AppPaths.isIsolated)
+        // `--debug-update-waiting 0.99.0`: pretend Sparkle found that, to see the dot and the pill
+        // in a development build (clicking them does nothing there).
+        #if !BINMAN_RELEASED
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--debug-update-waiting"), i + 1 < args.count {
+            waitingVersion = args[i + 1]
+        }
+        #endif
+    }
+
+    /// The running copy's version ("0.19.0"), or nil for a bare `swift build` binary.
+    nonisolated static var runningVersion: String? {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     }
 
     /// The app's version, for Settings and About.
@@ -70,6 +86,8 @@ final class Updater {
             return
         }
         started = true
+        waitingVersion = UpdateNotice.stillWaiting(UserDefaults.standard.string(forKey: Self.waitingKey), running: Self.runningVersion)
+        if waitingVersion == nil { UserDefaults.standard.removeObject(forKey: Self.waitingKey) }
         refresh()
         // The end-to-end update test (scripts/update-test.sh): straight to a silent check.
         if testFeed != nil, CommandLine.arguments.contains("--update-test") {
@@ -82,7 +100,8 @@ final class Updater {
         }
     }
 
-    /// "Check for Updates…": Sparkle's own window takes it from here.
+    /// "Check for Updates…", and the dot's pill: Sparkle's own window takes it from here. With an
+    /// update waiting from a scheduled check, that's the one it shows.
     func checkNow() {
         guard let api, canCheck else { return }
         api.checkNow()
@@ -107,7 +126,7 @@ final class Updater {
             if case .inert(let why) = decision { return "Updates are off: \(why.prefix(1).lowercased() + why.dropFirst())." }
             return ""
         }
-        if let foundVersion { return "Version \(foundVersion) is available." }
+        if let waitingVersion { return "Version \(waitingVersion) is available." }
         if let lastError { return lastError }
         let checked = lastCheck.map { "Last checked \(RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: .now))." } ?? "Not checked yet."
         return (automaticallyChecks ? "Checks for updates once a day. " : "Automatic checks are off. ") + checked
@@ -119,10 +138,16 @@ final class Updater {
         switch event {
         case 1: // can check
             canCheck = text == "1"
-        case 2: // an update is about to be shown
-            foundVersion = text
+        case 2: // a scheduled check found one, and left it to us to mention
+            setWaiting(text)
             report("update found: \(text)")
             AppModel.shared?.updateFound(text)
+        case 7: // installed, skipped or put off
+            report("update session finished")
+            setWaiting(nil)
+        case 8: // Sparkle's window is showing it (a check someone asked for)
+            setWaiting(text)
+            report("update shown: \(text)")
         case 3: // a check finished
             lastError = text.isEmpty ? nil : text
             refresh()
@@ -137,6 +162,13 @@ final class Updater {
             break
         }
         return 0
+    }
+
+    private func setWaiting(_ version: String?) {
+        let version = version.flatMap { $0.isEmpty ? nil : $0 }
+        waitingVersion = version
+        if let version { UserDefaults.standard.set(version, forKey: Self.waitingKey) }
+        else { UserDefaults.standard.removeObject(forKey: Self.waitingKey) }
     }
 
     /// Progress, to the log; the update test also reads it from stderr.

@@ -47,6 +47,7 @@ struct AboutView: View {
 /// beyond saying updates are off.
 private struct UpdateLine: View {
     private let updater = Updater.shared
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 6) {
@@ -56,11 +57,19 @@ private struct UpdateLine: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if updater.isAvailable {
-                Button("Check for Updates…") { updater.checkNow() }
-                    .controlSize(.small)
-                    .disabled(!updater.canCheck)
+            HStack(spacing: 8) {
+                if WhatsNewNotes.current != nil {
+                    Button("What's New") {
+                        openWindow(id: "whatsNew")
+                        NSApp.activate()
+                    }
+                }
+                if updater.isAvailable {
+                    Button(updater.waitingVersion == nil ? "Check for Updates…" : "Show Update…") { updater.checkNow() }
+                        .disabled(!updater.canCheck)
+                }
             }
+            .controlSize(.small)
         }
     }
 }
@@ -97,6 +106,7 @@ struct BinManCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             AboutMenuItem()
+            WhatsNewMenuItem()
             CheckForUpdatesMenuItem()
         }
         // The main actions, with their shortcuts, where people look for them.
