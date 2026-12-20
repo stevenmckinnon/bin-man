@@ -107,6 +107,7 @@ final class AppModel {
             welcomeStep = .hello
         }
         noticeUpdate()
+        keepParcelUpToDate()
         keepDockBadgeUpToDate()
         memory.start()
         watchFreeSpace()
@@ -228,6 +229,36 @@ final class AppModel {
         let green = model.results.filter { $0.category.safety == .safe && !$0.category.isTrash }.reduce(0) { $0 + $1.totalBytes }
         notifier.post(Voice.lowSpaceNote(free: disk.available, kerbCount: kerb.count, kerbBytes: kerb.totalBytes, greenBytes: green),
                       kind: .space, sound: false)
+    }
+
+    // MARK: The update parcel
+
+    /// The street's parcel follows the waiting version. A version found this session waits for
+    /// its delivery until the street can be seen (window open, nothing over it, the lorry not
+    /// out), so the van is never missed; one carried over from the last session is already there.
+    private func keepParcelUpToDate() {
+        let updater = Updater.shared
+        if let version = updater.waitingVersion {
+            if model.parcel?.version != version {
+                model.parcel = StreetParcel(version: version, arrived: updater.foundThisSession ? nil : .distantPast)
+            }
+            if model.parcel?.arrived == nil, mainWindowOpen, model.streetVisible, !model.game.isUp,
+               model.lorryStart == nil, welcomeStep == nil {
+                model.parcel?.arrived = Date()
+            }
+        } else if model.parcel != nil {
+            model.parcel = nil
+        }
+        withObservationTracking {
+            _ = updater.waitingVersion
+            _ = mainWindowOpen
+            _ = model.streetVisible
+            _ = model.game.isUp
+            _ = model.lorryStart
+            _ = welcomeStep
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.keepParcelUpToDate() }
+        }
     }
 
     // MARK: Dock badge

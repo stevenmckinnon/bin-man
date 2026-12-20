@@ -76,6 +76,11 @@ struct StreetView: View {
                 .accessibilityValue(model.speech)
                 .accessibilityAddTraits(.isImage)
                 .accessibilityAction(named: "Poke the Bin Man") { model.poke() }
+                .accessibilityActions {
+                    if let parcel = model.parcel, parcel.arrived != nil, parcel.opened == nil {
+                        Button("Open the parcel: version \(parcel.version) is out") { model.openParcel() }
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if !replies.isEmpty {
                         let speech = SpeechLayout(layout: layout, anchorX: anchor ?? Int(walk.to.rounded()),
@@ -134,8 +139,10 @@ struct StreetView: View {
         let typingEnds = speechAt.addingTimeInterval(Double(model.speech.count) * 0.022 + 0.1)
         let lorryEnds = model.lorryStart?.addingTimeInterval(LorryRoute.budget + 0.2) ?? .distantPast
         let walkEnds = walk.arrival(layout: layout)
+        let parcelEnds = max(model.parcel?.arrived?.addingTimeInterval(ParcelDrop(streetCols: layout.cols).duration + 0.2) ?? .distantPast,
+                             model.parcel?.opened?.addingTimeInterval(2) ?? .distantPast)
         let busyUntil = walk.patrol ? .distantFuture
-            : max(walkEnds, typingEnds, lorryEnds, model.actingUntil ?? .distantPast, model.seagullUntil ?? .distantPast)
+            : max(walkEnds, typingEnds, lorryEnds, parcelEnds, model.actingUntil ?? .distantPast, model.seagullUntil ?? .distantPast)
         let bubbleBusyUntil = walk.patrol ? .distantFuture : max(walkEnds, typingEnds)
         // Frozen with Reduce Motion, and while Bin Run is over the top of it.
         let frozen = reduceMotion || model.game.isUp
@@ -192,7 +199,9 @@ struct StreetView: View {
             crate: onKerb.uninstalls.isEmpty ? 0 : min(2, max(1, crateGroups)),
             crateAwaitingLorry: lorryKerb.uninstalls.isEmpty ? 0 : 1,
             extras: StreetKerb.extraBags(onKerb.extras),
-            extrasAwaitingLorry: StreetKerb.extraBags(lorryKerb.extras))
+            extrasAwaitingLorry: StreetKerb.extraBags(lorryKerb.extras),
+            parcelElapsed: model.parcel?.arrived.map { now.timeIntervalSince($0) },
+            parcelOpen: model.parcel?.opened != nil)
     }
 
     // MARK: Walking
@@ -211,6 +220,12 @@ struct StreetView: View {
                     start: now, patrol: model.isScanning)
     }
 
+    /// The parcel's on the wall (delivered, the van gone or the street frozen).
+    private func parcelLanded(layout: StreetLayout) -> Bool {
+        guard let arrived = model.parcel?.arrived else { return false }
+        return reduceMotion || Date().timeIntervalSince(arrived) >= ParcelDrop(streetCols: layout.cols).duration
+    }
+
     private func handleTap(at point: CGPoint, layout: StreetLayout, categories: [CleanupCategory]) {
         guard !model.game.isUp else { return }
         // The street takes the keyboard (1, 2, 3 and Esc for replies) when you click it, unless
@@ -222,6 +237,14 @@ struct StreetView: View {
             return
         }
         let col = Int(point.x / layout.cell), row = Int(point.y / layout.cell)
+        if parcelLanded(layout: layout) {
+            let box = StreetScene(layout: layout, t: 0, frozen: true, hour: 12, bins: [], crabX: 0, crabMood: .idle,
+                                  crabWalking: false, speech: "", typed: 0, lorryElapsed: nil).parcelHitBox
+            if box.cols.contains(col), box.rows.contains(row) {
+                model.openParcel()
+                return
+            }
+        }
         let crabX = Int(walk.position(at: .now, layout: layout, instant: reduceMotion).rounded())
         if (crabX + 6..<crabX + layout.crabCols - 6).contains(col), row >= layout.crabY {
             model.poke()
@@ -467,6 +490,11 @@ struct StreetScene {
     /// Bags of things that belong to no bin on the street, at its right end (see `StreetKerb`).
     var extras: Int = 0
     var extrasAwaitingLorry: Int = 0
+    /// A new version waiting: seconds since its van set off (nil: no parcel). Past the drop's
+    /// length, or with the street frozen, it's simply sat on the wall.
+    var parcelElapsed: Double?
+    /// He's opened it (Sparkle's window is on its way).
+    var parcelOpen = false
 
     /// Where the crate sits, left of the first bin, against the kerb.
     static let crateX = 2
@@ -527,6 +555,8 @@ struct StreetScene {
 
         let lorryState = lorryElapsed.flatMap { frozen ? nil : lorryRoute.state(at: $0) }
         if life { drawCat(px) }
+        let drop = parcelElapsed.map { frozen ? ParcelDrop.State.delivered : parcelDrop.state(at: $0) }
+        if drop?.parcel == .landed { drawParcel(x: Self.parcelX, bottom: layout.wallTop - 1, px) }
         for (index, bin) in bins.enumerated() {
             drawBin(bin, x: layout.binX(index), px)
             if almanac.isChristmas { drawBinTrim(index, bin, px) }
@@ -549,6 +579,7 @@ struct StreetScene {
         if seagullOnHead { drawGullOnHead(px) }
 
         if let lorryState { drawLorry(lorryState, px) }
+        if let drop { drawDelivery(drop, px) }
         if life { drawBirds(px) }
         drawWeather(px)
         if withSpeech { drawSpeech(ctx) }
@@ -1053,6 +1084,99 @@ struct StreetScene {
         if moving, state.done > 0 || state.x > Double(-Self.lorryLength + 4) {
             let puff = f8 % 4
             px(x - 3 - puff, top + 14 - puff / 2, 2, 2, Color.white.opacity(0.5 - Double(puff) * 0.1))
+        }
+    }
+
+    // MARK: The parcel
+
+    /// The parcel's spot: on top of the garden wall at the left end, past the first bin and well
+    /// above the crate.
+    static let parcelX = 3
+    static let parcelWidth = 9
+    static let parcelHeight = 6
+
+    var parcelDrop: ParcelDrop { ParcelDrop(streetCols: layout.cols) }
+    var vanTop: Int { layout.rows - 19 }
+
+    /// Where it can be clicked, a little generous: columns and rows.
+    var parcelHitBox: (cols: Range<Int>, rows: Range<Int>) {
+        (Self.parcelX - 2..<Self.parcelX + Self.parcelWidth + 2, layout.wallTop - Self.parcelHeight - 4..<layout.wallTop + 2)
+    }
+
+    /// A taped cardboard box with a label. Shut, it glints now and then so it gets noticed; opened,
+    /// its flaps stand up and something sparkles out.
+    private func drawParcel(x: Int, bottom: Int, _ px: Px) {
+        let w = Self.parcelWidth, h = Self.parcelHeight
+        let top = bottom - h + 1
+        let ink = Color(hex: 0x5A3A1E), card = Color(hex: 0xC8925A), light = Color(hex: 0xE0B47E)
+        let shade = Color(hex: 0xA9763F), tape = Color(hex: 0xEEDDB2)
+        px(x + 1, bottom + 1, w - 1, 1, .black.opacity(0.18))       // shadow on the wall's top
+        px(x, top, w, h, ink)
+        px(x + 1, top + 1, w - 2, h - 2, card)
+        px(x + 1, top + 1, w - 2, 1, light)
+        px(x + w - 2, top + 1, 1, h - 2, shade)
+        px(x + w / 2, top, 1, h, tape)                              // tape over the top and down the front
+        px(x + 1, top + 3, 3, 2, Color(hex: 0xF7F3EA))              // the label
+        px(x + 2, top + 3, 1, 1, Color(hex: 0xE36140))               // a little red crab mark on it
+        if parcelOpen {
+            let inside = Color(hex: 0x6B4524)
+            px(x + 1, top, w - 2, 1, inside)
+            // The flaps, folded back from the top corners.
+            px(x - 1, top - 1, 3, 1, light); px(x - 2, top - 2, 3, 1, card)
+            px(x + w - 2, top - 1, 3, 1, light); px(x + w - 1, top - 2, 3, 1, card)
+            if !frozen {
+                let s = f8 % 4
+                let star = Color(hex: 0xFFE36B)
+                px(x + 2 + s, top - 3 - s % 2, 1, 1, star)
+                px(x + w - 3 - s, top - 2 - (s + 1) % 2, 1, 1, star)
+                px(x + w / 2, top - 4 - s % 3, 1, 1, .white)
+            }
+        } else {
+            if snowy { px(x, top - 1, w, 1, Color(hex: 0xFAFCFF)) }
+            // A glint every few seconds.
+            if !frozen, Int(t * 2) % 7 == 0 {
+                let star = Color(hex: 0xFFF6C8)
+                px(x + w, top - 2, 1, 3, star); px(x + w - 1, top - 1, 3, 1, star)
+            }
+        }
+    }
+
+    /// The delivery van and, while it's tossed, the parcel in the air.
+    private func drawDelivery(_ state: ParcelDrop.State, _ px: Px) {
+        if let vanX = state.vanX { drawVan(x: Int(vanX.rounded()), moving: !state.parked, px) }
+        if case .flying(let p) = state.parcel {
+            let fromX = Double(parcelDrop.stopX) + 14, fromY = Double(vanTop + 6)
+            let toX = Double(Self.parcelX), toY = Double(layout.wallTop - 1)
+            let x = fromX + (toX - fromX) * p
+            let y = fromY + (toY - fromY) * p - sin(.pi * p) * 10
+            drawParcel(x: Int(x.rounded()), bottom: Int(y.rounded()), px)
+        }
+    }
+
+    /// A small blue van with a yellow band, driving left: cab at the front (left), a parcel on its side.
+    private func drawVan(x: Int, moving: Bool, _ px: Px) {
+        let top = vanTop + (moving ? f8 % 2 : 0)
+        let body = Color(hex: 0x2D4E86), roof = Color(hex: 0x3F66A8), dark = Color(hex: 0x1F2024)
+        let band = Color(hex: 0xF2C230)
+        px(x + 4, top, 20, 2, roof)                                   // roof over the load space
+        px(x + 1, top + 2, 23, 9, body)                               // body
+        px(x, top + 4, 1, 7, body)                                    // the nose
+        px(x + 1, top + 3, 5, 3, Color(hex: 0xA9DDF2))                // windscreen
+        px(x + 3, top + 3, 2, 2, Color(hex: 0x6B4A3A))                // the driver
+        px(x + 1, top + 7, 23, 2, band)
+        px(x, top + 8, 1, 1, Color(hex: 0xFFE36B))                    // headlamp
+        px(x + 7, top + 2, 1, 9, Color(hex: 0x24406E))                // the cab's door line
+        px(x + 23, top + 2, 1, 9, Color(hex: 0x24406E))               // the back doors
+        // A parcel on the side.
+        px(x + 13, top + 3, 5, 3, Color(hex: 0xC8925A)); px(x + 15, top + 3, 1, 3, Color(hex: 0xEEDDB2))
+        px(x + 1, top + 11, 23, 1, dark)
+        for wx in [x + 3, x + 17] {
+            px(wx + 1, top + 10, 3, 1, dark); px(wx, top + 11, 5, 2, dark); px(wx + 1, top + 13, 3, 1, dark)
+            px(wx + 2, top + 12, 1, 1, Color(hex: 0x9AA0A8))
+        }
+        if moving {
+            let puff = f8 % 4
+            px(x + 25 + puff, top + 10 - puff / 2, 2, 2, Color.white.opacity(0.5 - Double(puff) * 0.1))
         }
     }
 

@@ -204,8 +204,44 @@ enum DevRender {
                 .background(Color(nsColor: .windowBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
+        // The parcel on the street: the van coming, the toss, sat on the wall (shut, glinting, at
+        // night in the snow, with the crate and extras out), and opened.
+        func street(_ width: Double, hour: Int = 11, elapsed: Double?, open: Bool = false, t: Double = 12.3,
+                    almanac: Almanac = Almanac(season: .summer, occasion: nil, weather: .clear), crate: Int = 0, extras: Int = 0,
+                    caption: String) -> some View {
+            let safeties: [Safety] = [.safe, .safe, .safe, .safe, .safe, .review, .review, .review, .review, .review, .caution]
+            let layout = StreetLayout(width: width, binCount: safeties.count)
+            let bins = safeties.enumerated().map { StreetScene.Bin(safety: $1, level: [4, 2, 3, 1, 2, 3, 2, 3, 0, 2, 1][$0], open: false,
+                                                                  selected: false, bags: [3, 1, 2, 0, 1, 2, 1, 2, 0, 1, 0][$0]) }
+            let middle = (layout.cols - layout.crabCols) / 2
+            let scene = StreetScene(layout: layout, t: t, frozen: false, hour: hour, almanac: almanac, life: false, bins: bins,
+                                    crabX: middle, crabMood: open ? .happy : .idle, crabWalking: false,
+                                    speech: open ? Voice.parcelOpened("0.19.0") : "", typed: open ? 999 : 0, lorryElapsed: nil,
+                                    crate: crate, extras: extras, parcelElapsed: elapsed, parcelOpen: open)
+            return VStack(alignment: .leading, spacing: 2) {
+                Text("\(Int(width)) pt, \(caption)").font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
+                Canvas { ctx, _ in scene.draw(&ctx) }.frame(width: width, height: StreetView.sceneHeight)
+            }
+        }
+        let drop940 = ParcelDrop(streetCols: StreetLayout(width: 940, binCount: 11).cols)
+        let streets = VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                street(940, elapsed: drop940.driveIn * 0.55, caption: "the van on its way")
+                street(940, elapsed: drop940.driveIn + ParcelDrop.toss * 0.5, caption: "the toss")
+            }
+            HStack(alignment: .top, spacing: 12) {
+                street(940, elapsed: 1_000, t: 3.5, caption: "on the wall, glinting")
+                street(940, elapsed: 1_000, open: true, caption: "opened")
+            }
+            HStack(alignment: .top, spacing: 12) {
+                street(560, hour: 22, elapsed: 1_000, almanac: Almanac(season: .winter, occasion: nil, weather: .snow),
+                       crate: 2, extras: 5, caption: "night, snow, crate and extras out")
+                street(560, hour: 15, elapsed: drop940.driveIn + 0.1, crate: 2, caption: "narrow, parked")
+            }
+        }
         let sheet = VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) { icons(dark: false); icons(dark: true) }
+            streets
             HStack(alignment: .top, spacing: 16) { window(ReleaseNotes.parse(sample)); window(nil) }
         }
         .padding(16)

@@ -1455,6 +1455,15 @@ public enum Voice {
         return lead + " Want to see what's changed?"
     }
 
+    /// The parcel on the wall (a new version waiting) has been opened: Sparkle's window follows.
+    public static func parcelOpened(_ version: String) -> String {
+        let v = short(version, 16)
+        return say(["Parcel from the depot! Version \(v). Let's see what's inside.",
+                    "Ooh, that's for me. Version \(v), with the notes on top.",
+                    "Signed for: version \(v). Have a look before we install it.",
+                    "Version \(v), well wrapped. Here's what's changed."])
+    }
+
     /// Asked to quit for an update while the lorry's out: it waits.
     public static var updateWaitsForLorry: String {
         say(["Hang on, the lorry's mid-round. I'll update the minute it's back.",

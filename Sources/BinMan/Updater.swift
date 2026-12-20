@@ -26,6 +26,9 @@ final class Updater {
     /// menu bar dot and the glance's pill. Kept across launches, and dropped once the running copy
     /// has caught up with it.
     private(set) var waitingVersion: String?
+    /// The waiting version was found this session (not carried over from the last): on the street
+    /// the van brings its parcel, rather than it already being on the wall.
+    private(set) var foundThisSession = false
     private(set) var lastError: String?
 
     @ObservationIgnored private var api: API?
@@ -48,6 +51,7 @@ final class Updater {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--debug-update-waiting"), i + 1 < args.count {
             waitingVersion = args[i + 1]
+            foundThisSession = true
         }
         #endif
     }
@@ -219,6 +223,7 @@ final class Updater {
 
     private func setWaiting(_ version: String?) {
         let version = version.flatMap { $0.isEmpty ? nil : $0 }
+        if version != nil, version != waitingVersion { foundThisSession = true }
         waitingVersion = version
         if let version { UserDefaults.standard.set(version, forKey: Self.waitingKey) }
         else { UserDefaults.standard.removeObject(forKey: Self.waitingKey) }
