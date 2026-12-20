@@ -15,6 +15,9 @@
 #    head office's relay pointed at a socket nobody listens on (it opens no records, refuses, and
 #    says its version), and checks it's the new version.
 # 4. First, the same with a tampered DMG, which must be refused and leave the old app in place.
+# 5. A scheduled check (--update-test-scheduled): Sparkle shows no window by itself and leaves
+#    the update to the app (the dot and the pill), the pill opens Sparkle's window, and "Remind Me
+#    Later" ends the session and clears the notice. Nothing is installed.
 #
 # Needs the release dry run's notarized DMG, the Developer ID, and Keychain access to the Sparkle
 # key (account binman) for sign_update. Cleans up everything it made, and checks the real data
@@ -161,8 +164,28 @@ rc=0; "$NEWAPP/Contents/MacOS/BinMan" --login-item-status > "$WORK/flag.log" 2>&
 [[ $rc == 64 ]] || fail "the new version accepts developer flags"
 say "   the installed binary ran ($(lipo -archs "$NEWAPP/Contents/MacOS/BinMan"))"
 
+say "4) a scheduled check: no window by itself, the pill opens it, Remind Me Later clears the notice"
+rm -rf "$WORK/Applications/Bin Man.app" "$E2E/data"
+ditto "$WORK/old.app" "$WORK/Applications/Bin Man.app"
+"$WORK/Applications/Bin Man.app/Contents/MacOS/BinMan" --data-dir "$E2E/data" --home "$E2E/home" --no-welcome \
+  --update-test-scheduled -ApplePersistenceIgnoreState YES > "$WORK/scheduled.log" 2>&1 &
+pid=$!
+for _ in $(seq 1 90); do
+  kill -0 "$pid" 2>/dev/null || break
+  grep -qE "update session finished|opened by itself|no update window after clicking|no Remind Me Later|aborted:|no update:" "$WORK/scheduled.log" && break
+  sleep 1
+done
+sleep 1
+kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+grep "BinMan update:" "$WORK/scheduled.log" | sed 's/^/    /'
+for want in "update found: $NEWVER" "waiting $NEWVER, saved $NEWVER" "no update window after 4 s" "update window shown:" \
+            "pressed Remind Me Later" "update session finished; waiting none, saved none"; do
+  grep -qF "$want" "$WORK/scheduled.log" || fail "missing from the log: $want"
+done
+say "   quiet until asked, shown when asked, cleared when put off"
+
 if [[ -n "${SHOT:-}" ]]; then
-  say "4) Sparkle's own window, as a person would see it (screenshot: $SHOT)"
+  say "5) Sparkle's own window, as a person would see it (screenshot: $SHOT)"
   rm -rf "$WORK/Applications/Bin Man.app" "$E2E/data"
   ditto "$WORK/old.app" "$WORK/Applications/Bin Man.app"
   "$WORK/Applications/Bin Man.app/Contents/MacOS/BinMan" --data-dir "$E2E/data" --home "$E2E/home" --no-welcome \

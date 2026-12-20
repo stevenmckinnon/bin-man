@@ -77,6 +77,14 @@ final class SparkleBridge: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDe
         updater.checkForUpdatesInBackground()
     }
 
+    /// The developer test of a scheduled check: what the daily check does, with nothing downloaded
+    /// ahead of being asked, so the update is left to the app to mention.
+    func checkScheduled() {
+        updater.automaticallyDownloadsUpdates = false
+        send(.log, "scheduled check against \(updater.feedURL?.absoluteString ?? "no feed")")
+        updater.checkForUpdatesInBackground()
+    }
+
     @discardableResult
     private func send(_ event: BridgeEvent, _ text: String = "") -> Int32 {
         text.withCString { callback(event.rawValue, $0) }
@@ -211,6 +219,11 @@ public func binmanUpdatesCheckNow() {
 @_cdecl("binman_updates_check_silently")
 public func binmanUpdatesCheckSilently() {
     MainActor.assumeIsolated { SparkleBridge.shared?.checkSilently() }
+}
+
+@_cdecl("binman_updates_check_scheduled")
+public func binmanUpdatesCheckScheduled() {
+    MainActor.assumeIsolated { SparkleBridge.shared?.checkScheduled() }
 }
 
 @_cdecl("binman_updates_automatic")
