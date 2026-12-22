@@ -84,6 +84,8 @@ extension View {
 
 /// A light, slow snowfall: about twenty flakes, drifting on their own sine, fading in at the top
 /// and out just before the bottom. Thirty frames a second is plenty for something this slow.
+/// Drawn by `PixelCanvas`, not a `TimelineView`, which laid out the whole window for every frame
+/// (about 30% of a core) and carried on while the window was hidden.
 struct Snowfall: View {
     private struct Flake {
         let x: Double, size: Double, speed: Double, sway: Double, phase: Double, offset: Double
@@ -100,24 +102,27 @@ struct Snowfall: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-            Canvas { context, size in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let colour = Color(nsColor: ChatSnow.flake)
-                for flake in Self.flakes {
-                    // Each flake's own loop: the pane's height plus a little, at its own speed.
-                    let travel = size.height + 20
-                    let y = (flake.offset * travel + t * flake.speed).truncatingRemainder(dividingBy: travel) - 10
-                    let x = flake.x * size.width + sin(t * 0.35 + flake.phase) * flake.sway
-                    let fade = min(1, max(0, (y + 10) / 40), max(0, (size.height - y) / 60))
-                    guard fade > 0 else { continue }
-                    let rect = CGRect(x: x - flake.size / 2, y: y - flake.size / 2, width: flake.size, height: flake.size)
-                    context.opacity = fade
-                    context.fill(Path(ellipseIn: rect), with: .color(colour))
-                }
-            }
+        PixelCanvas(draw: Self.draw, interval: { _ in 1.0 / 30 })
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private static func draw(_ surface: PixelSurface, size: CGSize, now: Date) {
+        // Straight to Core Graphics: the flakes are round, and their colour follows light and dark,
+        // which `CGSurface`'s kept colours don't.
+        guard let cg = (surface as? CGSurface)?.cg else { return }
+        let t = now.timeIntervalSinceReferenceDate
+        cg.setShouldAntialias(true)  // `CGSurface` switches it off for pixel art.
+        cg.setFillColor(ChatSnow.flake.cgColor)
+        for flake in flakes {
+            // Each flake's own loop: the pane's height plus a little, at its own speed.
+            let travel = size.height + 20
+            let y = (flake.offset * travel + t * flake.speed).truncatingRemainder(dividingBy: travel) - 10
+            let x = flake.x * size.width + sin(t * 0.35 + flake.phase) * flake.sway
+            let fade = min(1, max(0, (y + 10) / 40), max(0, (size.height - y) / 60))
+            guard fade > 0 else { continue }
+            cg.setAlpha(fade)
+            cg.fillEllipse(in: CGRect(x: x - flake.size / 2, y: y - flake.size / 2, width: flake.size, height: flake.size))
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
