@@ -2,7 +2,7 @@
 
 Bin Man is a native macOS app (SwiftUI, Swift Package, macOS 14+) that finds things on your Mac that can safely be deleted. Its face is a pixel-art hermit crab in a hi-vis vest who works a pixel street of wheelie bins. Claude is "head office": the crab radios it for advice.
 
-This document is the source of truth for how the app is put together and what we are building. If you are working on a task, read all of it first.
+This document is the source of truth for how the app is put together and what we are building. Before working on a task, read "Non-negotiable safety rules", "Conventions" and the sections for what you're changing.
 
 ## What makes this product worth using
 
