@@ -2,6 +2,14 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## 0.19.1 (2026-12-22)
+
+Lighter on his feet at Christmas.
+
+- **The snow was hard work.** The flakes in an empty chat kept your Mac busy the whole time, even with my window hidden: about a quarter of a processor core, for a bit of weather. They cost next to nothing now, and they stop when you can't see them.
+
+As always, nothing moves until you say.
+
 ## 0.19.0 (2026-12-20)
 
 A bin for the AI tools.

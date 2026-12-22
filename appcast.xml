@@ -3,6 +3,21 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.19.1</title>
+            <pubDate>Tue, 22 Dec 2026 23:54:49 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.19.1</link>
+            <sparkle:version>0.19.1</sparkle:version>
+            <sparkle:shortVersionString>0.19.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Lighter on his feet at Christmas.
+
+- **The snow was hard work.** The flakes in an empty chat kept your Mac busy the whole time, even with my window hidden: about a quarter of a processor core, for a bit of weather. They cost next to nothing now, and they stop when you can't see them.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.19.1/Bin-Man-0.19.1.dmg" length="11716336" type="application/octet-stream" sparkle:edSignature="P3/oURYh1aB3ve6eePYd2yKyA6QK+w+PZNhJ+Fle7QGzR56F7U+5NTUL4CkVu3Udfr8N08umN5qXEk7S/l8RCA=="/>
+        </item>
+        <item>
             <title>0.19.0</title>
             <pubDate>Sun, 20 Dec 2026 11:54:53 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.19.0</link>
