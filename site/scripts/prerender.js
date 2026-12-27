@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, "dist");
 const ssr = await import(pathToFileURL(join(root, ".ssr", "entry-server.js")).href);
-const { content, config, PRIVACY_DESCRIPTION, render } = ssr;
+const { content, config, PRIVACY_DESCRIPTION, SYSTEM_DATA_DESCRIPTION, render } = ssr;
 const { parseAppcast } = await import(pathToFileURL(join(root, "src", "appcast.js")).href);
 const { SECURITY_HEADERS } = await import(pathToFileURL(join(root, "src", "headers.js")).href);
 const SITE = config.SITE_URL;
@@ -90,7 +90,8 @@ function fill(file, page, head) {
     .replace("<!--ssr-->", () => render(page, release))
     .replaceAll("__SITE_URL__", SITE)
     .replaceAll("__DESCRIPTION__", esc(content.DESCRIPTION))
-    .replaceAll("__PRIVACY_DESCRIPTION__", esc(PRIVACY_DESCRIPTION));
+    .replaceAll("__PRIVACY_DESCRIPTION__", esc(PRIVACY_DESCRIPTION))
+    .replaceAll("__SYSTEM_DATA_DESCRIPTION__", esc(SYSTEM_DATA_DESCRIPTION));
   if (/__[A-Z_]+__/.test(html)) throw new Error(`prerender: unreplaced token in ${file}`);
   writeFileSync(path, html);
   return html;
@@ -101,16 +102,18 @@ fill("index.html", "home", [
   `<script type="application/ld+json">${json(faq)}</script>`,
   `<script type="application/json" id="release-data">${json(release)}</script>`,
 ]);
-const privacy = fill("privacy.html", "privacy", []);
 // Cloudflare serves privacy.html at /privacy; a copy makes /privacy/ work too.
-mkdirSync(join(dist, "privacy"), { recursive: true });
-writeFileSync(join(dist, "privacy", "index.html"), privacy);
+for (const name of ["privacy", "system-data"]) {
+  const html = fill(`${name}.html`, name, []);
+  mkdirSync(join(dist, name), { recursive: true });
+  writeFileSync(join(dist, name, "index.html"), html);
+}
 fill("404.html", "404", []);
 
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(join(dist, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-  ["", "privacy"].map((p) => `  <url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
+  ["", "system-data", "privacy"].map((p) => `  <url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod></url>`).join("\n") +
   `\n</urlset>\n`);
 writeFileSync(join(dist, "robots.txt"),
   `# Bin Man is free and open source (MIT). Everyone is welcome to read this site.\nUser-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
@@ -131,4 +134,4 @@ writeFileSync(join(dist, "_headers"), [
 ].join("\n"));
 
 rmSync(join(root, ".ssr"), { recursive: true, force: true });
-console.log("prerender: wrote index.html, privacy.html, privacy/index.html, 404.html, sitemap.xml, robots.txt, site.webmanifest, _headers");
+console.log("prerender: wrote index.html, privacy.html, privacy/index.html, system-data.html, system-data/index.html, 404.html, sitemap.xml, robots.txt, site.webmanifest, _headers");

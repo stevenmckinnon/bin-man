@@ -38,6 +38,7 @@ export function Footer({ version }) {
           <a href={REPO}>Source on GitHub</a>
           <a href={RELEASES}>Releases</a>
           <a href={`${REPO}/issues`}>Report a problem</a>
+          <a href="/system-data">What is System Data?</a>
           <a href="/privacy">Privacy</a>
           <a href={LICENSE_URL}>Licence</a>
         </nav>
