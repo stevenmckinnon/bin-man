@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BINS, SAFETY_LABEL } from "../content.js";
 import { StreetStill } from "../components/Pixel.jsx";
 import { Demo } from "../street/demo.js";
+import { clock } from "../street/clock.js";
 import { drawStreet, streetMetrics } from "../street/scene.js";
 import { bytes } from "../street/lines.js";
 
@@ -25,13 +26,6 @@ function canvasSurface(ctx) {
   };
 }
 
-function clock() {
-  // ?hour=21 shows another time of day (handy for checking the sky); otherwise the visitor's own.
-  const forced = Number(new URLSearchParams(location.search).get("hour"));
-  const d = new Date();
-  return Number.isInteger(forced) && forced >= 0 && forced < 24 ? { hour: forced, minute: 30 } : { hour: d.getHours(), minute: d.getMinutes() };
-}
-
 export default function StreetDemo() {
   const stage = useRef(null), canvas = useRef(null), bubble = useRef(null), typedRef = useRef(null), sizeRef = useRef(null), poke = useRef(null), labels = useRef([]);
   const demoRef = useRef(null), swiped = useRef(0);
@@ -39,7 +33,7 @@ export default function StreetDemo() {
 
   useEffect(() => {
     const reducedQuery = matchMedia("(prefers-reduced-motion: reduce)");
-    const { hour } = clock();
+    const { hour } = clock(location.search);
     const demo = new Demo(BINS, { hour, reduced: reducedQuery.matches });
     demoRef.current = demo;
     const el = stage.current, cv = canvas.current, ctx = cv.getContext("2d", { alpha: false });
@@ -75,7 +69,7 @@ export default function StreetDemo() {
 
     const draw = () => {
       const t = performance.now() / 1000;
-      const { hour: h, minute } = clock();
+      const { hour: h, minute } = clock(location.search);
       const scene = demo.scene(t, h, minute);
       scene.cell = cellDev;
       drawStreet(surface, scene);
