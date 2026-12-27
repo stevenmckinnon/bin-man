@@ -39,7 +39,7 @@ Drag files or folders onto the street or the menu bar icon to put them out too. 
 
 **AI tools.** The AI tools bin lists Claude Code builds it has stopped using (never the one `claude` starts, the newest, or one a session is still running on) and the caches VS Code, Cursor, Windsurf, Antigravity and Claude keep in Application Support. It leaves their settings, sign-ins, extensions and chats alone.
 
-**What's eating my disk?** Click the free-space gauge (or ⌘D) for the weigh-in: he weighs your home folder and shows the biggest lumps first, and you can look inside them. It says where the space went, not what to bin. At the foot of the list he splits up the rest of the disk too, much of what macOS calls System Data: macOS itself, its startup files, swap, and what he couldn't tell you.
+**What's eating my disk?** Click the free-space gauge (or ⌘D) for the weigh-in: he weighs your home folder and shows the biggest lumps first, and you can look inside them. It says where the space went, not what to bin. At the foot of the list he splits up the rest of the disk too: macOS itself, its startup files, swap, and what he couldn't tell you. Storage settings calls some of that System Data.
 
 **Uninstalling an app.** Drop an app on him (or File › Uninstall an App…). He shows what belongs to it in your Library, ticks only what matches its bundle id, leaves shared and private things alone, and puts the app and its things on the kerb as one group, which can be put back as one. He won't touch Apple's apps, apps that need an administrator to move (most App Store apps), or anything you've kept, and an open app has to quit first.
 
