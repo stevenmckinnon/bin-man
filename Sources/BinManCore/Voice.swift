@@ -2062,6 +2062,34 @@ extension Voice {
         public static let promptsWithoutAccess = "macOS may ask about Desktop, Documents and Downloads if you haven't answered already, the same questions as a scan. He won't look anywhere that would make it ask anything else: other apps' containers and your Music library are left out, and shown as not looked in. With Full Disk Access he can weigh those too."
         public static let promptsWithAccess = "Bin Man has Full Disk Access, so macOS shouldn't ask you anything."
         public static let privacy = "Private places (your mail, messages, keys, browser profiles, Photos, iCloud Drive and the rest) are never looked in. He can't weigh them without listing what's inside, so they're not measured."
+        /// The rest: what isn't in home, a line for each part macOS gives a figure for.
+        public static func restTitle(_ kind: SurveyRestLine.Kind) -> String {
+            switch kind {
+            case .macOS: "macOS itself"
+            case .startup: "Startup and update files"
+            case .swap: "Swap"
+            case .unknown: "Couldn't tell you"
+            }
+        }
+
+        public static func restNote(_ kind: SurveyRestLine.Kind, partial: Bool) -> String {
+            switch kind {
+            case .macOS: "The system your Mac runs on. Nothing to do here: it's sealed, and macOS looks after it."
+            case .startup: "What your Mac starts up and updates from. macOS looks after these too."
+            case .swap: "Memory macOS has written to disk. It goes down when you quit things, or restart."
+            case .unknown: "Your Applications folder, other users, snapshots, places he doesn't look in\(partial ? ", and what he didn't get to" : "")."
+            }
+        }
+
+        public static func clearable(_ bytes: Int64) -> String {
+            "macOS says it can clear up to \(bytes.bytesString) by itself when it needs the room. Some of that may be in your home folder, so it isn't a line of its own."
+        }
+
+        public static func snapshots(_ count: Int) -> String {
+            "Time Machine has \(count) snapshot\(count == 1 ? "" : "s") on this disk. They can hold on to things you've already deleted. macOS doesn't say how big they are, and clears them by itself."
+        }
+
+        public static let systemData = "macOS calls a lot of this System Data in its Storage settings. Its figure also takes in things from your home folder, such as caches and backups, and the bins look after many of those."
         public static let upTo = "Sizes are space used on disk. Copies that share their storage (APFS clones) count in full, so totals are up to this much."
         public static let simulators = "Remove simulators in Xcode, not by hand: Window › Devices and Simulators, then right-click a device and choose Delete."
         public static let note = "I don't know what this is. You do."
