@@ -41,8 +41,10 @@ enum SurveyProbe {
         print("\(p.files.formatted()) files in \(p.folders.formatted()) folders, \(p.bytes.bytesString) on disk. Held: \(p.kept.formatted()) folders and files, floor \(p.floor.bytesString).")
         print("Private, not looked in: \(p.privatePlaces). Not looked in: \(p.notLooked.map { "\($0.key.rawValue) \($0.value)" }.sorted().joined(separator: ", ")). In the cloud: \(p.cloudFiles).")
         if let used = SurveyReckoning.used(home: policy.home) {
-            let r = SurveyReckoning(used: used, found: p.bytes)
+            let r = SurveyReckoning(used: used, found: p.bytes, system: SystemSpace.read(home: policy.home))
             print("Disk used \(used.bytesString), found \(p.bytes.bytesString), the rest \(r.rest?.bytesString ?? "none (more found than used)").")
+            for line in r.lines { print("  \(line.kind)  \(line.bytes.bytesString)") }
+            if let s = r.system { print("  (macOS could clear \(s.clearable.bytesString); Time Machine snapshots \(s.snapshots.map(String.init) ?? "unknown"))") }
         }
         let names = args.contains("--names")
         if let home = survey.folder([]) {

@@ -2245,6 +2245,21 @@ final class UISmoke {
         check(!rows.contains { $0.name == ".ssh" }, ".ssh isn't named")
         check(survey.details.values.allSatisfy { !$0.verdict.isAllowed }, "no whole top-level folder can be put out")
         snap("weigh-in-home")
+        if survey.reckoning?.lines.isEmpty == false {
+            // On screen, not just in the list: the accessibility tree has rows that are scrolled away.
+            let showing = { [self] in
+                guard let list = SmokeKit.find(window, where: { $0.identifier == "survey-list" }),
+                      let line = SmokeKit.find(window, where: { ($0.name + $0.value).contains("macOS itself") }) else { return false }
+                return list.frame.contains(NSPoint(x: line.frame.midX, y: line.frame.midY))
+            }
+            let before = showing()
+            check(await click("What's the rest?"), "the link to the rest is there")
+            await SmokeKit.wait(3) { showing() }
+            check(!before && showing(), "it scrolls down to the rest, split up at the foot of the list")
+            snap("weigh-in-rest")
+        } else {
+            note("the rest can't be split on this Mac (home on another disk, or more found than used)")
+        }
 
         step("weigh-in: drilling in and out")
         if let documents = rows.first(where: { $0.name == "Documents" }) { survey.drillIn(documents) }

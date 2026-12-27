@@ -38,7 +38,7 @@ enum SurveyRender {
     }
 
     enum State: String, CaseIterable {
-        case start = "Before the first", weighing = "Weighing", done = "Done", inside = "Inside a folder", simulators = "Simulators"
+        case start = "Before the first", weighing = "Weighing", done = "Done", rest = "The rest", inside = "Inside a folder", simulators = "Simulators"
         case partial = "Stopped part-way", denied = "Places not looked in", empty = "Empty"
     }
 
@@ -104,7 +104,8 @@ enum SurveyRender {
         let finished = { (folder: [String], rows: [SurveyRow]) -> SurveyFolder in
             SurveyFolder(path: folder, url: AppPaths.home, bytes: rows.reduce(0) { $0 + $1.bytes }, files: 1, rows: rows)
         }
-        let reckoning = SurveyReckoning(used: 612 * gb, found: 356 * gb)
+        let system = SystemSpace(macOS: 14 * gb, startup: 10 * gb, swap: 2 * gb, clearable: 8 * gb, snapshots: 3)
+        let reckoning = SurveyReckoning(used: 612 * gb, found: 356 * gb, system: system)
         switch state {
         case .start:
             break
@@ -121,6 +122,11 @@ enum SurveyRender {
         case .done:
             store.loadSample(progress: progress, folder: finished([], homeRows), details: details(homeRows), reckoning: reckoning,
                              line: "356 GB weighed. Library's the heavy one, at 148 GB.", selection: home + "/Downloads")
+        case .rest:
+            // Few enough lumps that the foot of the list shows without scrolling.
+            let few = Array(homeRows.prefix(2))
+            store.loadSample(progress: progress, folder: finished([], few), details: details(few), reckoning: reckoning,
+                             line: "356 GB weighed. Library's the heavy one, at 148 GB.")
         case .inside:
             let rows = [row(.folder, "Library/Application Support/Paintbox", 31 * gb, 4_012),
                         row(.folder, "Library/Application Support/Claude", 12 * gb, 901),
@@ -149,7 +155,7 @@ enum SurveyRender {
             let rows = [row(.folder, "Library", 48 * gb, 311_204) { $0.isPartial = true }, row(.folder, "Movies", 21 * gb, 310),
                         row(.folder, "Developer", 2 * gb, 9_008) { $0.isPartial = true }]
             store.loadSample(progress: progress, folder: SurveyFolder(path: [], url: AppPaths.home, bytes: 71 * gb, files: 1, rows: rows, isPartial: true),
-                             details: details(rows), reckoning: SurveyReckoning(used: 612 * gb, found: 71 * gb),
+                             details: details(rows), reckoning: SurveyReckoning(used: 612 * gb, found: 71 * gb, system: system),
                              line: "Stopped there. 71 GB weighed so far, and there's more I didn't get to.")
         case .denied:
             progress.bytes = 3 * gb

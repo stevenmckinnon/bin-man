@@ -35,6 +35,8 @@ final class SurveyStore {
     /// Rows put out from here that need "I don't know what this is. You do." beside them.
     private(set) var noted: Set<String> = []
     private(set) var line = Voice.WeighIn.intro
+    /// Goes up each time someone asks to see the rest: the list scrolls down to it.
+    private(set) var restAsked = 0
     var selection: String?
 
     @ObservationIgnored let model: BinManModel
@@ -131,7 +133,7 @@ final class SurveyStore {
 
     private func finished(_ survey: DiskSurvey) {
         if let used = SurveyReckoning.used(home: model.kerb.policy.home) {
-            reckoning = SurveyReckoning(used: used, found: progress.bytes)
+            reckoning = SurveyReckoning(used: used, found: progress.bytes, system: SystemSpace.read(home: model.kerb.policy.home))
         }
         freeAtEnd = DiskStats.current()?.available
         let biggest = survey.folder([], limit: 5)?.rows.first { $0.isItem }
@@ -169,6 +171,8 @@ final class SurveyStore {
         guard row.canDrillIn else { return }
         open(path + [row.name])
     }
+
+    func showRest() { restAsked += 1 }
 
     func drillIntoSelection() {
         guard let row = folder?.rows.first(where: { $0.id == selection }) else { return }
