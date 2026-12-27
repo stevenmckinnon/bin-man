@@ -226,8 +226,10 @@ public enum Voice {
             case .eve?: ["Christmas Eve. One quick look, then it's mince pies.",
                          "Christmas Eve. If you hear something on the roof, it's not me. I use the road."]
             case .day?: Christmas.day
-            case .boxing?: ["Boxing Day. It's mostly boxes, in my experience."]
-            case .after?: ["The 27th. Nobody knows what day it is. I only know if it's bin day."]
+            case .boxing?: ["Boxing Day. It's mostly boxes, in my experience.",
+                            "Boxing Day. Busiest day of my year. Flatten your boxes and we'll get along."]
+            case .after?: ["The 27th. Nobody knows what day it is. I only know if it's bin day.",
+                           "The 27th. Turkey sandwiches again. No rush on the bins."]
             case nil: []
             }
         }

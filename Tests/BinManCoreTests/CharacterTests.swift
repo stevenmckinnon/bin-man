@@ -221,6 +221,21 @@ import Testing
         for (key, options) in often { #expect(Set(options).count >= 2, "\(key) has one variant") }
     }
 
+    @Test func everyDayOfTheYearHasMoreThanOneGreeting() throws {
+        // The test above only ever sees today's.
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try #require(TimeZone(identifier: "Europe/London"))
+        let start = try #require(cal.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        for day in 0..<365 {
+            for hour in [2, 9, 16, 21] {
+                let date = try #require(cal.date(byAdding: DateComponents(day: day, hour: hour), to: start))
+                let said = Lines.capturing { _ = Voice.greeting(Moment(date: date, calendar: cal)) }
+                #expect(!said.isEmpty)
+                for (_, options) in said { #expect(Set(options).count >= 2, "\(date): \(options)") }
+            }
+        }
+    }
+
     @Test func runningGagsAreThere() {
         let everything = Self.bubbleLines().flatMap(\.options).joined(separator: "\n").lowercased()
         #expect(everything.contains("twenty years"))
@@ -492,7 +507,7 @@ import Testing
     @Test func thirtyOddLinesAndNoneOfThemTwice() {
         let all = Self.seasonal()
         #expect(all.count == Set(all).count)
-        #expect(all.count - 3 == 30) // three were there before 0.14.1
+        #expect(all.count == 35) // change it when you add or drop one
         // Never on the bins where the line says to be careful.
         for id in ["backups", "bigfiles", "trash", CleanupCategory.movedOutID] { #expect(Voice.Christmas.lid(id).isEmpty) }
         // Lids that say it's safe still say so.
