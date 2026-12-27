@@ -23,6 +23,11 @@ export default function DownloadCTA({ release: initial, variant = "hero" }) {
     "Free",
   ].filter(Boolean).flatMap((item, i) => [i ? " · " : null, <span key={item} className="cta-meta-item">{item}</span>]);
 
+  // The same line style as the version, in the main ink: what people want to know before downloading.
+  const trust = variant === "hero" && (
+    <p className="cta-meta cta-trust">{["Notarized by Apple", "Open source", "No account"].flatMap((t, i) => [i ? " · " : null, <span key={t} className="cta-meta-item">{t}</span>])}</p>
+  );
+
   const share = async () => {
     const data = { title: "Bin Man", text: "Bin Man, a bin man for my Mac. Open this on the Mac:", url: SITE_URL };
     try {
@@ -47,6 +52,7 @@ export default function DownloadCTA({ release: initial, variant = "hero" }) {
           {variant === "hero" && <a className="btn btn-ghost" href={REPO}>View source</a>}
         </div>
         <p className="cta-meta">{meta}</p>
+        {trust}
         {variant === "install" && <p className="cta-req"><strong>Which Macs:</strong> {MACS} Signed with a Developer ID and notarized by Apple. Updates itself.</p>}
         {!release && <p className="cta-fallback">If the download doesn't start, every version is on <a href={RELEASES}>GitHub Releases</a>.</p>}
       </div>
@@ -57,6 +63,7 @@ export default function DownloadCTA({ release: initial, variant = "hero" }) {
           <a className="btn btn-ghost" href={mail}>Email me the link</a>
         </div>
         <p className="cta-meta">{meta} · <span className="cta-meta-item"><a href={DOWNLOAD_URL} data-download="">Download anyway</a></span></p>
+        {trust}
         <p className="cta-status" role="status">{status}</p>
       </div>
       {variant === "install" && release?.notes?.length > 0 && (
