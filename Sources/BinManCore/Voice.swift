@@ -2091,7 +2091,7 @@ extension Voice {
             "Time Machine has \(count) snapshot\(count == 1 ? "" : "s") on this disk. They can hold on to things you've already deleted. macOS doesn't say how big they are, and clears them by itself."
         }
 
-        public static let systemData = "macOS calls a lot of this System Data in its Storage settings. Its figure also takes in things from your home folder, such as caches and backups, and the bins look after many of those."
+        public static let systemData = "macOS calls some of this System Data in its Storage settings, and gives itself a line of its own. Its figure also takes in things from your home folder, such as caches and logs, and the bins look after many of those."
         public static let upTo = "Sizes are space used on disk. Copies that share their storage (APFS clones) count in full, so totals are up to this much."
         public static let simulators = "Remove simulators in Xcode, not by hand: Window › Devices and Simulators, then right-click a device and choose Delete."
         public static let note = "I don't know what this is. You do."
