@@ -15,8 +15,7 @@ export const DESCRIPTION =
 export const HERO = {
   kicker: "Free for macOS 14 and later",
   headline: "A bin man for your Mac.",
-  lede:
-    "Bin Man finds the clutter on your Mac that's safe to delete: app caches, old logs, Xcode's leftovers, package caches, what AI coding tools leave, old projects' build folders, what removed apps left behind and forgotten downloads. You tick what goes. Collection only ever moves things to the Trash, so you can put them back while they're there. And when memory gets tight, he tells you straight what's using it.",
+  lede: "He finds the clutter on your Mac that's safe to delete. You tick what goes, and it only ever goes to the Trash.",
 };
 
 /** The eleven bins, in the app's order (Catalog.swift). Demo sizes are made up but typical. */

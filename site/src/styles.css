@@ -174,6 +174,7 @@ h2.display { font-size: 32px; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 16px 20px; align-items: center; margin: -4px; }
 .cta-meta { margin-top: 14px; font: 15px/1.4 var(--mono); color: var(--ink-2); }
 .cta-meta-item { white-space: nowrap; }
+.cta-trust { margin-top: 6px; color: var(--ink); }
 @media (max-width: 520px) {
   /* Stacked on a phone, the two buttons are one pair: the same width, edges on the same lines */
   .cta-row { flex-direction: column; align-items: stretch; }
