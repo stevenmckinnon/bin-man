@@ -268,15 +268,33 @@ public struct SurveyReckoning: Sendable, Equatable {
     /// Everything used on the disk home is on, as macOS counts it (purgeable space included).
     public let used: Int64
     public let found: Int64
+    /// What macOS says about its own share. Nil when home is on another disk, or it can't be read.
+    public let system: SystemSpace?
 
-    public init(used: Int64, found: Int64) {
+    public init(used: Int64, found: Int64, system: SystemSpace? = nil) {
         self.used = used
         self.found = found
+        self.system = system
     }
 
     /// The rest: macOS, other users, snapshots, purgeable space, and places not looked in. Nil when
     /// more was found than the disk says is used (copies that share storage count in full).
     public var rest: Int64? { found <= used ? used - found : nil }
+
+    /// Lines smaller than this aren't worth reading: they stay in what he couldn't name.
+    static let lineFloor: Int64 = 10_000_000
+
+    /// The rest, a line for each part that has a figure of its own, and last what's left over. They
+    /// add up to `rest`. Empty when there's nothing to name, or when shared copies in home leave
+    /// less over than macOS itself takes: then the sums can't be trusted, and nothing's split.
+    public var lines: [SurveyRestLine] {
+        guard let rest, let system else { return [] }
+        let named = [SurveyRestLine(.macOS, system.macOS), SurveyRestLine(.startup, system.startup), SurveyRestLine(.swap, system.swap)]
+            .filter { $0.bytes >= Self.lineFloor }
+        let left = rest - named.reduce(0) { $0 + $1.bytes }
+        guard !named.isEmpty, left >= 0 else { return [] }
+        return left > 0 ? named + [SurveyRestLine(.unknown, left)] : named
+    }
 
     /// Used space on the volume holding `home`. (Capacity minus what's free right now, which is not
     /// the toolbar's figure: that one counts space macOS could clear as free.)

@@ -134,8 +134,10 @@ private struct SurveyProgressLine: View {
     }
 }
 
-/// What the disk says against what he found. The rest is named, never split up.
+/// What the disk says against what he found. The rest is split up at the foot of the list
+/// (`RestLines`) when macOS gives figures for it, and named here when it doesn't.
 private struct ReckoningLine: View {
+    @Environment(SurveyStore.self) private var survey
     let reckoning: SurveyReckoning
     let partial: Bool
 
@@ -147,9 +149,17 @@ private struct ReckoningLine: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if !reckoning.lines.isEmpty, survey.folder?.rows.isEmpty == false {
+                Button("What's the rest?") { survey.showRest() }
+                    .buttonStyle(.link)
+                    .foregroundStyle(.link)
+                    .font(.callout)
+                    .help("Go to the foot of the list, where he splits it up")
+                    .accessibilityIdentifier("survey-show-rest")
+            }
         }
         .help(Voice.WeighIn.upTo)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("survey-reckoning")
     }
 
@@ -159,6 +169,7 @@ private struct ReckoningLine: View {
         guard let rest = reckoning.rest else {
             return used + found + " That's more than the disk says, because copies that share storage are counted in full."
         }
+        if !reckoning.lines.isEmpty { return used + found + " The other \(rest.bytesString) is outside it, or somewhere he didn't \(partial ? "get to" : "look")." }
         return used + found + " The other \(rest.bytesString) is macOS, other users, snapshots, space macOS can clear by itself, and anything he didn't \(partial ? "get to" : "look in")."
     }
 }
@@ -328,6 +339,7 @@ private struct SurveyList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let biggest = rows.lazy.filter(\.isItem).map(\.bytes).max() ?? 1
+            ScrollViewReader { scroller in
             List(selection: $survey.selection) {
                 if survey.path.suffix(1) == ["Devices"], survey.path.contains("CoreSimulator") {
                     SimulatorNote()
@@ -338,6 +350,12 @@ private struct SurveyList: View {
                     SurveyRowView(row: row, biggest: biggest, detail: survey.details[row.path])
                         .tag(row.id)
                         .selectionDisabled(!row.isItem)
+                }
+                if survey.path.isEmpty, let reckoning = survey.reckoning, !reckoning.lines.isEmpty {
+                    RestLines(reckoning: reckoning, partial: survey.progress.isPartial)
+                        .id(RestLines.id)
+                        .selectionDisabled()
+                        .listRowSeparator(.hidden)
                 }
                 if survey.path.isEmpty, survey.progress.isOver {
                     AccessNote(progress: survey.progress)
@@ -352,6 +370,8 @@ private struct SurveyList: View {
             .onKeyPress(.return) { survey.drillIntoSelection(); return .handled }
             .background { keys }
             .accessibilityIdentifier("survey-list")
+            .onChange(of: survey.restAsked) { scroller.scrollTo(RestLines.id, anchor: .top) }
+            }
         }
     }
 }
@@ -642,6 +662,53 @@ private struct SurveyAsideRow: View {
         case .cloudFiles: "Nothing here"
         default: "Not measured"
         }
+    }
+}
+
+/// Below home's lumps: what the disk holds that isn't in them. Figures for whole volumes, to read and
+/// nothing else: there's nothing here to look inside or put out.
+struct RestLines: View {
+    static let id = "survey-rest"
+    let reckoning: SurveyReckoning
+    let partial: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("The rest").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text((reckoning.rest ?? 0).bytesString).font(.headline).monospacedDigit()
+            }
+            ForEach(reckoning.lines) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Voice.WeighIn.restTitle(line.kind))
+                        Text(Voice.WeighIn.restNote(line.kind, partial: partial))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Text(line.bytes.bytesString).monospacedDigit().fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if let system = reckoning.system {
+                    if system.clearable >= 100_000_000 { Text(Voice.WeighIn.clearable(system.clearable)) }
+                    if let count = system.snapshots, count > 0 { Text(Voice.WeighIn.snapshots(count)) }
+                }
+                Text(Voice.WeighIn.systemData)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("survey-rest")
     }
 }
 

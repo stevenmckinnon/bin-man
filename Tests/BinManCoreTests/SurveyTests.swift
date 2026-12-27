@@ -767,4 +767,69 @@ private func everyName(_ s: DiskSurvey, _ path: [String] = []) -> [String] {
         let home = try TempDir()
         #expect((SurveyReckoning.used(home: home.url) ?? 0) > 0)
     }
+
+    @Test func theRestsLinesAddUpToIt() {
+        let system = SystemSpace(macOS: 14_000_000_000, startup: 10_000_000_000, swap: 2_000_000_000, clearable: 8_000_000_000, snapshots: 3)
+        let r = SurveyReckoning(used: 400_000_000_000, found: 340_000_000_000, system: system)
+        #expect(r.lines.map(\.kind) == [.macOS, .startup, .swap, .unknown])
+        // What macOS could clear might be in home, so it isn't taken off what's unknown.
+        #expect(r.lines.last?.bytes == 34_000_000_000)
+        #expect(r.lines.reduce(0) { $0 + $1.bytes } == r.rest)
+    }
+
+    @Test func aLineTooSmallToMatterStaysInWhatsLeft() {
+        let r = SurveyReckoning(used: 100_000_000_000, found: 50_000_000_000,
+                                system: SystemSpace(macOS: 14_000_000_000, startup: 0, swap: 20_480))
+        #expect(r.lines == [SurveyRestLine(.macOS, 14_000_000_000), SurveyRestLine(.unknown, 36_000_000_000)])
+    }
+
+    @Test func theRestIsntSplitWhenItCantBe() {
+        let system = SystemSpace(macOS: 14_000_000_000, startup: 10_000_000_000, swap: 0)
+        #expect(SurveyReckoning(used: 100, found: 60).lines.isEmpty) // no figures: another disk
+        #expect(SurveyReckoning(used: 50_000_000_000, found: 60_000_000_000, system: system).lines.isEmpty)
+        #expect(SurveyReckoning(used: 80_000_000_000, found: 60_000_000_000, system: system).lines.isEmpty) // less left than macOS takes
+        // Exactly used up: no "Couldn't tell you" of nothing.
+        #expect(SurveyReckoning(used: 84_000_000_000, found: 60_000_000_000, system: system).lines.map(\.kind) == [.macOS, .startup])
+    }
+
+    @Test func onlyVolumesOnTheSameDiskCount() {
+        #expect(SystemSpace.container("/dev/disk3s1s1") == "disk3")
+        #expect(SystemSpace.container("/dev/disk3s5") == "disk3")
+        #expect(SystemSpace.container("/dev/disk31s5") == "disk31")
+        #expect(SystemSpace.container("//me@server/homes") == nil)
+        #expect(SystemSpace.container("map auto_home") == nil)
+    }
+
+    @Test func snapshotsAreTimeMachinesOnly() {
+        #expect(SystemSpace.timeMachineCount(["com.apple.TimeMachine.2026-12-27-090000.local", "com.apple.os.update-8F5F", "com.bombich.ccc.1"]) == 1)
+        #expect(SystemSpace.timeMachineCount([]) == 0)
+    }
+
+    @Test func aSnapshotListIsReadAndABadOneRefused() {
+        func entry(_ name: String, offset: Int32 = 8, claims: UInt32? = nil) -> [UInt8] {
+            let text = Array(name.utf8) + [0]
+            var bytes = [UInt8]()
+            func put<T>(_ value: T) { withUnsafeBytes(of: value) { bytes += Array($0) } }
+            put(UInt32(32 + text.count))
+            bytes += [UInt8](repeating: 0, count: 20)
+            put(offset)
+            put(claims ?? UInt32(text.count))
+            return bytes + text
+        }
+        func parse(_ bytes: [UInt8], _ count: Int) -> [String]? { bytes.withUnsafeBytes { SystemSpace.parse($0, count: count) } }
+        #expect(parse(entry("one") + entry("another"), 2) == ["one", "another"])
+        #expect(parse([], 0) == [])
+        #expect(parse(entry("one"), 2) == nil) // says there's more than there is
+        #expect(parse(entry("one", claims: 4_000), 1) == nil)
+        #expect(parse(entry("one", offset: -30), 1) == nil)
+    }
+
+    @Test func thisMacsOwnFiguresAreSane() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        // Nil is right on a Mac whose home is on another disk.
+        guard let system = SystemSpace.read(home: home), let used = SurveyReckoning.used(home: home) else { return }
+        #expect(system.macOS > 0)
+        #expect(system.startup >= 0 && system.swap >= 0 && system.clearable >= 0)
+        #expect(system.macOS + system.startup + system.swap < used)
+    }
 }
