@@ -42,7 +42,7 @@ const policy = (name) => csp.split("; ").find((d) => d.startsWith(`${name} `));
 if (policy("script-src") !== "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/") fail.push(`unexpected ${policy("script-src")}`);
 if (policy("connect-src") !== "connect-src 'self' https://raw.githubusercontent.com") fail.push(`unexpected ${policy("connect-src")}`);
 if (/unsafe-|\*/.test(csp)) fail.push("the CSP has an unsafe- source or a wildcard");
-for (const name of ["index.html", "privacy.html", "privacy/index.html", "404.html"]) {
+for (const name of ["index.html", "privacy.html", "privacy/index.html", "system-data.html", "404.html"]) {
   const body = readFileSync(join(dist, name), "utf8");
   if (/<script[^>]*\ssrc="(?!\/)/.test(body)) fail.push(`${name} loads a script from another site`);
   if (/no trackers|runs no trackers|No cookies, no analytics|visitor logging/i.test(body)) fail.push(`${name} denies the site's analytics`);

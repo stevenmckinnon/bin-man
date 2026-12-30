@@ -505,7 +505,7 @@ h2.display { font-size: 32px; }
 .footer-brand .crab { width: 78px; height: 60px; flex: none; }
 .footer-brand p { font-size: 16px; }
 .footer-links { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 16px; }
-.footer-small { grid-column: 1 / -1; color: var(--ink-2); font-size: 15px; }
+.footer-small, .updated { grid-column: 1 / -1; color: var(--ink-2); font-size: 15px; }
 
 /* ---------- other pages ---------- */
 
@@ -516,7 +516,8 @@ h2.display { font-size: 32px; }
 .prose h2 { font: 400 24px/1.2 var(--display); margin: 48px 0 16px; }
 .prose ul { padding-left: 22px; display: grid; gap: 14px; }
 .prose p { margin-top: 12px; }
-.updated { color: var(--ink-2); font-size: 15px; margin-top: 40px !important; }
+.prose .weigh { margin: 24px 0; }
+.updated { margin-top: 40px !important; }
 
 .page-404 { text-align: center; }
 .page-404 .lede { margin: 18px auto 0; }
