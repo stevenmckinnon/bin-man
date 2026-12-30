@@ -3,6 +3,25 @@
     <channel>
         <title>Bin Man</title>
         <item>
+            <title>0.20.0</title>
+            <pubDate>Wed, 30 Dec 2026 22:13:54 GMT</pubDate>
+            <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.20.0</link>
+            <sparkle:version>0.20.0</sparkle:version>
+            <sparkle:shortVersionString>0.20.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Where the rest of your disk went.
+
+- **The rest, split up.** The weigh-in used to stop at your home folder and leave the rest as one big number. Now there's a line each for macOS itself, its startup and update files, and swap. Press ⌘D, then click "What's the rest?".
+- **"Couldn't tell you."** What's left gets a line too: your Applications folder, other users, places I don't look. I'd rather say so than guess.
+- **What clears itself.** I'll tell you how much macOS says it can clear when it needs the room, and how many Time Machine snapshots there are.
+- **About System Data.** Some of this is what Storage settings calls System Data. It's only there to read: you can't put any of it out, and macOS looks after its own.
+- **Two more hellos.** I only had one line each for Boxing Day and the 27th. Now I've got two.
+
+As always, nothing moves until you say.
+]]></description>
+            <enclosure url="https://github.com/stevenmckinnon/bin-man/releases/download/v0.20.0/Bin-Man-0.20.0.dmg" length="11780834" type="application/octet-stream" sparkle:edSignature="mf/UBezuJfVLP3o9KpcytE4LpFyxVkgFIwMVlVlLkp0G2o8xbC0qLBf2n56DpbFoML97f0u2M1E66e185xQFCA=="/>
+        </item>
+        <item>
             <title>0.19.1</title>
             <pubDate>Tue, 22 Dec 2026 23:54:49 GMT</pubDate>
             <link>https://github.com/stevenmckinnon/bin-man/releases/tag/v0.19.1</link>

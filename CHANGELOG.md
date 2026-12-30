@@ -2,7 +2,7 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
-## 0.20.0
+## 0.20.0 (2026-12-30)
 
 - New: the weigh-in splits up the rest of the disk, including some of what macOS calls System Data. Under the lumps in your home there's a line each for macOS itself, its startup and update files and swap, and "Couldn't tell you" for what's left. He also says how much macOS could clear by itself, and how many Time Machine snapshots there are. Only to read: none of it can be put out.
 - Fixed: he had only one greeting each for Boxing Day and the 27th, so he said the same thing every time. Now there are two.
