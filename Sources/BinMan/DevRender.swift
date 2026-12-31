@@ -36,6 +36,7 @@ enum DevRender {
         let sheet = HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 16) {
                 tab("Bin day", BinDaySettings().frame(height: 620))
+                tab("Head office", HeadOfficeSettings().frame(height: 480))
             }
             VStack(alignment: .leading, spacing: 16) {
                 tab("Keep list", KeepListSettings())

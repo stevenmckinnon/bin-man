@@ -67,13 +67,18 @@ struct BinDaySettings: View {
                     .formFooter()
             }
 
-            Section("On bin day") {
-                Picker("When the lorry comes", selection: binding(\.collectAutomatically)) {
+            Section {
+                Picker("When it's time to collect", selection: binding(\.collectAutomatically)) {
                     Text("Ask me first").tag(false)
                     Text("Collect automatically").tag(true)
                 }
                 .pickerStyle(.radioGroup)
                 Toggle("Remind me the evening before, at 18:00", isOn: binding(\.remindEveningBefore, asksForNotifications: true))
+            } header: {
+                Text("On bin day")
+            } footer: {
+                Text("Collecting moves what's on the kerb to the Trash.")
+                    .formFooter()
             }
             .disabled(!settings.binDay.enabled)
 
@@ -643,6 +648,11 @@ struct HeadOfficeSettings: View {
     var body: some View {
         @Bindable var settings = settings
         Form {
+            // First, so nobody has to work out who head office is from the options.
+            Section {
+                Text("Head office is Claude, through the Claude Code command on this Mac, using your own sign-in. It sees names, sizes and dates only, never what's inside a file, and it can't move or delete anything.")
+                    .formFooter()
+            }
             Section {
                 Picker("Model", selection: $settings.chat.model) {
                     ForEach(HeadOfficeModel.allCases, id: \.self) { model in
@@ -660,8 +670,6 @@ struct HeadOfficeSettings: View {
                 }
             }
             Section {
-                Text("Head office is Claude, through the Claude Code command on this Mac, using your own sign-in. It sees names, sizes and dates only, never what's inside a file, and it can't move or delete anything.")
-                    .formFooter()
                 // How the last `claude` was started (or, before any has been, what to expect).
                 Text((app.chat.isolation ?? .expected).settingsLine(started: app.chat.isolation != nil))
                     .formFooter()

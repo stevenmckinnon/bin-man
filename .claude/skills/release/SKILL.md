@@ -13,6 +13,7 @@ A real run publishes to everyone with the app installed, so start one only when 
 ## 1. Before
 
 - `release-notes/<version>.md` is written and merged. Users read it in the update window and in What's New, so write it in his voice, like the previous ones.
+- Each bold title in those notes says what changed, in plain words that make sense without the line under it: "New greetings for Boxing Day and the 27th.", not "Two more hellos." The jokes go in the text after it.
 - You're on `main`, clean and in step with origin, and CI passed on that commit.
 - **The Mac's screen is unlocked, and stays that way.** While it's locked, the keychain hides the notary profile and the script reports "No Keychain password item found". The credentials are still there, so ask for the screen to be unlocked before anyone re-enters them.
 
