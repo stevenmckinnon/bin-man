@@ -2,6 +2,12 @@
 
 All notable changes to Bin Man. Versions follow `VERSION`. Release builds use the version as the build number too (Sparkle compares it); development builds use the commit count. What people see in the update window is in `release-notes/`.
 
+## Unreleased
+
+- Changed: Settings › Head office says who head office is (Claude, through Claude Code) at the top, not under the options.
+- Changed: Settings › Bin day says "When it's time to collect" instead of "When the lorry comes", and that collecting moves what's on the kerb to the Trash.
+- For developers: `--render-settings` draws the Head office tab too.
+
 ## 0.20.0 (2026-12-30)
 
 - New: the weigh-in splits up the rest of the disk, including some of what macOS calls System Data. Under the lumps in your home there's a line each for macOS itself, its startup and update files and swap, and "Couldn't tell you" for what's left. He also says how much macOS could clear by itself, and how many Time Machine snapshots there are. Only to read: none of it can be put out.
